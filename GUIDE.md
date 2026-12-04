@@ -1,0 +1,1127 @@
+# brash guide
+
+Everything about brash and how to configure it. If you only want to try it, the
+[README](README.md) is enough; come back here when you want to make it yours.
+
+**Contents**
+
+1. [What brash is](#1-what-brash-is)
+2. [Install and uninstall](#2-install-and-uninstall)
+3. [Using brash](#3-using-brash)
+4. [Configuration file](#4-configuration-file)
+5. [The bar: modes and rows](#5-the-bar-modes-and-rows)
+6. [Prompts and tokens](#6-prompts-and-tokens)
+7. [The lines around a command: `command_history` and `command_result`](#7-the-lines-around-a-command)
+8. [The logo and the banner](#8-the-logo-and-the-banner)
+9. [Themes and colors](#9-themes-and-colors)
+10. [Custom segments](#10-custom-segments)
+11. [Problems in the configuration](#11-problems-in-the-configuration)
+12. [Command-line options](#12-command-line-options)
+13. [Files, variables and platforms](#13-files-variables-and-platforms)
+14. [Troubleshooting](#14-troubleshooting)
+15. [Building, releases and contributing](#15-building-releases-and-contributing)
+
+---
+
+## 1. What brash is
+
+brash is a shell wrapper with an inline command bar, in the style of the Claude Code CLI.
+You type in a bar anchored to the bottom of the terminal; what commands print flows from the
+top of the screen downwards and then scrolls into the terminal's **real scrollback**, so
+your mouse wheel, `tmux` copy mode and search keep working.
+
+![The bar](docs/img/full.svg)
+
+* Every command is announced by a line (`◆ ~/project (main) ❯ ls`) and closed by another
+  (`✓ 3ms`, or `✗ exit 1`). Both are fully configurable.
+* The bar has a line above and below the place you type, and optional rows above and under
+  it, where you can show the user, host, directory, git state, system load, the time, your
+  own commands... through **prompt tokens**.
+* Everything is colored by a **theme** (34 built in, plus your own `.theme` files). Prompts
+  never carry colors: each token has its own color in the theme.
+* It does not replace your shell. Commands run through the shell you choose (by default
+  `$SHELL`: bash, zsh, fish...), so your aliases, tools and scripts keep working.
+* One static binary, no dependencies, configured by one commented file.
+
+brash runs on Linux (including WSL) and macOS, on x86-64 and ARM.
+
+---
+
+## 2. Install and uninstall
+
+### Install the latest release
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/s-brue/brash/main/install.sh | sh
+```
+
+The script:
+
+1. detects your system (Linux/WSL or macOS) and processor (x86-64 or ARM64);
+2. downloads the matching **static binary** from the latest GitHub release and checks its
+   SHA-256;
+3. installs it in `~/.local/bin/brash` (no root, nothing system-wide);
+4. if you have no `~/.config/brash/brash.conf` yet, creates one with **every option commented
+   out** (an existing file is never touched);
+5. looks for the common shells on your machine (bash, zsh, fish, tcsh/csh, nushell, xonsh,
+   elvish, PowerShell) and **offers to start brash from each of them** (see
+   [below](#start-brash-automatically-and-leave-with-it)): for every shell it asks, on the
+   terminal, whether to add a few lines at the end of its startup file (see the table
+   below). Nothing is changed without your yes. It works even when the script is piped into
+   `sh`; with no terminal to ask on, it changes nothing;
+6. tells you if `~/.local/bin` is missing from your `PATH`.
+
+Options (add them after `sh -s --`):
+
+```sh
+# a specific version
+curl -fsSL https://raw.githubusercontent.com/s-brue/brash/main/install.sh | sh -s -- --version v0.2.0
+# another directory for the binary
+curl -fsSL https://raw.githubusercontent.com/s-brue/brash/main/install.sh | sh -s -- --dir /opt/bin
+# do not create brash.conf
+curl -fsSL https://raw.githubusercontent.com/s-brue/brash/main/install.sh | sh -s -- --no-config
+# start brash from every shell found, without asking (handy for scripts and provisioning)
+curl -fsSL https://raw.githubusercontent.com/s-brue/brash/main/install.sh | sh -s -- --autostart
+# never offer to touch the startup files
+curl -fsSL https://raw.githubusercontent.com/s-brue/brash/main/install.sh | sh -s -- --no-autostart
+```
+
+The same can be set with the variables `BRASH_VERSION`, `BRASH_INSTALL_DIR` and
+`BRASH_BASE_URL` (a mirror of the release files). Running the installer again upgrades the
+binary and keeps your configuration. To see the options your new version has that your
+`brash.conf` does not mention yet, run `brash --dump-config`.
+
+### Uninstall
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/s-brue/brash/main/uninstall.sh | sh
+```
+
+This removes the binary and the lines the installer added to your shells' startup files, and
+keeps your settings and history, in case you come back. To
+delete those too (`~/.config/brash` with `brash.conf` and your themes, and
+`~/.brash_history`):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/s-brue/brash/main/uninstall.sh | sh -s -- --purge
+```
+
+### Is brash a shell? Can it be my login shell?
+
+brash is a **shell wrapper**, not a shell: it draws the bar, edits the line, and
+hands every command to the shell you configured (`shell -c "..."`). It has no scripting
+language, no job control, and it does not read `.profile`/`.bash_profile`. Because of that
+it should **not** be your *login shell* (`chsh`): it does not accept `-c command`, which
+`ssh host command`, `scp`, `rsync` and `git` over ssh rely on, so they would break.
+
+Use it **from** your shell instead: type `brash`, or make your shell start it (next
+section). brash sets the variable **`BRASH=1`** in its own environment, so everything it
+starts (and any shell you run inside it) can tell it is inside brash.
+
+### Start brash automatically and leave with it
+
+The installer offers to do this for you, for the shells it finds:
+
+| Shell | File it edits |
+|---|---|
+| bash | `~/.bashrc` (macOS: `~/.bash_profile`) |
+| zsh | `~/.zshrc` (or `$ZDOTDIR/.zshrc`) |
+| fish | `~/.config/fish/config.fish` |
+| tcsh | `~/.tcshrc` |
+| csh | `~/.cshrc` (only offered when there is no tcsh) |
+| nushell | `~/.config/nushell/config.nu` (macOS: `~/Library/Application Support/nushell/config.nu`) |
+| xonsh | `~/.xonshrc` |
+| elvish | `~/.config/elvish/rc.elv` |
+| PowerShell | `~/.config/powershell/Microsoft.PowerShell_profile.ps1` |
+
+(`$XDG_CONFIG_HOME` is respected where the path starts with `~/.config`. The bash and zsh
+blocks are tested; the others follow each shell's documentation but have not been run
+against a real installation of it, so report any that do not work.) The lines it adds sit between
+`# >>> brash >>>` and `# <<< brash <<<`, use the absolute path of the binary, and are removed
+by `uninstall.sh`; running the installer again does not repeat them. To do it by hand for
+these or any other shell, add a few lines at the **end** of the shell's startup file. They replace the shell with
+brash (`exec`), so when you leave brash (`exit`, `Ctrl+D`) the shell is gone too, and a
+terminal tab or an ssh session closes, as if you had exited the shell itself.
+
+The conditions are important:
+
+* **interactive and attached to a terminal**: otherwise `scp`, `ssh host command`, scripts
+  and brash's own helper processes (which read your rc file to learn your aliases) would
+  start brash too;
+* **`BRASH` not set**: otherwise a shell you start *inside* brash (`bash`, `zsh`, `ssh`...)
+  would start another brash;
+* **`brash` exists**: if it is missing or you moved it, you still get your normal shell.
+
+**bash** (`~/.bashrc`; if your login shells read `~/.bash_profile` and it does not load
+`.bashrc`, add it there too)
+
+```bash
+if [[ $- == *i* ]] && [ -t 0 ] && [ -t 1 ] && [ -z "$BRASH" ] && command -v brash >/dev/null 2>&1; then
+    exec brash
+fi
+```
+
+**zsh** (`~/.zshrc`)
+
+```zsh
+if [[ -o interactive && -t 0 && -t 1 && -z "$BRASH" ]] && (( $+commands[brash] )); then
+    exec brash
+fi
+```
+
+**fish** (`~/.config/fish/config.fish`)
+
+```fish
+if status is-interactive; and isatty stdin; and isatty stdout; and test -z "$BRASH"; and command -q brash
+    exec brash
+end
+```
+
+**sh, dash, ksh** (`~/.profile` for login shells, or the file named by `$ENV` for every
+interactive shell, usually `~/.shrc`)
+
+```sh
+case $- in
+    *i*) if [ -t 0 ] && [ -t 1 ] && [ -z "$BRASH" ] && command -v brash >/dev/null 2>&1; then exec brash; fi ;;
+esac
+```
+
+**tcsh / csh** (`~/.tcshrc` or `~/.cshrc`)
+
+```tcsh
+if ($?prompt && ! $?BRASH) then
+    if ( { which brash >& /dev/null } ) exec brash
+endif
+```
+
+**nushell** (`~/.config/nushell/config.nu`)
+
+```nu
+if ($env.BRASH? | is-empty) and (which brash | is-not-empty) {
+    exec brash
+}
+```
+
+If you do not want to touch your rc files, you can start brash from the terminal itself:
+set the "command" of your terminal's profile to `brash`, or in tmux
+`set -g default-command brash`. When brash exits, the window closes.
+
+**xonsh** (`~/.xonshrc`)
+
+```python
+import os as _os, sys as _sys
+if _sys.stdin.isatty() and _sys.stdout.isatty() and not _os.environ.get("BRASH") and _os.access("/home/you/.local/bin/brash", _os.X_OK):
+    _os.execv("/home/you/.local/bin/brash", ["/home/you/.local/bin/brash"])
+```
+
+**elvish** (`~/.config/elvish/rc.elv`)
+
+```elvish
+if (and (not (has-env BRASH)) ?(test -t 0) ?(test -t 1) ?(test -x ~/.local/bin/brash)) {
+    exec ~/.local/bin/brash
+}
+```
+
+**PowerShell** (`$PROFILE`, usually `~/.config/powershell/Microsoft.PowerShell_profile.ps1`;
+PowerShell has no `exec`, so it starts brash and then exits)
+
+```powershell
+if (-not $env:BRASH -and -not [Console]::IsInputRedirected -and -not [Console]::IsOutputRedirected -and (Test-Path "$HOME/.local/bin/brash")) {
+    & "$HOME/.local/bin/brash"
+    exit
+}
+```
+
+**A way out.** If you ever break `brash` (a bad config cannot, brash always starts, but a
+bad binary can), start your shell without the rc file (`bash --norc`, `zsh -f`) or with the
+variable set (`BRASH=1 bash`), and fix or remove the lines.
+
+### From source
+
+See [section 15](#15-building-releases-and-contributing).
+
+---
+
+## 3. Using brash
+
+### How a command runs
+
+You type a command and press Enter. brash:
+
+1. prints the command line (`command_history`), runs the command through your shell
+   (`shell -c "..."`, inside a pseudo-terminal, so colors and progress bars work), streams the
+   output above the bar, and prints the result line (`command_result`);
+2. while it runs, the bar shows your prompt, a spinner and the command; **keys go to the
+   program**, so you can answer prompts and press `Ctrl+C`.
+
+![A running command](docs/img/running.svg)
+
+**Aliases** are read once at startup from your shell (`shell -i -c alias`), so the ones in
+your `.bashrc` / `.zshrc` work. Functions and shell variables do **not** survive between
+commands: each command is a fresh `shell -c`. Use scripts or aliases for those.
+
+**Built-in commands** (handled by brash itself, because they must change brash's own state):
+
+| Command | What it does |
+|---|---|
+| `cd [dir]` | change directory (`~`, `~/x`, relative and absolute paths) |
+| `export NAME=value`, `unset NAME`, `NAME=value` | change the environment of brash and everything it starts afterwards |
+| `clear` | clear the screen **and** the scrollback, and put the bar back at the bottom |
+| `exit [code]`, `quit` | leave brash (also `Ctrl+D` on an empty line) |
+
+Lines that use shell syntax brash does not parse (pipes, `;`, `&&`, redirections, `$(...)`)
+are simply handed to the shell.
+
+### Interactive and full-screen programs
+
+Programs that need the whole terminal (`vim`, `less`, `htop`, `ssh`, `top`, `man`, REPLs,
+`docker run -it`, `git log`, AI agents...) are recognized by name and run directly on the
+terminal; when they finish, the bar comes back where it was. This includes `sudo`/`doas`
+followed by one of those (`sudo vim x`, `sudo -i`), and git commands that open an editor or
+a pager (`git commit` without `-m`, `git add -p`, `git log`...).
+
+Anything not on the list that switches to the alternate screen (`ESC [ ? 1049 h`) is detected
+automatically and handed the terminal as well.
+
+### Line editing
+
+The bar is edited like bash's readline:
+
+| Keys | Action |
+|---|---|
+| `Ctrl+A` / `Ctrl+E`, `Home` / `End` | start / end of the line |
+| `Ctrl+B` / `Ctrl+F`, `←` / `→` | one character back / forward |
+| `Alt+B` / `Alt+F`, `Ctrl+←` / `Ctrl+→` | one word back / forward |
+| `Ctrl+K`, `Ctrl+U`, `Ctrl+W`, `Alt+D`, `Alt+Backspace` | kill to the end, to the start, the previous word, the next word, the previous word |
+| `Ctrl+Y`, `Alt+Y` | yank the last kill, then rotate through the kill ring |
+| `Alt+.` | insert the last argument of the previous command |
+| `Ctrl+T`, `Alt+T` | transpose characters / words |
+| `Alt+U`, `Alt+L`, `Alt+C` | upper-case, lower-case, capitalize the word |
+| `Ctrl+_` | undo |
+| `Ctrl+D` | delete the character under the cursor; exit on an empty line |
+| `Ctrl+L` | clear the screen |
+| `Ctrl+C` | clear the line (while a command runs, the key goes to the program and interrupts it) |
+| `↑` / `↓`, `Ctrl+P` / `Ctrl+N` | previous / next command in the history |
+| `Alt+<` / `Alt+>` | first / last entry of the history |
+| `Ctrl+R` / `Ctrl+S` | incremental history search, backwards / forwards (`Enter` accepts, `Esc` or `Ctrl+G` cancels) |
+| `Tab`, `Shift+Tab` | complete; with several matches they appear under the bar and `Tab` cycles through them (`Shift+Tab` backwards) |
+
+**Completion preview.** With `command_preview = 1` in `[style]`, brash shows, in a faint color after the
+cursor, what `Tab` would complete right now: the rest of the only match, or the start the matches
+have in common. Press `Tab` to accept it, or keep typing and it adjusts. It is worked out in the
+background, so typing never waits, even with fish. Its color is the theme key `preview` (it
+follows `line` unless you set it).
+
+![Completion preview](docs/img/preview.svg)
+
+**Completion.** By default brash completes command names (from your `PATH`) and file names.
+When the configured shell is **fish** (`[system] shell = "fish"` or `$SHELL`), brash asks fish
+itself (`complete -C`), so you get fish's completions: subcommands (`git ch` → `checkout`,
+`cherry-pick`), options, branches, hosts, packages, and whatever you have in
+`~/.config/fish/completions` or in `config.fish`. If fish does not answer within 2 seconds, or has
+nothing to offer, brash falls back to its own completion. For other shells (bash, zsh...) brash
+uses its own: their programmable completion cannot be asked for in the same way.
+
+The history is kept in `~/.brash_history` (the last 2000 commands are loaded).
+
+If the typed command is longer than the terminal is wide, the bar **grows upwards**; it
+shrinks again when you delete text.
+
+![Completion](docs/img/completion.svg)
+
+### The screen
+
+* The output of commands starts at the top of the terminal and goes down; when it reaches
+  the bar the text scrolls up into the scrollback.
+* After `clear` (or at startup) the bar sits at the bottom and new output fills the screen
+  from the top.
+* Resizing the window repaints everything from brash's own record, with no duplicated lines.
+
+---
+
+## 4. Configuration file
+
+brash reads **`~/.config/brash/brash.conf`** (or `$XDG_CONFIG_HOME/brash/brash.conf`). The
+file is optional: with no file, or with every line commented, brash uses its defaults.
+
+The installer leaves you a copy with everything commented out, and `brash --dump-config`
+prints the one that belongs to your version. Uncomment what you want to change.
+
+```ini
+# a comment: from # to the end of the line, unless the # is inside quotes
+[system]
+shell = "/bin/zsh"
+
+[style]
+theme = "dracula"
+bar_command = "❯ "
+```
+
+Rules:
+
+* **Sections**: `[system]`, `[segments]`, `[style]`, and the color sections `[colors]`,
+  `[git]` and `[prompt]` (see [section 9](#9-themes-and-colors)).
+* **Values** may be written `key = value`, `key = "value"` or `key = 'value'`. Use quotes
+  when the value has `#`, or leading/trailing spaces.
+* Keys and section names are case-insensitive.
+* **Anything wrong is reported**, with its line number, below the logo when brash starts
+  ([section 11](#11-problems-in-the-configuration)). Nothing is dropped silently, and brash
+  always starts.
+
+### `[system]`
+
+| Key | Default | Meaning |
+|---|---|---|
+| `shell` | `$SHELL` | The shell commands run with: a path (`/bin/zsh`) or a name found in the `PATH` (`fish`). `~` is expanded. |
+| `cmd` | *(none)* | A command run **once when brash starts**, right after the logo. Only its output is shown: no line before it, no result line after it (no time, no `✓`/`✗`), and it is not added to the history or to `\?`/`\R`. Use it for things that print and end, such as `fastfetch`, `date`, `fortune` or a status script. `cd ~/work` and `export NAME=value` also work and print nothing. It is not for full-screen programs (`vim`, `htop`). |
+
+### `[segments]`
+
+Your own commands, to show their output in any prompt. See
+[section 10](#10-custom-segments).
+
+### `[style]`
+
+| Key | Default | Meaning |
+|---|---|---|
+| `mode` | `full` | How much of the bar is shown: `full`, `simple`, `minimal` or `empty` ([section 5](#5-the-bar-modes-and-rows)). |
+| `show_banner` | `1` | `0` or `1`: print the logo at startup. |
+| `banner` | built-in logo | A file printed instead of the built-in logo ([section 8](#8-the-logo-and-the-banner)). |
+| `logo_fx` | `scroll` | Entrance animation of the logo: `none`, `scroll`, `scroll_right`, `reveal`, `lines`, `type`. |
+| `logo_fx_ms` | `700` | How long the animation lasts, 50-5000 ms. Any key skips it. |
+| `command_preview` | `0` | `1` shows, faintly after the cursor, the rest of the command that `Tab` would complete ([section 3](#3-using-brash)). |
+| `theme` | `default` | A built-in theme name or a `NAME.theme` file ([section 9](#9-themes-and-colors)). |
+| `bar_command` | `$ ` (`# ` for root) | The prompt in front of what you type. |
+| `bar_command_right` | *(none)* | Text at the right end of the line you type on. |
+| `bar_top_left` `bar_top_center` `bar_top_right` | *(none)* | Text drawn on the bar's top line. |
+| `bar_bottom_left` `bar_bottom_center` `bar_bottom_right` | *(none)* | Text drawn on the bar's bottom line. |
+| `bar_above_left` `bar_above_center` `bar_above_right` | depends on `mode` | A row above the bar. |
+| `bar_under_left` `bar_under_center` `bar_under_right` | depends on `mode` | A row below the bar. |
+| `command_history` | `\m \w\G \M \c` | The line printed when a command starts ([section 7](#7-the-lines-around-a-command)). |
+| `command_result` | `  \K  \R` | The line printed when it ends. |
+
+All the `bar_*`, `command_history` and `command_result` values are **prompts**
+([section 6](#6-prompts-and-tokens)). An empty value (`bar_above_left = ""`) means "nothing
+here" and overrides a default.
+
+---
+
+## 5. The bar: modes and rows
+
+From top to bottom, the live area at the bottom of the terminal has these parts:
+
+```
+ above row     bar_above_left          bar_above_center          bar_above_right
+ top line      ──bar_top_left──────────bar_top_center────────────bar_top_right──
+ the command   bar_command  what you type…                       bar_command_right
+ bottom line   ──bar_bottom_left───────bar_bottom_center─────────bar_bottom_right──
+ under row     bar_under_left          bar_under_center          bar_under_right
+ (completions appear here when there are several)
+```
+
+Each of the three positions (left, center, right) of every row is its own prompt. A row
+exists only if one of its prompts is not empty, and the bar grows by that row.
+
+### Modes
+
+`mode` chooses how much of this is shown. The default is `full`.
+
+| Mode | What you get |
+|---|---|
+| `full` | Everything: above row, both lines of the bar, under row. |
+| `simple` | No bottom line and no under row: the above row, the top line and the command line. The bar sits closer to the bottom. |
+| `minimal` | The above row and the command line. No lines, no under row. |
+| `empty` | Only the command line. Not recommended: nothing else is ever shown. |
+
+**`full`**
+
+![full mode](docs/img/full.svg)
+
+**`simple`**
+
+![simple mode](docs/img/mode-simple.svg)
+
+**`minimal`**
+
+![minimal mode](docs/img/mode-minimal.svg)
+
+**`empty`**
+
+![empty mode](docs/img/mode-empty.svg)
+
+Prompts that belong to a part the mode hides are ignored (not even reported), so you can
+switch modes without editing the rest.
+
+### Defaults of the rows
+
+When you do not set a row, brash fills it according to the mode:
+
+| Mode | `bar_above_left` | `bar_above_right` | `bar_under_left` | `bar_under_right` | other |
+|---|---|---|---|---|---|
+| `full` | `\h\_\w` | `[\g]` | `\u` | `cpu:\P mem:\F` | |
+| `simple` | `\u@\h\_\w` | `[\g] cpu:\P mem:\F` | *(hidden)* | *(hidden)* | |
+| `minimal` | `\h\_\w` | `[\g] cpu:\P mem:\F` | *(hidden)* | *(hidden)* | |
+| `empty` | *(hidden)* | *(hidden)* | *(hidden)* | *(hidden)* | `bar_command = "\u@\h\_\w\$ "`, `bar_command_right = "[\g] cpu:\P mem:\F"` |
+
+(`cpu` and `mem` need Linux; on macOS they are left out of the defaults.) What you write
+always wins. `[\g]` shows the git branch, so it is empty (`[]`) outside a repository.
+
+### The command line
+
+* `bar_command` is the prompt before your text. If it has several lines (`\n`), everything
+  but the last line is drawn just above the bar.
+* `bar_command_right` is drawn flush right on the last row of what you type, in the room
+  your text leaves; it is cut, never drawn over your text, and it is still there while a
+  command runs.
+* While a command runs, the bar shows your `bar_command`, a spinner and the command.
+
+### Your own bar
+
+```ini
+[style]
+bar_command      = "❯ "
+bar_top_left     = "\u@\h"
+bar_top_right    = "\A"
+bar_bottom_left  = "\w"
+bar_above_left   = ""
+bar_above_right  = ""
+bar_under_left   = "history \!"
+bar_under_right  = "up \k"
+```
+
+![A custom bar](docs/img/custom-bar.svg)
+
+On the top and bottom **lines**, a plain space is see-through (the line shows through the
+text); use `\_` when you want a real, blank space.
+
+---
+
+## 6. Prompts and tokens
+
+Every prompt uses the syntax of bash's `PS1`: backslash tokens such as `\u` (user), `\h`
+(host), `\w` (directory), `\t` (time), plus many that are brash's own (git, system,
+last command...). `brash --list-prompt-tokens` prints the table below for your version.
+
+```ini
+bar_command = "\W (\g) \$ "     # → project (main) $
+```
+
+* `$NAME` and `${NAME}` insert an environment variable.
+* `\n` starts a new line, `\\` is a backslash, `\101` is the character with octal code 101.
+* `\[` and `\]` are accepted and ignored, so bash prompts work as they are.
+* **Colors are not written in prompts.** Escape sequences (`\e[31m`, `\033[...m`) are
+  ignored; each token takes its color from the theme, and the rest of the text from the
+  theme's `text` color ([section 9](#9-themes-and-colors)).
+* Unknown tokens, and `\x{name}` with no such segment, are reported when brash starts.
+* `$(...)` and backticks are **not** run in prompts. For dynamic content use a
+  [segment](#10-custom-segments).
+
+### Token reference
+
+**Information**
+
+| Token | What it prints | Color key |
+|---|---|---|
+| `\u` | user name | `user` |
+| `\h` | host name, up to the first dot | `host` |
+| `\H` | full host name | `host_full` |
+| `\w` | current directory ($HOME shown as ~); \w{2} keeps the last 2 components: …/dir/sub | `cwd` |
+| `\W` | last component of the current directory | `dir` |
+| `\g` | current git branch, empty outside a repository; colored by its state (clean, changed, staged...) | `git_clean/git_modified/git_staged/git_staged_modified` |
+| `\i` | private IP address: the local address used to reach the internet, empty with no network | `ip` |
+| `\I` | public IP address, asked in the background to api.ipify.org (or icanhazip.com, ifconfig.me) only when used, cached 10 minutes; empty until it arrives or if offline | `ip_public` |
+| `\$` | $ for a normal user, # for root (its own color, root) | `symbol` |
+| `\s` | shell name (brash) | `shell` |
+| `\v` | brash version | `version` |
+| `\V` | brash version | `version_full` |
+| `\j` | number of jobs (always 0) | `jobs` |
+| `\l` | terminal device name | `tty` |
+| `\!` | history number of this command | `history` |
+| `\#` | command number | `number` |
+
+**Date and time**
+
+| Token | What it prints | Color key |
+|---|---|---|
+| `\t` | time, 24-hour HH:MM:SS | `time` |
+| `\T` | time, 12-hour HH:MM:SS | `time_12` |
+| `\@` | time, 12-hour am/pm | `time_ampm` |
+| `\A` | time, 24-hour HH:MM | `time_short` |
+| `\d` | date, "Tue May 26" | `date` |
+| `\D{fmt}` | date with a strftime format, e.g. \D{%Y-%m-%d} | `date_format` |
+
+**Last command**
+
+| Token | What it prints | Color key |
+|---|---|---|
+| `\?` | exit code of the last command (0 when it worked); nothing before the first one | `exit_ok` |
+| `\E` | "✗ 127": the exit code, only when the last command failed | `exit_fail` |
+| `\K` | the result as a mark: ✓ when it worked, "✗ exit 127" when it failed; the default of command_result | `result_ok` |
+| `\R` | how long the last command took: 50ms, 1.2s, 2m3s (in command_result: the command that just ended) | `duration` |
+
+**Directory**
+
+| Token | What it prints | Color key |
+|---|---|---|
+| `\p` | the directory with all but the last component cut to a letter: ~/r/brash | `path_short` |
+
+**Git**
+
+| Token | What it prints | Color key |
+|---|---|---|
+| `\b` | commits ahead and behind the upstream branch: ↑2↓1 (nothing if even or no upstream) | `ahead_behind` |
+| `\S` | how many files are staged: +3 (nothing if none) | `staged_count` |
+| `\C` | how many files are changed and not staged: ~2 | `changed_count` |
+| `\U` | how many files are untracked: ?1 | `untracked_count` |
+| `\Z` | how many stashes: ≡1 | `stash` |
+| `\O` | the operation in progress: rebase 2/5, merge, cherry-pick, revert, bisect, am | `operation` |
+| `\N` | the name of the repository (its top directory) | `repo` |
+| `\f` | where you are inside the repository: src/ui (nothing at its root) | `repo_path` |
+| `\L` | the nearest tag, like git describe: v1.2 or v1.2-3-g5c3d8e2 | `tag` |
+| `\o` | the remote: github.com/user/repo | `remote` |
+
+**System**
+
+| Token | What it prints | Color key |
+|---|---|---|
+| `\k` | how long the machine has been on: 3d4h, 2h15m, 12m | `uptime` |
+| `\F` | memory in use out of the total: 3.2G/15.5G (what the system could not give back, like free's "used") | `memory` |
+| `\Q` | how many processors the machine has: 8 | `cpus` |
+| `\P` | how busy the processors are right now: 12% (empty for the first second, while it measures) | `cpu` |
+| `\B` | the battery: 87%, or 87%+ while charging; nothing without one | `battery` |
+| `\z` | ssh, inside an SSH session | `ssh` |
+| `\y` | the active Python environment (virtualenv, venv or conda) | `pyenv` |
+
+**Custom segments**
+
+| Token | What it prints | Color key |
+|---|---|---|
+| `\x{name}` | the first line printed by the command called name in [segments]; run in the background, cached | `segment` |
+
+**Characters**
+
+| Token | What it prints | Color key |
+|---|---|---|
+| `\n` | newline |  |
+| `\\` | a backslash |  |
+| `\nnn` | character with octal code nnn, e.g. \101 is A |  |
+| `\_` | a real space (on the bar's top/bottom lines a plain space is see-through) |  |
+| `\[ \]` | ignored (accepted so bash prompts work unchanged) |  |
+
+**Command line**
+
+| Token | What it prints | Color key |
+|---|---|---|
+| `\c` | the command that was run; only means something in command_history and command_result | `command` |
+| `\m` | the ◆ mark | `mark` |
+| `\M` | the ❯ arrow | `arrow` |
+| `\G` | the git branch with its parentheses and a space before, " (main)"; nothing outside a repository | `git_clean/git_modified/git_staged/git_staged_modified` |
+
+**Variables**
+
+| Token | What it prints | Color key |
+|---|---|---|
+| `$NAME ${NAME}` | value of an environment variable (in a banner file only ${NAME}) | `variable` |
+
+
+Each token is painted with the theme key in its "Color key" column
+([section 9](#9-themes-and-colors)).
+
+![Git and system tokens](docs/img/tokens.svg)
+
+Notes:
+
+* `\g` is colored by the state of the repository: clean, changed, staged, or staged with more
+  changes.
+* `\I` (public IP) contacts `api.ipify.org` (or `icanhazip.com`, `ifconfig.me`) **only if
+  some prompt or banner of yours contains it**, at most once every 10 minutes, in the
+  background.
+* `\P` is empty during the first second after starting, while it takes its first sample.
+* `\k`, `\F`, `\Q`, `\P` and `\B` read `/proc` and `/sys`, so they work on Linux and WSL and
+  print nothing on macOS.
+* `\w{N}` keeps the last N components of the directory: `\w{2}` gives `…/dir/sub`.
+* `\D{fmt}` takes a `strftime` format: `\D{%Y-%m-%d}`.
+
+### Examples
+
+```ini
+# a two-line prompt: the first line goes above the bar
+bar_command = "\u@\h \w\n❯ "
+
+# git state in the row above the bar
+bar_above_right = "[\g] \b \S \C \U \Z"          # [main] ↑1 +2 ~3 ?1 ≡1
+
+# labels are plain text, so they take the theme's text color
+bar_under_right = "ext:\I int:\i mem:\F cpus:\Q cpu:\P up:\k bat:\B"
+
+# only show what exists: tokens that are empty print nothing, their labels stay
+bar_above_right = "\g \O"                         # branch, and "rebase 2/5" while one runs
+```
+
+---
+
+## 7. The lines around a command
+
+Two lines frame the output of every command:
+
+```
+◆ ~/project (main) ❯ ls            ← command_history
+Cargo.toml  README.md  src
+  ✓  3ms                            ← command_result
+```
+
+![History and result](docs/img/history-format.svg)
+
+Both are prompts, with the tokens above plus a few that only make sense here:
+
+| Token | Meaning |
+|---|---|
+| `\c` | the command that was run |
+| `\m` | the `◆` mark |
+| `\M` | the `❯` arrow |
+| `\G` | the git branch with parentheses and a leading space: ` (main)`; nothing outside a repository |
+| `\K` | the result as a mark: `✓` when it worked, `✗ exit 127` when it failed |
+| `\R` | how long it took: `50ms`, `1.2s`, `2m3s` |
+| `\?` / `\E` | the exit code / `✗ 127` only when it failed |
+
+In `command_result` they describe the command that **just ended**; anywhere else they
+describe the previous one. `brash --list-history-tokens` prints this section.
+
+```ini
+command_history = "\m \w\G \M \c"          # the default
+command_history = "\t \W\G \M \c"          # time, directory, branch, arrow, command
+command_history = "[\!] \c"                # history number and command
+command_history = "\m \u@\h \w\n  \M \c"   # two lines
+
+command_result  = "  \K  \R"               # the default:  ✓  50ms    or    ✗ exit 1  1.2s
+command_result  = "  \K"                   # only the mark
+command_result  = "  \E \R"                # the time when it worked; "✗ 1 1.2s" when it failed
+command_result  = "  \K in \R\n"           # ✓ in 50ms, then an empty line
+```
+
+---
+
+## 8. The logo and the banner
+
+At startup brash prints a logo (the built-in one, or your own file) with an entrance
+animation, then the problems in your configuration if there are any.
+
+![The logo](docs/img/banner.svg)
+
+* `show_banner = 0` turns it off.
+* `banner = "~/logo.txt"` uses a file instead. The file may contain **ANSI colors** (they are
+  kept as they are) and **any prompt token** (`\u`, `\h`, `\w`, `\g`, `\t`, `\d`, `\s`, `\v`...),
+  which are colored by the theme. Inside a banner file `$name`, `$(...)` and backticks are
+  literal (ASCII art is full of `$`), `${NAME}` is a variable, and `\\` gives a backslash.
+  Literal text with no color of its own takes the theme's `text` color.
+* To make a colored banner with a tool such as `rban` or `figlet` and keep its colors,
+  force them: such tools remove colors when their output is a pipe, so use their "always
+  color" option (`rban --color --ansi-only DEV > banner.txt`), not a plain `|tee`.
+* With `TERM=dumb`, `NO_COLOR` set, or when the output is not a terminal, the logo is printed
+  without colors and without animation.
+
+### Entrance animation
+
+`logo_fx` chooses it, `logo_fx_ms` its duration (`brash --list-logo-fx` lists them):
+
+| `logo_fx` | Effect | Also accepted |
+|---|---|---|
+| `none` | the logo appears at once | `off`, `no`, `0` |
+| `scroll` | slides in from the left edge *(default)* | `scroll_left`, `slide`, `slide_left`, `left` |
+| `scroll_right` | slides in from the right edge | `slide_right`, `right` |
+| `reveal` | uncovered from left to right | `wipe` |
+| `lines` | one row after another, from the top | `line`, `rows` |
+| `type` | typed out character by character | `typewriter`, `typing` |
+
+Any key press or a resize skips the animation. If the logo does not fit the screen, or the
+terminal has no colors, it is printed at once.
+
+### When the configuration has errors
+
+The logo turns **red** and **shakes** three times, and the problems are listed under it,
+each with its line:
+
+![Errors in the configuration](docs/img/config-error.svg)
+
+---
+
+## 9. Themes and colors
+
+A **theme** gives a color to every part of brash: the lines of the bar, the diamond, `✓` and
+`✗`, the git states, and **each token** of the prompts. There are 34 built in:
+
+`default` · `terminal` · `monokai` · `monokai-pro` · `dracula` · `nord` · `solarized-dark` ·
+`solarized-light` · `gruvbox-dark` · `gruvbox-light` · `tokyo-night` · `one-dark` · `one-light` ·
+`catppuccin-mocha` · `catppuccin-macchiato` · `catppuccin-frappe` · `catppuccin-latte` ·
+`github-dark` · `github-light` · `material-palenight` · `material-ocean` · `ayu-dark` ·
+`ayu-mirage` · `ayu-light` · `night-owl` · `synthwave-84` · `tomorrow-night` · `zenburn` ·
+`rose-pine` · `rose-pine-dawn` · `kanagawa` · `everforest` · `oceanic-next` · `vscode-dark` ·
+`darcula`
+
+```ini
+[style]
+theme = "dracula"
+```
+
+![dracula](docs/img/theme-dracula.svg)
+
+![solarized-light](docs/img/theme-solarized-light.svg)
+
+* **`default`**: a night-blue palette with nearby magentas; its text is bright white.
+* **`terminal`**: no fixed colors, only the 16 ANSI colors of your terminal, so it follows
+  your terminal's own theme (and the built-in logo keeps its own colors).
+* Names are forgiving: `Tokyo Night`, `tokyo_night` and `tokyo-night` are the same.
+* Every theme has a text color that suits it: light on the dark ones, dark on the light ones.
+
+See what a theme looks like, painted with its own colors:
+
+```sh
+brash --list-themes
+brash --preview-theme nord
+brash --preview-theme all
+```
+
+![preview](docs/img/preview-theme.svg)
+
+### Truecolor and 256 colors
+
+With `COLORTERM=truecolor` (or `24bit`) brash uses exact RGB colors. Otherwise it falls back
+to the nearest of the 256-color palette.
+
+### Your own theme: a `.theme` file
+
+Save a file `NAME.theme` in `~/.config/brash/` (or in `~/.config/brash/themes/`) and select
+it with `theme = "NAME"` (a path also works: `theme = "~/mytheme.theme"`). The quickest
+way to start is to dump an existing theme:
+
+```sh
+brash --dump-theme dracula > ~/.config/brash/mine.theme
+```
+
+A `.theme` file has the sections `[colors]`, `[git]` and `[prompt]`, one `key = color` per
+line, and an optional `base = "name"` that starts from another theme so you only write what
+changes:
+
+```ini
+base = "nord"
+
+[colors]
+accent = "#ff8800"
+
+[prompt]
+user  = "bright-green"
+input = "#ffffff"
+```
+
+A color is:
+
+* `"#rrggbb"` or `"#rgb"`;
+* a palette number, `"0"` to `"255"`;
+* an ANSI name: `black red green yellow blue magenta cyan gray dark-gray bright-red
+  bright-green bright-yellow bright-blue bright-magenta bright-cyan bright-white`.
+
+Some keys **follow** another one until you give them their own color (`host_full` follows
+`host`, `staged_count` follows `staged`...). Setting such a key to `"none"` (or `"inherit"`)
+makes it follow again. `text`, `command`, `variable`, `segment` and `result_time` use the
+terminal's color (or dim) with `"none"`.
+
+### Colors in `brash.conf` itself
+
+You do not need a file to change a color or two: the same sections and keys work inside
+`brash.conf`, and **what you write there wins over the theme**:
+
+```ini
+[style]
+theme = "dracula"
+
+[colors]
+accent = "#ff8800"        # the diamond and the arrow
+
+[git]
+clean = "bright-green"
+
+[prompt]
+text  = "#ffffff"         # literal text of the prompts
+input = "bright-cyan"     # what you type
+```
+
+A color in the wrong section, an unknown key or an invalid value is reported with its line.
+
+### Key reference
+
+The values shown are those of the `default` theme.
+
+#### `[colors]`
+
+| Key | Default theme | What it colors |
+|---|---|---|
+| `accent` | `#7aa2f7` | the diamond and the arrow before each command, the selected completion |
+| `path` | `#89ddff` | the working directory (the other path colors follow it) |
+| `branch` | `#bb9af7` | the git branch while its state is not known yet (see [git] below) |
+| `success` | `#5ccfe6` | the check mark after a command that worked |
+| `error` | `#f06bd9` | "exit N" after a failed command |
+| `warn` | `#c792ea` | the spinner while a command runs |
+| `line` | `#6a8ad1` | the horizontal lines of the command bar |
+| `logo` | `#7aa2f7` | base color of the built-in logo (its edges and highlights are shades of it) |
+
+#### `[git]`
+
+| Key | Default theme | What it colors |
+|---|---|---|
+| `clean` | `#5ccfe6` | branch color when the working tree is 100% clean |
+| `modified` | `#c792ea` | branch color with changed files that are not staged (new untracked files count too) |
+| `staged` | `#7aa2f7` | branch color with staged files, not committed, and nothing else changed |
+| `staged_modified` | `#f06bd9` | branch color with staged files AND more changes not staged |
+| `ahead_behind` | `#bb9af7` | \b  commits ahead and behind the upstream, `↑2↓1` (follows branch) |
+| `staged_count` | `#7aa2f7` | \S  how many files are staged, `+3` (follows staged) |
+| `changed_count` | `#c792ea` | \C  how many files are changed and not staged, `~2` (follows modified) |
+| `untracked_count` | `#c792ea` | \U  how many files are untracked, `?1` (follows modified) |
+| `stash` | `#bb9af7` | \Z  how many stashes, `≡1` (follows branch) |
+| `operation` | `#f06bd9` | \O  the operation in progress: rebase 2/5, merge... (follows error) |
+| `repo` | `#89ddff` | \N  the name of the repository (follows path) |
+| `repo_path` | `#4ea8e9` | \f  where you are inside the repository (follows dir) |
+| `tag` | `#bb9af7` | \L  the nearest tag, `v1.2-3-g5c3d8e2` (follows branch) |
+| `remote` | `#4ea8e9` | \o  the remote, `github.com/user/repo` (follows dir) |
+
+#### `[prompt]`
+
+| Key | Default theme | What it colors |
+|---|---|---|
+| `user` | `#5ccfe6` | \u  the user name |
+| `host` | `#7aa2f7` | \h \H  the host name |
+| `cwd` | `#89ddff` | \w  the current directory, whole path |
+| `dir` | `#4ea8e9` | \W  the current directory, last component |
+| `symbol` | `#a2aef4` | \$  the $ of a normal user |
+| `root` | `#f06bd9` | \$  the # when you are root |
+| `shell` | `#c6bbf7` | \s  the shell name |
+| `version` | `#ab91f1` | \v \V  the brash version |
+| `jobs` | `#8f9af1` | \j  the number of jobs |
+| `tty` | `#e6aff5` | \l  the terminal name |
+| `number` | `#f08ef1` | \! \#  the history / command number |
+| `time` | `#c792ea` | \t \T \@ \A  the time |
+| `date` | `#dc7bef` | \d \D{fmt}  the date |
+| `ip` | `#f293cf` | \i  the private IP address |
+| `ip_public` | `#f5adda` | \I  the public IP address |
+| `host_full` | `#7aa2f7` | \H  the full host name (follows host) |
+| `version_full` | `#ab91f1` | \V  the brash version (follows version) |
+| `history` | `#f08ef1` | \!  the history number (follows number) |
+| `time_12` | `#c792ea` | \T  the 12-hour time (follows time) |
+| `time_ampm` | `#c792ea` | \@  the 12-hour time with am/pm (follows time) |
+| `time_short` | `#c792ea` | \A  the 24-hour time without seconds (follows time) |
+| `date_format` | `#dc7bef` | \D{fmt}  a date with your own format (follows date) |
+| `variable` | `none` | $NAME ${NAME}  the value of an environment variable ("none": terminal color) |
+| `text` | `#ffffff` | the text of a prompt (and of the logo) that is not a token: labels, brackets, spaces ("none": terminal color) |
+| `input` | `#ffffff` | the command you type in the bar (follows text) |
+| `preview` | `#6a8ad1` | the faint rest of the command that Tab would complete, when `command_preview = 1` (follows line) |
+| `command` | `none` | \c  the command in the line printed when it runs ("none": dim) |
+| `mark` | `#7aa2f7` | \m  the ◆ mark (follows accent) |
+| `arrow` | `#7aa2f7` | \M  the ❯ arrow (follows accent) |
+| `memory` | `#e6aff5` | \F  memory in use out of the total, `3.2G/15.5G` (follows tty) |
+| `cpus` | `#ab91f1` | \Q  how many processors the machine has (follows uptime) |
+| `cpu` | `#c792ea` | \P  how busy the processors are, `12%` (follows warn) |
+| `result_ok` | `#5ccfe6` | \K  the check mark ✓ in the line printed when a command ends (follows success) |
+| `result_fail` | `#f06bd9` | \K  the "✗ exit N" of a command that failed, in that line (follows error) |
+| `result_time` | `none` | \R  how long the command took, in that line ("none": dim) |
+| `exit_ok` | `#5ccfe6` | \?  the exit code of the last command when it worked (follows success) |
+| `exit_fail` | `#f06bd9` | \?  and \E  the exit code when it failed (follows error) |
+| `duration` | `#c792ea` | \R  how long the last command took (follows warn) |
+| `path_short` | `#89ddff` | \p  the directory abbreviated, `~/r/brash` (follows cwd) |
+| `pyenv` | `#c6bbf7` | \y  the active Python environment (follows shell) |
+| `ssh` | `#c792ea` | \z  `ssh` inside an SSH session (follows warn) |
+| `battery` | `#5ccfe6` | \B  the battery, `87%` (follows success) |
+| `battery_low` | `#f06bd9` | \B  the battery when it is low and not charging (follows error) |
+| `uptime` | `#ab91f1` | \k  how long the machine has been on, `3d4h` (follows version) |
+| `segment` | `none` | \x{name}  the output of a [segments] command ("none": terminal color) |
+
+How the main ones relate: `text` colors the text of prompts that is not a token (labels,
+brackets, spaces) and the literal text of the logo; `input` is what you type in the bar and
+follows `text` until you set it; `command`, `mark` and `arrow` color the line printed when a
+command runs (`mark` and `arrow` follow `accent`); `result_ok`/`result_fail`/`result_time`
+color the result line.
+
+---
+
+## 10. Custom segments
+
+A **segment** is a shell command whose output you can show anywhere in a prompt with
+`\x{name}`:
+
+```ini
+[segments]
+ttl  = 30                                      # seconds a result is reused (default 30)
+kube = "kubectl config current-context"
+node = "node --version"
+load = "cut -d' ' -f1 /proc/loadavg"
+
+[style]
+bar_under_left  = "k8s:\x{kube}"
+bar_under_right = "node \x{node}  load \x{load}"
+```
+
+A segment **never makes the prompt wait**:
+
+* it runs in the background, with a limit of 3 seconds (then it is killed with all its
+  children);
+* the prompt shows its last result (nothing until the first one arrives);
+* it runs again when the result is older than `ttl` or when you change directory;
+* only the first line of the output is used, cleaned of control characters and cut to 60
+  characters; a command that fails or prints nothing shows nothing;
+* the command runs with your configured shell and in the current directory.
+
+A segment name may use letters, digits, `_` and `-`. Its color is the theme key `segment`.
+A banner that uses `\x{...}` waits up to 1.5 s for the first results.
+
+---
+
+## 11. Problems in the configuration
+
+brash checks the whole file when it starts and tells you **everything** that is wrong, each
+with its line, in the theme's warning color under the logo:
+
+* unknown sections and keys, and keys in the wrong section (`theme` in `[system]`);
+* lines that are not `key = value`, or text outside any section;
+* values that make no sense (`show_banner = maybe`, `logo_fx_ms = fast`, `mode = tiny`);
+* unknown tokens in a prompt, and `\x{name}` with no such segment;
+* unknown themes and unreadable files (the banner, a `.theme`), invalid colors;
+* a `shell` that does not exist or cannot run.
+
+brash always starts, falling back to the default for each wrong value. To make sure
+the warnings are seen, the logo turns red and shakes (see [section 8](#8-the-logo-and-the-banner)).
+
+---
+
+## 12. Command-line options
+
+```
+brash [OPTION]
+```
+
+Without options brash starts the shell.
+
+| Option | What it does |
+|---|---|
+| `--list-themes` | list the built-in themes and your `.theme` files |
+| `--preview-theme NAME` | show what theme `NAME` looks like; `all` shows every theme |
+| `--dump-theme NAME` | print a complete `.theme` file with the colors of `NAME` |
+| `--list-prompt-tokens` | the tokens for prompts, and the color key of each |
+| `--list-history-tokens` | the tokens for `command_history` and `command_result` (also `--list-result-tokens`) |
+| `--list-logo-fx` | the entrance animations for the logo |
+| `--dump-config` | the default `brash.conf`, all commented out |
+| `-V`, `--version` | the version |
+| `-h`, `--help` | the help |
+
+---
+
+## 13. Files, variables and platforms
+
+| Path | What |
+|---|---|
+| `~/.config/brash/brash.conf` | the configuration (`$XDG_CONFIG_HOME/brash/brash.conf` if that variable is set) |
+| `~/.config/brash/*.theme`, `~/.config/brash/themes/*.theme` | your themes |
+| `~/.brash_history` | the command history |
+| `~/.local/bin/brash` | the binary, when installed with `install.sh` |
+
+Variable brash sets: `BRASH=1`, for itself and everything it starts.
+
+Variables brash reads: `SHELL` (default shell), `XDG_CONFIG_HOME`, `HOME`, `COLORTERM`
+(`truecolor`/`24bit` for exact colors), `TERM`, `NO_COLOR`. For the installer: `BRASH_VERSION`,
+`BRASH_INSTALL_DIR`, `BRASH_BASE_URL`, `BRASH_REPO`.
+
+**Platforms**
+
+| System | Notes |
+|---|---|
+| Linux (x86-64, ARM64) | fully supported; the binary is static (musl) and needs no libraries |
+| WSL | same as Linux |
+| macOS (Intel, Apple Silicon) | supported; the system tokens `\k \F \Q \P \B` print nothing yet, and the default rows leave out `cpu:`/`mem:` |
+
+---
+
+## 14. Troubleshooting
+
+**The right side of the command line flickers (ssh + tmux).** brash draws each frame as one
+*synchronized update*. If your terminal or an old tmux ignores that, flicker can still
+happen; try a terminal and tmux that support it (tmux 3.4+; Alacritty 0.13+, kitty,
+WezTerm, foot, iTerm2, Windows Terminal) and, for a clock, `\A` instead of `\t` so it changes
+once a minute.
+
+**`tee`/Emacs lose the colors of a banner I made.** Many tools drop colors when the output is
+not a terminal; ask them to force it (`rban --color`). Emacs' ANSI modes (`ansi-color-apply`)
+turn the escape codes into display properties and delete them from the text, so saving the
+buffer stores plain text; generate the file outside Emacs.
+
+**My aliases do not work.** brash reads them from the shell in `[system] shell`
+(`shell -i -c alias`). Check that `shell` is the shell where they are defined.
+
+**A program draws wrongly or the bar does not come back.** Report it with the command: it is
+probably a full-screen program missing from the recognized list. brash handles the
+alternate screen automatically, but a program that never leaves it can confuse the bar.
+
+**`\I` (public IP) is empty.** It is looked up in the background the first time; it stays
+empty if you are offline or the lookup services are blocked.
+
+**Everything is red at startup.** There are problems in your `brash.conf`; they are listed
+under the logo. Fix those lines, or start from a fresh `brash --dump-config`.
+
+---
+
+## 15. Building, releases and contributing
+
+### From source
+
+You need a recent Rust toolchain ([rustup.rs](https://rustup.rs)).
+
+```sh
+git clone https://github.com/s-brue/brash
+cd brash
+cargo build --release          # target/release/brash
+cargo test                     # the unit tests
+```
+
+A fully static Linux binary:
+
+```sh
+rustup target add x86_64-unknown-linux-musl
+cargo build --release --target x86_64-unknown-linux-musl
+```
+
+### Releases
+
+Releases are made by GitHub Actions ([`release.yml`](.github/workflows/release.yml)). To
+publish version `0.2.0`:
+
+1. set `version = "0.2.0"` in `Cargo.toml` and commit it;
+2. `git tag v0.2.0 && git push origin v0.2.0`.
+
+The workflow checks that the tag matches `Cargo.toml`, builds and tests static binaries for
+`x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`, `x86_64-apple-darwin` and
+`aarch64-apple-darwin`, and publishes a GitHub release with, for each of them,
+`brash-<target>.tar.gz` and its `.sha256`, plus `install.sh`, `uninstall.sh` and `brash.conf`.
+`install.sh` always installs the latest release.
+
+[`ci.yml`](.github/workflows/ci.yml) builds, tests and runs `clippy` on Linux and macOS for
+every push and pull request.
+
+### The images of this guide
+
+They are generated from the real program by `scripts/screenshots.py` (it runs brash in a
+pseudo-terminal, reads the screen and draws SVG; it needs `pip install pyte`):
+
+```sh
+cargo build --release
+python3 scripts/screenshots.py
+```
+
+### Layout of the code
+
+| File | What |
+|---|---|
+| `src/main.rs` | startup, the main loop, scrollback, resize, command-line options |
+| `src/app.rs`, `src/keys.rs` | state, line editing and key bindings |
+| `src/ui.rs` | drawing the bar |
+| `src/prompt.rs` | prompt syntax and tokens |
+| `src/theme.rs` | themes, `.theme` files, colors |
+| `src/config.rs` | `brash.conf` |
+| `src/executor.rs`, `src/builtins.rs` | running commands, interactive programs, built-ins |
+| `src/banner.rs`, `src/fx.rs` | the logo and its animations |
+| `src/git.rs`, `src/sysinfo.rs`, `src/net.rs`, `src/segments.rs` | data for tokens |

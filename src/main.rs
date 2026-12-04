@@ -1,0 +1,678 @@
+mod app;
+mod banner;
+mod config;
+mod keys;
+mod builtins;
+mod completion;
+mod executor;
+mod fx;
+mod git;
+mod history;
+mod line_buffer;
+mod net;
+mod prompt;
+mod segments;
+mod sysinfo;
+mod theme;
+mod ui;
+
+use std::io::{self, Write};
+use std::sync::atomic::{AtomicU16, Ordering};
+use std::sync::mpsc;
+use std::time::Duration;
+
+use crossterm::{
+    cursor,
+    event::{self, Event},
+    execute,
+    terminal::{disable_raw_mode, enable_raw_mode},
+};
+use ratatui::{backend::Backend, buffer::Buffer, layout::Rect, widgets::{Paragraph, Widget, Wrap}, Terminal, TerminalOptions, Viewport, backend::CrosstermBackend};
+
+use app::{App, BrashEvent};
+use fx::Fx;
+use executor::run_passthrough;
+
+type Term = Terminal<CrosstermBackend<io::Stdout>>;
+
+/// Current height of the live area; it grows when the typed command wraps.
+static VIEW_H_NOW: AtomicU16 = AtomicU16::new(ui::VIEW_H);
+
+fn make_terminal() -> io::Result<Term> {
+    Terminal::with_options(
+        CrosstermBackend::new(io::stdout()),
+        TerminalOptions { viewport: Viewport::Inline(VIEW_H_NOW.load(Ordering::Relaxed)) },
+    )
+}
+
+/// Change the height of the live area (the bar grows/shrinks with the input).
+/// Growing at the bottom of the screen pushes the bar's top edge up; shrinking keeps the
+/// bar's bottom edge where it was.
+fn resize_view(terminal: &mut Term, want: u16, fill_row: &mut Option<u16>) -> io::Result<()> {
+    let rows = crossterm::terminal::size().map(|(_, r)| r).unwrap_or(24);
+    let area = terminal.get_frame().area();
+    let (old_top, old_h) = (area.y, area.height);
+    if want == old_h {
+        return Ok(());
+    }
+    let anchored = old_top + old_h >= rows; // bar sits on the last row of the screen
+    let mut out = io::stdout();
+    execute!(
+        out,
+        cursor::MoveTo(0, old_top),
+        crossterm::terminal::Clear(crossterm::terminal::ClearType::FromCursorDown)
+    )?;
+    let mut new_top = old_top;
+    if want < old_h && anchored {
+        if fill_row.is_some() {
+            // empty area above the bar: it just gets bigger
+            new_top = rows.saturating_sub(want);
+        } else {
+            // pull the text above down so no blank gap opens over the bar
+            let delta = old_h - want;
+            write!(out, "\x1b[{}T", delta)?;
+            new_top = old_top + delta;
+        }
+    }
+    execute!(out, cursor::MoveTo(0, new_top))?;
+    VIEW_H_NOW.store(want, Ordering::Relaxed);
+    *terminal = make_terminal()?;
+    if want > old_h {
+        // growing past the last row scrolls the screen up by `overflow` rows
+        let overflow = (old_top + want).saturating_sub(rows);
+        if let Some(r) = fill_row {
+            *fill_row = Some(r.saturating_sub(overflow));
+        }
+    }
+    Ok(())
+}
+
+const MAX_HISTORY: usize = 20_000;
+
+/// Write queued lines above the live viewport (they become real scrollback).
+///
+/// `fill_row` is `Some(row)` while the area above the bar is still empty (after a
+/// clear): lines are then written top-down at `row`. Once that area is full (or if
+/// it was never empty) lines go through `insert_before`, which scrolls the text up.
+fn flush_scrollback(
+    terminal: &mut Term,
+    app: &mut App,
+    fill_row: &mut Option<u16>,
+) -> io::Result<()> {
+    // the logo to play as an animation once everything queued before it is on screen
+    // the logo and the notes below it, to be played together as an animation
+    type Logo = (Vec<ratatui::text::Line<'static>>, Vec<ratatui::text::Line<'static>>);
+    let mut anim: Option<Logo> = None;
+    if app.pending_clear {
+        app.pending_clear = false;
+        // At startup the queued lines are the banner: keep them. A `clear` drops them.
+        let startup = std::mem::take(&mut app.startup_clear);
+        let keep = if startup { std::mem::take(&mut app.scrollback) } else { Vec::new() };
+        app.scrollback = keep;
+        if !startup {
+            app.history.clear();
+        }
+        let mut out = io::stdout();
+        // clear the screen; only an explicit `clear` also wipes the scrollback
+        write!(out, "{}", if startup { "\x1b[2J" } else { "\x1b[2J\x1b[3J" })?;
+        // park the cursor so the live bar sits at the bottom of the screen
+        let rows = crossterm::terminal::size().map(|(_, r)| r).unwrap_or(24);
+        let top = rows.saturating_sub(VIEW_H_NOW.load(Ordering::Relaxed));
+        execute!(out, cursor::MoveTo(0, top))?;
+        out.flush()?;
+        *terminal = make_terminal()?;
+        *fill_row = Some(0);
+        if startup {
+            // the logo first, then whatever went wrong while reading the configuration
+            let notes = std::mem::take(&mut app.startup_notes);
+            match app.banner.take() {
+                Some(b) if app.logo_fx == Fx::None && notes.is_empty() => {
+                    app.scrollback.extend(b); // as always: part of the text
+                    app.scrollback.extend(notes);
+                }
+                Some(b) => {
+                    anim = Some((b, notes));
+                }
+                None => app.scrollback.extend(notes),
+            }
+        }
+    }
+    write_scrollback(terminal, app, fill_row)?;
+    if let Some((lines, notes)) = anim {
+        play_banner(terminal, app, lines, notes, fill_row)?;
+    }
+    Ok(())
+}
+
+/// Draw `buf` (cells at 0,0) on the screen with its top row at `row0`.
+fn draw_rows(terminal: &mut Term, buf: &Buffer, row0: u16) -> io::Result<()> {
+    terminal.backend_mut().draw(buf.content().iter().enumerate().map(|(i, c)| {
+        let (x, y) = buf.pos_of(i);
+        (x, y + row0, c)
+    }))?;
+    Backend::flush(terminal.backend_mut())
+}
+
+/// Print the logo with its entrance effect (`logo_fx`), and below it the `notes` (problems
+/// found in the configuration). The notes are written first, right under the room the logo
+/// takes, so they are on screen from the start of the animation and not after it.
+///
+/// The last frame is the logo itself, written where the text would have gone, and it is
+/// remembered like any other text. Any key press or resize skips to the end. Without room for
+/// it (or without colors), everything is printed at once.
+fn play_banner(
+    terminal: &mut Term,
+    app: &mut App,
+    lines: Vec<ratatui::text::Line<'static>>,
+    notes: Vec<ratatui::text::Line<'static>>,
+    fill_row: &mut Option<u16>,
+) -> io::Result<()> {
+    let cols = terminal.size()?.width.max(1);
+    let region_h = terminal.get_frame().area().y;
+    // with errors in the configuration the logo turns red and shakes three times
+    let failed = !notes.is_empty();
+    let lines = if failed { banner::redden(lines) } else { lines };
+    let h = lines.len() as u16;
+    let row0 = fill_row.unwrap_or(0);
+    // rows the notes take once wrapped to the width
+    let note_rows = if notes.is_empty() {
+        0
+    } else {
+        Paragraph::new(notes.clone()).wrap(Wrap { trim: false }).line_count(cols) as u16
+    };
+    let fits = h > 0
+        && fill_row.is_some()
+        && row0 + h + note_rows <= region_h
+        && lines.iter().all(|l| l.width() <= cols as usize)
+        && banner::supports_ansi();
+    if !fits {
+        app.scrollback = lines;
+        app.scrollback.extend(notes);
+        return write_scrollback(terminal, app, fill_row);
+    }
+
+    app.history.extend(lines.iter().cloned());
+    app.history.extend(notes.iter().cloned());
+    let area = Rect::new(0, 0, cols, h);
+    let mut logo = Buffer::empty(area);
+    Paragraph::new(lines).render(area, &mut logo);
+
+    terminal.draw(|f| ui::render(f, app))?; // the bar is there from the start
+    if note_rows > 0 {
+        // under the logo's place, before anything moves
+        let narea = Rect::new(0, 0, cols, note_rows);
+        let mut nbuf = Buffer::empty(narea);
+        Paragraph::new(notes).wrap(Wrap { trim: false }).render(narea, &mut nbuf);
+        draw_rows(terminal, &nbuf, row0 + h)?;
+    }
+    let (fx_kind, ms) = if failed {
+        (fx::Fx::Shake, 450.0)
+    } else {
+        (app.logo_fx, app.config.logo_fx_ms.unwrap_or(700).clamp(50, 5000) as f64)
+    };
+    let start = std::time::Instant::now();
+    loop {
+        let t = (start.elapsed().as_secs_f64() * 1000.0 / ms).min(1.0);
+        draw_rows(terminal, &fx::frame(&logo, fx_kind, t), row0)?;
+        if t >= 1.0 || event::poll(Duration::from_millis(16))? {
+            break; // done, or a key / resize: leave the key for the main loop
+        }
+    }
+    draw_rows(terminal, &logo, row0)?; // the finished logo
+    let next = row0 + h + note_rows;
+    *fill_row = if next < region_h { Some(next) } else { None };
+    Ok(())
+}
+
+/// Write the queued lines above the bar (see `flush_scrollback`).
+fn write_scrollback(
+    terminal: &mut Term,
+    app: &mut App,
+    fill_row: &mut Option<u16>,
+) -> io::Result<()> {
+    if app.scrollback.is_empty() {
+        return Ok(());
+    }
+    let lines = std::mem::take(&mut app.scrollback);
+    app.history.extend(lines.iter().cloned());
+    if app.history.len() > MAX_HISTORY {
+        let extra = app.history.len() - MAX_HISTORY;
+        app.history.drain(..extra);
+    }
+    let width = terminal.size()?.width.max(1);
+    let region_h = terminal.get_frame().area().y; // rows above the bar
+    let mut start = 0;
+
+    if let Some(mut row) = *fill_row {
+        // don't waste the very first row on a blank margin
+        if row == 0 && lines.first().is_some_and(|l| l.width() == 0) {
+            start = 1;
+        }
+        while start < lines.len() && row < region_h {
+            let para = Paragraph::new(lines[start].clone()).wrap(Wrap { trim: false });
+            let h = para.line_count(width) as u16;
+            let direct = h.min(region_h - row);
+            let area = Rect::new(0, row, width, direct);
+            let mut buf = Buffer::empty(area);
+            para.clone().render(area, &mut buf);
+            terminal.backend_mut().draw(
+                buf.content().iter().enumerate().map(|(i, c)| {
+                    let (x, y) = buf.pos_of(i);
+                    (x, y, c)
+                }),
+            )?;
+            Backend::flush(terminal.backend_mut())?;
+            row += direct;
+            start += 1;
+            if h > direct {
+                // line only partly fits: the rest scrolls in below it
+                let rest = para.scroll((direct, 0));
+                terminal.insert_before(h - direct, |b| rest.render(b.area, b))?;
+                row = region_h;
+            }
+        }
+        *fill_row = if row < region_h { Some(row) } else { None };
+    }
+
+    for chunk in lines[start..].chunks(40) {
+        let para = Paragraph::new(chunk.to_vec()).wrap(Wrap { trim: false });
+        let h = para.line_count(width) as u16;
+        terminal.insert_before(h, |buf| para.render(buf.area, buf))?;
+    }
+    Ok(())
+}
+
+/// Hash of everything the live bar displays; a redraw is needed only when it changes.
+fn view_signature(app: &App) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    app.input_chars.hash(&mut h);
+    app.input_cursor.hash(&mut h);
+    if let Some((label, line, off)) = app.search_view() {
+        (label, line, off).hash(&mut h);
+    }
+    app.completions.hash(&mut h);
+    app.completion_idx.hash(&mut h);
+    app.bar_prompt().hash(&mut h); // changes when \t etc. tick over
+    app.bar_titles().hash(&mut h);
+    app.bar_around().hash(&mut h);
+    app.bar_command_right().hash(&mut h);
+    app.preview_text().hash(&mut h);
+    app.term_cols.hash(&mut h);
+    app.term_rows.hash(&mut h);
+    app.is_running().hash(&mut h);
+    if app.is_running() {
+        app.spinner_char().hash(&mut h);
+        app.running_command.hash(&mut h);
+        app.running_line_buffer.partial().hash(&mut h);
+    }
+    h.finish()
+}
+
+/// Repaint the whole visible screen after a resize, from `app.history`.
+///
+/// The terminal may re-wrap or shift what was on screen in ways we cannot know (the
+/// bar's full-width lines wrap when the window narrows...), so instead of guessing where
+/// the old bar was, every visible row is overwritten in place (no `2J`: that can push the
+/// old screen into the scrollback) with the last lines of history re-wrapped to the new
+/// width, and the bar is anchored again on the last rows.
+fn repaint(terminal: &mut Term, app: &App, fill_row: &mut Option<u16>) -> io::Result<()> {
+    let (cols, rows) = crossterm::terminal::size()?;
+    let cols = cols.max(1);
+    let want = ui::view_height(app, cols, rows);
+    let avail = rows.saturating_sub(want); // rows above the bar
+
+    // take lines from the end of the history until the area above the bar is full
+    let height = |l: &ratatui::text::Line<'static>| {
+        Paragraph::new(l.clone()).wrap(Wrap { trim: false }).line_count(cols) as u16
+    };
+    let mut total: u32 = 0;
+    let mut start = app.history.len();
+    while start > 0 && total < avail as u32 {
+        start -= 1;
+        total += height(&app.history[start]).max(1) as u32;
+    }
+    let skip = total.saturating_sub(avail as u32) as u16; // rows of the first line to cut
+
+    let mut out = io::stdout();
+    if avail > 0 {
+        let area = Rect::new(0, 0, cols, avail);
+        let mut buf = Buffer::empty(area);
+        Paragraph::new(app.history[start..].to_vec())
+            .wrap(Wrap { trim: false })
+            .scroll((skip, 0))
+            .render(area, &mut buf);
+        terminal.backend_mut().draw(
+            buf.content().iter().enumerate().map(|(i, c)| {
+                let (x, y) = buf.pos_of(i);
+                (x, y, c)
+            }),
+        )?;
+        Backend::flush(terminal.backend_mut())?;
+    }
+    // wipe the old bar area and put a fresh one on the last rows
+    execute!(
+        out,
+        cursor::MoveTo(0, avail),
+        crossterm::terminal::Clear(crossterm::terminal::ClearType::FromCursorDown)
+    )?;
+    VIEW_H_NOW.store(want, Ordering::Relaxed);
+    *terminal = make_terminal()?;
+    *fill_row = if total < avail as u32 { Some(total as u16) } else { None };
+    Ok(())
+}
+
+const HELP: &str = "brash: a shell wrapper with an inline command bar
+
+Usage: brash [OPTION]
+
+Without options it starts the shell. Settings live in ~/.config/brash/brash.conf:
+[style] (looks), [system] (the shell) and [segments] (your own commands for prompts).
+
+Options:
+  --list-themes          the color themes (built-in and your .theme files)
+  --preview-theme NAME   what theme NAME looks like, in its colors (\"all\": every theme)
+  --dump-theme NAME      a complete .theme file with the colors of theme NAME
+  --list-prompt-tokens   the tokens for prompts, and the key of each one's color
+  --list-history-tokens  the tokens for command_history and command_result (the lines printed when a
+                         command runs and when it ends; --list-result-tokens is the same)
+  --list-logo-fx         the entrance effects for the logo (logo_fx)
+  --dump-config          the default brash.conf, all commented, to start your own from
+  -V, --version          the version
+  -h, --help             this text
+";
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    if std::env::args().any(|a| a == "--help" || a == "-h") {
+        print!("{}", HELP);
+        return Ok(());
+    }
+    if std::env::args().any(|a| a == "--version" || a == "-V") {
+        println!("brash {}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
+    if std::env::args().any(|a| a == "--dump-config") {
+        print!("{}", include_str!("../brash.conf"));
+        return Ok(());
+    }
+    if std::env::args().any(|a| a == "--list-logo-fx") {
+        print!("{}", fx::help());
+        return Ok(());
+    }
+    if std::env::args().any(|a| a == "--list-history-tokens" || a == "--list-result-tokens") {
+        print!("{}", prompt::history_tokens_help());
+        return Ok(());
+    }
+    if std::env::args().any(|a| a == "--list-prompt-tokens") {
+        print!("{}", prompt::prompt_tokens_help());
+        return Ok(());
+    }
+    if std::env::args().any(|a| a == "--list-themes") {
+        for n in theme::list() {
+            println!("{}", n);
+        }
+        return Ok(());
+    }
+    // --preview-theme NAME|all: what a theme looks like, painted with its colors
+    {
+        let args: Vec<String> = std::env::args().collect();
+        if let Some(i) = args.iter().position(|a| a == "--preview-theme") {
+            let color = banner::supports_ansi();
+            return match args.get(i + 1).map(String::as_str) {
+                None => {
+                    eprintln!("brash: --preview-theme needs a theme name, or \"all\" (see: brash --list-themes)");
+                    std::process::exit(2);
+                }
+                Some("all") => {
+                    print!("{}", theme::preview_all(color));
+                    Ok(())
+                }
+                Some(name) => match theme::preview(name, color) {
+                    Some(text) => {
+                        print!("{}", text);
+                        Ok(())
+                    }
+                    None => {
+                        eprintln!("brash: unknown theme \"{}\" (see: brash --list-themes)", name);
+                        std::process::exit(1);
+                    }
+                },
+            };
+        }
+    }
+    // --dump-theme NAME: a complete .theme file to start your own from
+    let args: Vec<String> = std::env::args().collect();
+    if let Some(i) = args.iter().position(|a| a == "--dump-theme") {
+        let name = args.get(i + 1).map(String::as_str).unwrap_or("default");
+        return match theme::dump(name) {
+            Some(text) => {
+                print!("{}", text);
+                Ok(())
+            }
+            None => {
+                eprintln!("brash: unknown theme \"{}\" (see: brash --list-themes)", name);
+                std::process::exit(1);
+            }
+        };
+    }
+    // everything brash starts (the shell, the programs, other shells) can tell it is inside brash
+    std::env::set_var("BRASH", "1");
+    enable_raw_mode()?;
+
+    let (cols, rows) = crossterm::terminal::size()?;
+
+    let (pty_tx, pty_rx) = mpsc::channel::<BrashEvent>();
+    let mut app = App::new(cols, rows, pty_tx);
+    let mut terminal = make_terminal()?;
+
+    let result = run_loop(&mut terminal, &mut app, &pty_rx);
+
+    // Cleanup
+    disable_raw_mode().ok();
+    execute!(io::stdout(), cursor::Show).ok();
+    match result {
+        // normal exit: `leave` already put the cursor below the bar
+        Ok(code) => {
+            if code != 0 {
+                std::process::exit(code);
+            }
+            Ok(())
+        }
+        Err(e) => {
+            println!();
+            Err(e)
+        }
+    }
+}
+
+/// Leave the bar on screen as it is and put the cursor on the row right below it (under
+/// the `bar_under_*` row, if there is one), so the shell brash was started from prints its
+/// prompt there instead of over the bar.
+fn leave(terminal: &mut Term, app: &mut App, fill_row: &mut Option<u16>) -> io::Result<()> {
+    app.completions.clear();
+    app.exiting = true;
+    flush_scrollback(terminal, app, fill_row)?;
+    terminal.draw(|f| ui::render(f, app))?;
+    let area = terminal.get_frame().area();
+    // the last row of the live area is the (empty) completions row
+    execute!(io::stdout(), cursor::MoveTo(0, area.y + area.height - 1), cursor::Show)?;
+    Ok(())
+}
+
+fn run_loop(
+    terminal: &mut Term,
+    app: &mut App,
+    pty_rx: &mpsc::Receiver<BrashEvent>,
+) -> Result<i32, Box<dyn std::error::Error>> {
+    let mut fill_row: Option<u16> = None;
+    let mut last_sig: Option<u64> = None;
+    let mut pending_resize: Option<std::time::Instant> = None;
+    let mut relay_top: u16 = 0; // where the bar was when a full-screen program took over
+    let mut relay_resized = false;
+    loop {
+        // Handle pending passthrough before drawing
+        if let Some(p) = app.pending_passthrough.take() {
+            let top = terminal.get_frame().area().y;
+            // Wipe the live bar so the program starts on a clean line
+            terminal.clear()?;
+            let start = std::time::Instant::now();
+            let exit_code = run_passthrough(&p.command, &p.cwd);
+            let duration_ms = start.elapsed().as_millis();
+            // A full-screen program (vim, less...) prints nothing on the main screen: the cursor
+            // is where it started (`top`), plus the line break before it and the one after.
+            // The text above is untouched, so keep the layout: bar back in place, and the check
+            // mark goes right under the command instead of leaving a gap.
+            let (_, cy) = cursor::position().unwrap_or((0, 0));
+            if fill_row.is_some() && cy == top + 2 {
+                execute!(
+                    io::stdout(),
+                    cursor::MoveTo(0, top),
+                    crossterm::terminal::Clear(crossterm::terminal::ClearType::FromCursorDown)
+                )?;
+            } else {
+                // it wrote on the screen: re-anchor the bar below whatever it left
+                fill_row = None;
+            }
+            *terminal = make_terminal()?;
+            last_sig = None;
+            app.on_passthrough_done(p, exit_code, duration_ms);
+        }
+
+        // While a full-screen program owns the terminal we draw nothing ourselves.
+        // repaint once the window stopped changing size (dragging sends a burst of events)
+        if let Some(t) = pending_resize {
+            if t.elapsed() >= Duration::from_millis(120) {
+                pending_resize = None;
+                if !app.relay.active && !app.relay.starting {
+                    repaint(terminal, app, &mut fill_row)?;
+                    last_sig = None;
+                }
+            }
+        }
+
+        if !app.relay.active && !app.relay.starting && pending_resize.is_none() {
+            // the bar grows (upwards, at the bottom of the screen) when the command wraps
+            let want = ui::view_height(app, app.term_cols, app.term_rows);
+            if want != terminal.get_frame().area().height {
+                resize_view(terminal, want, &mut fill_row)?;
+                last_sig = None;
+            }
+
+            let had_output = !app.scrollback.is_empty() || app.pending_clear;
+            flush_scrollback(terminal, app, &mut fill_row)?;
+            // `[system] cmd`: once, right after the logo has been printed
+            if let Some(cmd) = app.startup_cmd.take() {
+                app.run_startup_command(cmd);
+            }
+
+            // Only touch the terminal when something visible changed. Constant output
+            // (even just cursor moves) makes many terminals jump back to the bottom,
+            // which breaks scrolling the scrollback with the mouse wheel.
+            app.update_preview();
+            let sig = view_signature(app);
+            if had_output || last_sig != Some(sig) {
+                // one synchronized update: the terminal shows the whole frame at once
+                // (terminals that do not know the sequences ignore it)
+                execute!(io::stdout(), crossterm::terminal::BeginSynchronizedUpdate)?;
+                let drawn = terminal.draw(|f| ui::render(f, app)).map(|_| ());
+                // Park the (hidden) real cursor on the input row so a resize can find the viewport.
+                let area = terminal.get_frame().area();
+                let parked = execute!(io::stdout(), cursor::MoveTo(0, area.y + ui::CURSOR_ROW));
+                execute!(io::stdout(), crossterm::terminal::EndSynchronizedUpdate)?;
+                drawn?;
+                parked?;
+                last_sig = Some(sig);
+            }
+        } else {
+            last_sig = None; // force a redraw once the program is done
+        }
+
+        // Drain PTY events (non-blocking)
+        loop {
+            match pty_rx.try_recv() {
+                Ok(BrashEvent::PtyOutput(data)) => app.on_pty_output(data),
+                Ok(BrashEvent::PtyExit(code)) => app.on_pty_exit(code),
+                _ => break,
+            }
+        }
+
+        // Full-screen program detected: hand the terminal over, relay its raw output
+        if app.relay.starting {
+            app.relay.starting = false;
+            flush_scrollback(terminal, app, &mut fill_row)?;
+            let top = terminal.get_frame().area().y;
+            relay_top = top;
+            relay_resized = false;
+            execute!(
+                io::stdout(),
+                cursor::MoveTo(0, top),
+                crossterm::terminal::Clear(crossterm::terminal::ClearType::FromCursorDown),
+                cursor::Show
+            )?;
+        }
+        if !app.relay.out.is_empty() {
+            let mut out = io::stdout();
+            out.write_all(&app.relay.out)?;
+            out.flush()?;
+            app.relay.out.clear();
+        }
+        if app.relay.finish {
+            app.relay.finish = false;
+            let mut out = io::stdout();
+            if app.relay.in_alt {
+                out.write_all(b"\x1b[?1049l")?; // program died without leaving
+            }
+            // reset modes a full-screen program may have left on
+            out.write_all(b"\x1b[0m\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?2004l\x1b[?1l\x1b>\x1b[?25h")?;
+            out.flush()?;
+            app.relay.in_alt = false;
+            app.relay.app_cursor = false;
+            // The program lived on the alternate screen, so the main screen is as we left it:
+            // put the bar back where it was and keep the layout (no gap before the check mark).
+            execute!(
+                io::stdout(),
+                cursor::MoveTo(0, relay_top),
+                crossterm::terminal::Clear(crossterm::terminal::ClearType::FromCursorDown)
+            )?;
+            *terminal = make_terminal()?;
+            if relay_resized {
+                // the window changed size meanwhile: what we remember is no longer valid
+                fill_row = None;
+                pending_resize = Some(std::time::Instant::now());
+            }
+        }
+
+        // Poll for crossterm events (timeout drives spinner refresh; short while relaying)
+        let poll_ms = if app.relay.active { 5 } else { 50 };
+        if event::poll(Duration::from_millis(poll_ms))? {
+            match event::read()? {
+                Event::Key(k) => {
+                    if app.handle_key(k) {
+                        app.quit = Some(0); // Ctrl+D on an empty line
+                    }
+                }
+                Event::Resize(new_cols, new_rows) => {
+                    app.term_cols = new_cols;
+                    app.term_rows = new_rows;
+                    if let Some(ref h) = app.pty_handle {
+                        h.resize(new_cols, new_rows);
+                    }
+                    if app.relay.active {
+                        relay_resized = true;
+                        continue; // the program redraws itself; nothing of ours is on screen
+                    }
+                    pending_resize = Some(std::time::Instant::now());
+                }
+                _ => {}
+            }
+        }
+
+        app.tick_spinner();
+        if app.quit.is_some() {
+            break;
+        }
+    }
+
+    leave(terminal, app, &mut fill_row)?;
+    Ok(app.quit.unwrap_or(0))
+}

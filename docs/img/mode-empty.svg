@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="864" height="240" viewBox="0 0 864 240">
+<rect width="100%" height="100%" rx="8" fill="#1e2030"/>
+<g font-family="DejaVu Sans Mono, Menlo, Consolas, monospace" font-size="14" xml:space="preserve">
+<text x="12.0" y="25" fill="#7aa2f7" textLength="8.4" lengthAdjust="spacing">◆</text>
+<text x="28.8" y="25" fill="#89ddff" textLength="75.6" lengthAdjust="spacing">~/project</text>
+<text x="104.4" y="25" fill="#c792ea" textLength="58.8" lengthAdjust="spacing"> (main)</text>
+<text x="171.6" y="25" fill="#7aa2f7" textLength="8.4" lengthAdjust="spacing">❯</text>
+<text x="188.4" y="25" fill="#d5d9e6" textLength="663.6" lengthAdjust="spacing">ls                                                                             </text>
+<text x="12.0" y="43" fill="#d5d9e6" textLength="840.0" lengthAdjust="spacing">Cargo.toml  README.md  notes.txt  src                                                               </text>
+<text x="28.8" y="61" fill="#5ccfe6" textLength="8.4" lengthAdjust="spacing">✓</text>
+<text x="54.0" y="61" fill="#d5d9e6" textLength="798.0" lengthAdjust="spacing">5ms                                                                                            </text>
+<text x="12.0" y="205" fill="#5ccfe6" textLength="33.6" lengthAdjust="spacing">user</text>
+<text x="45.6" y="205" fill="#ffffff" textLength="8.4" lengthAdjust="spacing">@</text>
+<text x="54.0" y="205" fill="#7aa2f7" textLength="25.2" lengthAdjust="spacing">box</text>
+<text x="87.6" y="205" fill="#89ddff" textLength="75.6" lengthAdjust="spacing">~/project</text>
+<text x="163.2" y="205" fill="#a2aef4" textLength="8.4" lengthAdjust="spacing">$</text>
+<text x="171.6" y="205" fill="#ffffff" textLength="67.2" lengthAdjust="spacing"> echo hi</text>
+<rect x="238.8" y="192" width="8.4" height="18" fill="#ffffff"/>
+<text x="616.8" y="205" fill="#ffffff" textLength="8.4" lengthAdjust="spacing">[</text>
+<text x="625.2" y="205" fill="#c792ea" textLength="33.6" lengthAdjust="spacing">main</text>
+<text x="658.8" y="205" fill="#ffffff" textLength="8.4" lengthAdjust="spacing">]</text>
+<text x="675.6" y="205" fill="#ffffff" textLength="33.6" lengthAdjust="spacing">cpu:</text>
+<text x="709.2" y="205" fill="#c792ea" textLength="16.8" lengthAdjust="spacing">1%</text>
+<text x="734.4" y="205" fill="#ffffff" textLength="33.6" lengthAdjust="spacing">mem:</text>
+<text x="768.0" y="205" fill="#e6aff5" textLength="84.0" lengthAdjust="spacing">783M/31.2G</text>
+</g></svg>

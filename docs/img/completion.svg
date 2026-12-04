@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="864" height="240" viewBox="0 0 864 240">
+<rect width="100%" height="100%" rx="8" fill="#1e2030"/>
+<g font-family="DejaVu Sans Mono, Menlo, Consolas, monospace" font-size="14" xml:space="preserve">
+<text x="12.0" y="133" fill="#7aa2f7" textLength="25.2" lengthAdjust="spacing">box</text>
+<text x="45.6" y="133" fill="#89ddff" textLength="75.6" lengthAdjust="spacing">~/project</text>
+<text x="801.6" y="133" fill="#ffffff" textLength="8.4" lengthAdjust="spacing">[</text>
+<text x="810.0" y="133" fill="#c792ea" textLength="33.6" lengthAdjust="spacing">main</text>
+<text x="843.6" y="133" fill="#ffffff" textLength="8.4" lengthAdjust="spacing">]</text>
+<text x="12.0" y="151" fill="#6a8ad1" textLength="840.0" lengthAdjust="spacing">────────────────────────────────────────────────────────────────────────────────────────────────────</text>
+<text x="12.0" y="169" fill="#a2aef4" textLength="8.4" lengthAdjust="spacing">$</text>
+<text x="20.4" y="169" fill="#ffffff" textLength="25.2" lengthAdjust="spacing"> ca</text>
+<rect x="45.6" y="156" width="8.4" height="18" fill="#ffffff"/>
+<text x="12.0" y="187" fill="#6a8ad1" textLength="840.0" lengthAdjust="spacing">────────────────────────────────────────────────────────────────────────────────────────────────────</text>
+<text x="12.0" y="205" fill="#5ccfe6" textLength="33.6" lengthAdjust="spacing">user</text>
+<text x="675.6" y="205" fill="#ffffff" textLength="33.6" lengthAdjust="spacing">cpu:</text>
+<text x="709.2" y="205" fill="#c792ea" textLength="16.8" lengthAdjust="spacing">1%</text>
+<text x="734.4" y="205" fill="#ffffff" textLength="33.6" lengthAdjust="spacing">mem:</text>
+<text x="768.0" y="205" fill="#e6aff5" textLength="84.0" lengthAdjust="spacing">778M/31.2G</text>
+<text x="12.0" y="223" fill="#7aa2f7" textLength="92.4" lengthAdjust="spacing" font-weight="bold">cairo-trace</text>
+<text x="104.4" y="223" fill="#d5d9e6" textLength="747.6" lengthAdjust="spacing">  cal  capsh  captoinfo  captree  cargo  cargo-clippy  cargo-fmt  cargo-miri  cat        </text>
+</g></svg>

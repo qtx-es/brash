@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="864" height="240" viewBox="0 0 864 240">
+<rect width="100%" height="100%" rx="8" fill="#1e2030"/>
+<g font-family="DejaVu Sans Mono, Menlo, Consolas, monospace" font-size="14" xml:space="preserve">
+<text x="12.0" y="25" fill="#7aa2f7" textLength="8.4" lengthAdjust="spacing">◆</text>
+<text x="28.8" y="25" fill="#89ddff" textLength="75.6" lengthAdjust="spacing">~/project</text>
+<text x="104.4" y="25" fill="#c792ea" textLength="58.8" lengthAdjust="spacing"> (main)</text>
+<text x="171.6" y="25" fill="#7aa2f7" textLength="8.4" lengthAdjust="spacing">❯</text>
+<text x="188.4" y="25" fill="#d5d9e6" textLength="663.6" lengthAdjust="spacing">echo hello                                                                     </text>
+<text x="12.0" y="43" fill="#d5d9e6" textLength="840.0" lengthAdjust="spacing">hello                                                                                               </text>
+<text x="28.8" y="61" fill="#5ccfe6" textLength="8.4" lengthAdjust="spacing">✓</text>
+<text x="54.0" y="61" fill="#d5d9e6" textLength="798.0" lengthAdjust="spacing">50ms                                                                                           </text>
+<text x="12.0" y="151" fill="#5ccfe6" textLength="33.6" lengthAdjust="spacing">user</text>
+<text x="45.6" y="151" fill="#ffffff" textLength="8.4" lengthAdjust="spacing">@</text>
+<text x="54.0" y="151" fill="#7aa2f7" textLength="25.2" lengthAdjust="spacing">box</text>
+<text x="79.2" y="151" fill="#6a8ad1" textLength="730.8" lengthAdjust="spacing">───────────────────────────────────────────────────────────────────────────────────────</text>
+<text x="810.0" y="151" fill="#c792ea" textLength="42.0" lengthAdjust="spacing">22:02</text>
+<text x="12.0" y="169" fill="#ffffff" textLength="33.6" lengthAdjust="spacing">❯ ls</text>
+<rect x="45.6" y="156" width="8.4" height="18" fill="#ffffff"/>
+<text x="12.0" y="187" fill="#89ddff" textLength="75.6" lengthAdjust="spacing">~/project</text>
+<text x="87.6" y="187" fill="#6a8ad1" textLength="764.4" lengthAdjust="spacing">───────────────────────────────────────────────────────────────────────────────────────────</text>
+<text x="12.0" y="205" fill="#ffffff" textLength="58.8" lengthAdjust="spacing">history</text>
+<text x="79.2" y="205" fill="#f08ef1" textLength="8.4" lengthAdjust="spacing">2</text>
+<text x="784.8" y="205" fill="#ffffff" textLength="16.8" lengthAdjust="spacing">up</text>
+<text x="810.0" y="205" fill="#ab91f1" textLength="42.0" lengthAdjust="spacing">3h49m</text>
+</g></svg>

@@ -1,0 +1,792 @@
+//! User configuration: `$XDG_CONFIG_HOME/brash/brash.conf`, falling back to
+//! `~/.config/brash/brash.conf`.
+//!
+//! ```text
+//! # comment (from # to end of line, unless inside quotes)
+//! [system]
+//! shell = "/bin/zsh"           # the shell commands are run with (default: $SHELL); a path or a name
+//! cmd   = "fastfetch"          # a command run once at startup, with only its output shown
+//!
+//! [segments]
+//! kube = "kubectl config current-context"   # a command whose output prompts can show: \x{kube}
+//! ttl  = 30                                  # seconds a result is reused (default 30)
+//!
+//! [style]
+//! banner = "/home/me/logo.txt"   # file printed at startup
+//! show_banner = 1                # 0 or 1 (default 1)
+//! mode = "full"                # full (default), simple (no bottom line or under row) or minimal (only the `above` row and the input line), empty (only the input line)
+//! command_preview = 0           # 1: show faintly, after the cursor, what Tab would complete
+//! logo_fx = "scroll"            # entrance effect (default scroll); brash --list-logo-fx shows them
+//! command_history = "\m \w\G \M \c"  # first line printed when a command runs (the default);
+//!                                # brash --list-history-tokens shows what it can contain
+//! command_result = "  \K  \R"      # the line printed when it ends (the default): ✓  50ms
+//! logo_fx_ms = 700               # how long it lasts (50-5000, default 700); any key skips it
+//! theme = "dracula"             # colors of lines, diamonds, ✓/✗, git branch... (brash --list-themes)
+//!                                # or a NAME.theme file in this directory (brash --dump-theme dracula)
+//!
+//! # prompts use bash PS1 syntax (\u \h \w \t ...)
+//! bar_command       = "$> "         # before the command you type (default: $ or # for root)
+//! bar_command_right = "\t"          # at the right end of that same line
+//!
+//! bar_top_left      = "\u@\h"      # on the bar's top line: left / center / right
+//! bar_top_center    = ""
+//! bar_top_right     = "\t"
+//! bar_bottom_left   = "\w"          # on the bar's bottom line
+//! bar_bottom_center = ""
+//! bar_bottom_right  = ""
+//!
+//! bar_above_left    = "\w"          # a row just above the bar's top line
+//! bar_above_center  = ""
+//! bar_above_right   = ""
+//! bar_under_left    = ""            # a row just below the bar's bottom line
+//! bar_under_center  = ""
+//! bar_under_right   = "\t"
+//! ```
+//!
+//! Single colors of the theme can be changed in `brash.conf` itself, with the sections and keys
+//! of a `.theme` file (`[colors]`, `[git]`, `[prompt]`); they win over the chosen theme:
+//!
+//! ```text
+//! [colors]
+//! accent = "#ff8800"
+//! [prompt]
+//! input  = "bright-green"
+//! ```
+//!
+//! The banner file may contain any prompt token too (`\u`, `\h`, `\w`, `\g`, `\t`, `${NAME}`...),
+//! colored by the theme; its own ANSI colors are kept. `$name`, `$(...)` and backticks stay
+//! literal there (ASCII art is full of `$`) and `\\` gives a backslash.
+//!
+//! Besides the bash escapes, brash has tokens of its own (`brash --list-prompt-tokens` lists
+//! them all, with the key of the color each one uses):
+//!
+//! * git: `\g` the branch (empty outside a repo), `\G` the same as ` (branch)`, `\b` ahead/behind
+//!   (`↑2↓1`), `\S` `\C` `\U` staged/changed/untracked files (`+3 ~2 ?1`), `\Z` stashes, `\O` the
+//!   operation in progress (`rebase 2/5`), `\N` the repository, `\f` where you are in it, `\L` the
+//!   nearest tag, `\o` the remote;
+//! * last command: `\?` its exit code, `\E` `✗ 127` only if it failed, `\R` how long it took;
+//! * directory: `\p` fish-style `~/r/brash`, `\w{2}` the last two components;
+//! * system: `\k` uptime, `\B` battery, `\F` memory (`3.2G/15.5G`), `\Q` how many processors,
+//!   `\P` how busy they are (`12%`), `\z` ssh, `\y` Python environment, `\i` the private IP and
+//!   `\I` the public one (looked up in the background on first use, only if a prompt or banner
+//!   contains it);
+//! * `\x{name}`: the output of a `[segments]` command. It never makes the prompt wait: it runs in
+//!   the background (3 s at most), shows its last result, and runs again when that is older than
+//!   `ttl` or you change directory.
+//!
+//! On the bar's top/bottom lines a plain space is see-through (the line shows through);
+//! use `\_` for a real, blank space. The `above` and `under` rows are ordinary rows: they
+//! exist only if you set one of their three prompts, and the bar grows by that row.
+//!
+//! Colors are not set in prompts: every token has its own color in the theme, in the `[prompt]`
+//! section of a `.theme` file: `user host host_full cwd dir symbol root shell version
+//! version_full jobs tty number history time time_12 time_ampm time_short date date_format ip
+//! ip_public variable text command mark arrow`, plus the four git colors for `\g` and `\G`.
+//! (`command`, `mark` and `arrow` color the line printed when a command runs, see
+//! `command_history`; the mark and the arrow follow `accent` until you set them.)
+//! The ones that are variants of
+//! another token (`host_full` for `\H`, `time_12` for `\T`...) follow its color until you
+//! give them their own. The text that is not a token (labels, brackets, spaces; also in the
+//! logo) has the color `text`, and what you type in the bar the color `input`, which follows
+//! `text` until you set it: every theme has a text color that suits it (bright white in the
+//! default one). Escape sequences (`\e[31m`, `\033[..m`) in a prompt are ignored. `brash --list-prompt-tokens` lists
+//! every token and the key of its color.
+
+use std::path::PathBuf;
+
+/// What the rows above and below the bar show when `brash.conf` says nothing about them
+/// (`bar_above_left = ""` and so on turn one off): host and directory, the git branch, the
+/// user, and the processors and memory.
+pub const DEFAULT_ABOVE_LEFT: &str = "\\h\\_\\w";
+pub const DEFAULT_ABOVE_RIGHT: &str = "[\\g]";
+/// The right of the one row there is (simple and minimal), and of the only line (empty).
+/// (The processor and memory tokens read /proc, so elsewhere, macOS, they are left out.)
+#[cfg(target_os = "linux")]
+const ABOVE_RIGHT_ALONE: &str = "[\\g] cpu:\\P mem:\\F";
+#[cfg(not(target_os = "linux"))]
+const ABOVE_RIGHT_ALONE: &str = "[\\g]";
+/// The prompt of the only line in empty mode: user, host and directory, then the usual $ or #.
+const EMPTY_COMMAND: &str = "\\u@\\h\\_\\w\\$ ";
+pub const DEFAULT_UNDER_LEFT: &str = "\\u";
+#[cfg(target_os = "linux")]
+pub const DEFAULT_UNDER_RIGHT: &str = "cpu:\\P mem:\\F";
+#[cfg(not(target_os = "linux"))]
+pub const DEFAULT_UNDER_RIGHT: &str = "";
+
+/// How much of the bar is shown (`mode` in `[style]`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Mode {
+    /// everything: the `above` row, both lines of the bar, the `under` row (the default)
+    #[default]
+    Full,
+    /// no bottom line and no `under` row: the `above` row and the bar's top line only
+    Simple,
+    /// the line where you type and the `above` row: no lines, no `under` row
+    Minimal,
+    /// only the line where you type (not recommended: nothing else is ever shown)
+    Empty,
+}
+
+impl Mode {
+    pub fn parse(s: &str) -> Option<Mode> {
+        match s.trim().to_lowercase().as_str() {
+            "full" => Some(Mode::Full),
+            "simple" => Some(Mode::Simple),
+            "minimal" => Some(Mode::Minimal),
+            "empty" => Some(Mode::Empty),
+            _ => None,
+        }
+    }
+    /// What the rows above and below the bar show when the file does not say (above left,
+    /// above right, under left, under right). The simple mode has no row below, so its
+    /// above row carries more.
+    pub fn default_rows(self) -> [&'static str; 4] {
+        match self {
+            Mode::Simple => ["\\u@\\h\\_\\w", ABOVE_RIGHT_ALONE, "", ""],
+            Mode::Minimal => [DEFAULT_ABOVE_LEFT, ABOVE_RIGHT_ALONE, "", ""],
+            _ => [DEFAULT_ABOVE_LEFT, DEFAULT_ABOVE_RIGHT, DEFAULT_UNDER_LEFT, DEFAULT_UNDER_RIGHT],
+        }
+    }
+
+    /// The bar's top line, bottom line.
+    pub fn lines(self) -> (bool, bool) {
+        match self {
+            Mode::Full => (true, true),
+            Mode::Simple => (true, false),
+            Mode::Minimal | Mode::Empty => (false, false),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Config {
+    /// `mode` in `[style]`: how much of the bar is shown.
+    pub mode: Mode,
+    /// `command_preview = 1`: show, faintly after the cursor, what Tab would complete.
+    pub preview: bool,
+    /// Path of the banner file; `None` = use the embedded logo.
+    pub banner: Option<String>,
+    pub show_banner: bool,
+    /// `[system] shell`: the shell every command is handed to (default: `$SHELL`).
+    pub shell: Option<String>,
+    /// `[system] cmd`: a command run once when brash starts, with only its output shown.
+    pub startup_cmd: Option<String>,
+    /// `[segments]`: custom commands whose output prompts can show with `\x{name}`.
+    pub segments: Vec<(String, String)>,
+    /// `ttl` in `[segments]`: seconds a result is reused.
+    pub segment_ttl: Option<u64>,
+    /// Entrance effect of the logo (`brash` prints the effect names with a bad value).
+    pub logo_fx: Option<String>,
+    /// How long the effect takes, in milliseconds.
+    pub logo_fx_ms: Option<u64>,
+    /// Format of the first line printed when a command runs (prompt syntax; `\c` is the command).
+    pub command_history: Option<String>,
+    /// Format of the line printed when a command ends (`\K` is ✓ or ✗ exit N, `\R` how long).
+    pub command_result: Option<String>,
+    /// Color theme name (`brash --list-themes`); `None` = the terminal's own colors.
+    pub theme: Option<String>,
+    /// Prompts (bash PS1 syntax). Top/bottom ones sit on the top/bottom border line
+    /// of the command bar; `bar_command` is the prompt before the typed command.
+    pub bar_top_left: Option<String>,
+    pub bar_top_center: Option<String>,
+    pub bar_top_right: Option<String>,
+    pub bar_command: Option<String>,
+    /// At the right end of the line where you type.
+    pub bar_command_right: Option<String>,
+    pub bar_bottom_left: Option<String>,
+    pub bar_bottom_center: Option<String>,
+    pub bar_bottom_right: Option<String>,
+    /// A row just above the bar's top line, and one just below its bottom line.
+    pub bar_above_left: Option<String>,
+    pub bar_above_center: Option<String>,
+    pub bar_above_right: Option<String>,
+    pub bar_under_left: Option<String>,
+    pub bar_under_center: Option<String>,
+    pub bar_under_right: Option<String>,
+    /// Colors from `[colors]`, `[git]` and `[prompt]` (line, key, value): they win over the theme.
+    pub colors: Vec<(usize, String, String)>,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            mode: Mode::Full,
+            preview: false,
+            banner: None,
+            show_banner: true,
+            shell: None,
+            startup_cmd: None,
+            segments: Vec::new(),
+            segment_ttl: None,
+            logo_fx: None,
+            logo_fx_ms: None,
+            command_history: None,
+            command_result: None,
+            theme: None,
+            bar_top_left: None,
+            bar_top_center: None,
+            bar_top_right: None,
+            bar_command: None,
+            bar_command_right: None,
+            bar_bottom_left: None,
+            bar_bottom_center: None,
+            bar_bottom_right: None,
+            bar_above_left: Some(DEFAULT_ABOVE_LEFT.to_string()),
+            bar_above_center: None,
+            bar_above_right: Some(DEFAULT_ABOVE_RIGHT.to_string()),
+            bar_under_left: Some(DEFAULT_UNDER_LEFT.to_string()),
+            bar_under_center: None,
+            bar_under_right: Some(DEFAULT_UNDER_RIGHT.to_string()),
+            colors: Vec::new(),
+        }
+    }
+}
+
+/// The directory with `brash.conf` and the user's `.theme` files.
+pub fn config_dir() -> Option<PathBuf> {
+    config_path()?.parent().map(|p| p.to_path_buf())
+}
+
+pub fn config_path() -> Option<PathBuf> {
+    let base = match std::env::var_os("XDG_CONFIG_HOME") {
+        Some(p) if !p.is_empty() => PathBuf::from(p),
+        _ => dirs::home_dir()?.join(".config"),
+    };
+    Some(base.join("brash").join("brash.conf"))
+}
+
+/// Read the configuration, with the problems found in it (the file name is part of each
+/// message). A missing file is not a problem: everything has a default.
+pub fn load_full() -> (Config, Vec<String>) {
+    let Some(path) = config_path() else { return (Config::default(), Vec::new()) };
+    match std::fs::read_to_string(&path) {
+        Ok(text) => parse_full(&text),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Config::default(), Vec::new()),
+        Err(e) => (Config::default(), vec![format!("brash: cannot read {}: {}", path.display(), e)]),
+    }
+}
+
+/// Remove a `#` comment, ignoring `#` inside single or double quotes.
+pub(crate) fn strip_comment(line: &str) -> &str {
+    let mut quote: Option<char> = None;
+    for (i, c) in line.char_indices() {
+        match (quote, c) {
+            (None, '"') | (None, '\'') => quote = Some(c),
+            (Some(q), c) if c == q => quote = None,
+            (None, '#') => return &line[..i],
+            _ => {}
+        }
+    }
+    line
+}
+
+pub(crate) fn unquote(v: &str) -> String {
+    let v = v.trim();
+    for q in ['"', '\''] {
+        if v.len() >= 2 && v.starts_with(q) && v.ends_with(q) {
+            return v[1..v.len() - 1].to_string();
+        }
+    }
+    v.to_string()
+}
+
+
+fn expand_home(p: &str) -> String {
+    if p == "~" || p.starts_with("~/") {
+        if let Some(h) = dirs::home_dir() {
+            return format!("{}{}", h.to_string_lossy(), &p[1..]);
+        }
+    }
+    p.to_string()
+}
+
+const FILE: &str = "brash.conf";
+
+/// The keys that hold a prompt format, checked for tokens that do not exist.
+const PROMPT_KEYS: [&str; 16] = [
+    "command_history",
+    "command_result",
+    "bar_command",
+    "bar_command_right",
+    "bar_top_left",
+    "bar_top_center",
+    "bar_top_right",
+    "bar_bottom_left",
+    "bar_bottom_center",
+    "bar_bottom_right",
+    "bar_above_left",
+    "bar_above_center",
+    "bar_above_right",
+    "bar_under_left",
+    "bar_under_center",
+    "bar_under_right",
+];
+
+fn parse_bool_opt(v: &str) -> Option<bool> {
+    match v.to_lowercase().as_str() {
+        "0" | "false" | "no" | "off" => Some(false),
+        "1" | "true" | "yes" | "on" => Some(true),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+pub fn parse(text: &str) -> Config {
+    parse_full(text).0
+}
+
+/// Parse `brash.conf`. Besides the settings, every problem comes back as a message with its
+/// line: unknown sections and keys, lines that are not `key = value`, values that make no
+/// sense, and tokens that do not exist in the prompts. Nothing is dropped silently.
+pub fn parse_full(text: &str) -> (Config, Vec<String>) {
+    let mut cfg = Config::default();
+    // unset until the whole file is read: the defaults of these rows depend on the mode
+    (cfg.bar_above_left, cfg.bar_above_right, cfg.bar_under_left, cfg.bar_under_right) = (None, None, None, None);
+    let mut warnings: Vec<String> = Vec::new();
+    let mut section = String::new();
+    let mut known = false; // is the current section one of ours?
+    let mut prompt_values: Vec<(usize, String, String)> = Vec::new();
+    for (idx, raw) in text.lines().enumerate() {
+        let n = idx + 1;
+        let line = strip_comment(raw).trim();
+        if line.is_empty() {
+            continue;
+        }
+        let mut warn = |msg: String| warnings.push(format!("{}: line {}: {}", FILE, n, msg));
+        if line.starts_with('[') {
+            if !line.ends_with(']') {
+                warn(format!("section header \"{}\" is not closed", line));
+                section = "?".to_string(); // its keys are not guessed at
+                known = false;
+                continue;
+            }
+            section = line[1..line.len() - 1].trim().to_lowercase();
+            known = matches!(section.as_str(), "style" | "system" | "segments" | "colors" | "git" | "prompt");
+            if !known {
+                warn(format!("unknown section [{}] (the sections are [style], [system], [segments], [colors], [git] and [prompt])", section));
+            }
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            warn(format!("\"{}\" is not a `key = value` line", line));
+            continue;
+        };
+        let key = key.trim().to_lowercase();
+        let value = unquote(value);
+        if section.is_empty() {
+            warn(format!("\"{}\" is outside any section (put it under [style] or [system])", key));
+            continue;
+        }
+        if !known {
+            continue; // the unknown section was reported once, at its header
+        }
+
+        if section == "segments" {
+            if key == "ttl" {
+                match value.trim().parse::<u64>() {
+                    Ok(s) if (1..=3600).contains(&s) => cfg.segment_ttl = Some(s),
+                    Ok(s) => {
+                        cfg.segment_ttl = Some(s.clamp(1, 3600));
+                        warn(format!("ttl {} is out of range, it is kept between 1 and 3600 seconds", s));
+                    }
+                    Err(_) => warn(format!("ttl must be a number of seconds, not \"{}\"", value)),
+                }
+            } else if key.is_empty() || !key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
+                warn(format!("\"{}\" is not a valid segment name (letters, digits, _ and - only)", key));
+            } else if value.trim().is_empty() {
+                warn(format!("segment \"{}\" has no command", key));
+            } else if cfg.segments.iter().any(|(n, _)| *n == key) {
+                warn(format!("segment \"{}\" is defined twice; the last one is used", key));
+                cfg.segments.retain(|(n, _)| *n != key);
+                cfg.segments.push((key, value));
+            } else {
+                cfg.segments.push((key, value));
+            }
+            continue;
+        }
+
+        if matches!(section.as_str(), "colors" | "git" | "prompt") {
+            match crate::theme::key_section(&key) {
+                Some(s) if s == section => cfg.colors.push((n, key, value)),
+                Some(s) => warn(format!("the color \"{}\" belongs in [{}], not in [{}]", key, s, section)),
+                None => warn(format!("unknown color \"{}\" in [{}] (brash --dump-theme default lists them)", key, section)),
+            }
+            continue;
+        }
+
+        if section == "system" {
+            match key.as_str() {
+                "shell" => {
+                    if !value.is_empty() {
+                        cfg.shell = Some(expand_home(&value));
+                    }
+                }
+                "cmd" => {
+                    if !value.trim().is_empty() {
+                        cfg.startup_cmd = Some(value.trim().to_string());
+                    }
+                }
+                "banner" | "show_banner" | "mode" | "command_preview" | "theme" | "logo_fx" | "logo_fx_ms" | "command_history" => {
+                    warn(format!("\"{}\" belongs in [style], not in [system]", key))
+                }
+                _ => warn(format!("unknown key \"{}\" in [system] (the keys are shell and cmd)", key)),
+            }
+            continue;
+        }
+
+        match key.as_str() {
+            "banner" => {
+                if !value.is_empty() {
+                    cfg.banner = Some(expand_home(&value));
+                }
+            }
+            "show_banner" => match parse_bool_opt(&value) {
+                Some(b) => cfg.show_banner = b,
+                None => warn(format!("show_banner must be 0 or 1, not \"{}\"", value)),
+            },
+            "command_preview" => match parse_bool_opt(&value) {
+                Some(b) => cfg.preview = b,
+                None => warn(format!("command_preview must be 0 or 1, not \"{}\"", value)),
+            },
+            "mode" => {
+                if !value.is_empty() {
+                    match Mode::parse(&value) {
+                        Some(m) => cfg.mode = m,
+                        None => warn(format!("unknown mode \"{}\" (full, simple, minimal or empty); using full", value)),
+                    }
+                }
+            }
+            "logo_fx" => {
+                if !value.is_empty() {
+                    if crate::fx::Fx::parse(&value).is_none() {
+                        let names = crate::fx::names().join(", ");
+                        warn(format!("unknown logo_fx \"{}\" (try: {}); there will be no effect", value, names));
+                    }
+                    cfg.logo_fx = Some(value.clone());
+                }
+            }
+            "logo_fx_ms" => match value.trim().parse::<u64>() {
+                Ok(ms) => {
+                    if !(50..=5000).contains(&ms) {
+                        warn(format!("logo_fx_ms {} is out of range, it is kept between 50 and 5000", ms));
+                    }
+                    cfg.logo_fx_ms = Some(ms);
+                }
+                Err(_) => warn(format!("logo_fx_ms must be a number of milliseconds, not \"{}\"", value)),
+            },
+            "command_history" => {
+                if !value.is_empty() {
+                    cfg.command_history = Some(value.clone());
+                }
+            }
+            "command_result" => {
+                if !value.is_empty() {
+                    cfg.command_result = Some(value.clone());
+                }
+            }
+            "theme" => {
+                if !value.is_empty() {
+                    cfg.theme = Some(value.clone());
+                }
+            }
+            // an empty value means "no prompt here" (bar_command: an empty prompt)
+            "bar_top_left" => cfg.bar_top_left = Some(value.clone()),
+            "bar_top_center" => cfg.bar_top_center = Some(value.clone()),
+            "bar_top_right" => cfg.bar_top_right = Some(value.clone()),
+            "bar_command" => cfg.bar_command = Some(value.clone()),
+            "bar_command_right" => cfg.bar_command_right = Some(value.clone()),
+            "bar_bottom_left" => cfg.bar_bottom_left = Some(value.clone()),
+            "bar_bottom_center" => cfg.bar_bottom_center = Some(value.clone()),
+            "bar_bottom_right" => cfg.bar_bottom_right = Some(value.clone()),
+            "bar_above_left" => cfg.bar_above_left = Some(value.clone()),
+            "bar_above_center" => cfg.bar_above_center = Some(value.clone()),
+            "bar_above_right" => cfg.bar_above_right = Some(value.clone()),
+            "bar_under_left" => cfg.bar_under_left = Some(value.clone()),
+            "bar_under_center" => cfg.bar_under_center = Some(value.clone()),
+            "bar_under_right" => cfg.bar_under_right = Some(value.clone()),
+            "shell" => warn("\"shell\" belongs in [system], not in [style]".to_string()),
+            _ => warn(format!("unknown key \"{}\" in [style]", key)),
+        }
+
+        if PROMPT_KEYS.contains(&key.as_str()) {
+            prompt_values.push((n, key.clone(), value.clone()));
+        }
+    }
+    // the tokens of a prompt format must exist, and `\x{name}` needs its segment; this is done
+    // last because a segment may be defined below the prompt that uses it
+    let segment_names: Vec<String> = cfg.segments.iter().map(|(n, _)| n.clone()).collect();
+    for (n, key, value) in prompt_values {
+        for problem in crate::prompt::check_format(&value, key == "command_history" || key == "command_result", &segment_names) {
+            warnings.push(format!("{}: line {}: {}: {}", FILE, n, key, problem));
+        }
+    }
+    // empty mode has no rows at all: its one line carries the right-hand part instead
+    if cfg.mode == Mode::Empty {
+        cfg.bar_command_right.get_or_insert_with(|| ABOVE_RIGHT_ALONE.to_string());
+        cfg.bar_command.get_or_insert_with(|| EMPTY_COMMAND.to_string());
+    }
+    let [al, ar, ul, ur] = cfg.mode.default_rows();
+    for (field, default) in [
+        (&mut cfg.bar_above_left, al),
+        (&mut cfg.bar_above_right, ar),
+        (&mut cfg.bar_under_left, ul),
+        (&mut cfg.bar_under_right, ur),
+    ] {
+        field.get_or_insert_with(|| default.to_string());
+    }
+    warnings.sort_by_key(|w| {
+        // keep them in the order of the file (messages start with "brash.conf: line N:")
+        w.split("line ").nth(1).and_then(|r| r.split(':').next()).and_then(|n| n.parse::<usize>().ok()).unwrap_or(0)
+    });
+    (cfg, warnings)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn defaults() {
+        assert_eq!(parse(""), Config::default());
+    }
+
+    #[test]
+    fn parses_style() {
+        let c = parse("# top\n[style]\nbanner=\"/a/b c.txt\"  # note\nshow_banner = 0\n");
+        assert_eq!(c.banner.as_deref(), Some("/a/b c.txt"));
+        assert!(!c.show_banner);
+    }
+
+    #[test]
+    fn theme_key() {
+        assert_eq!(parse("[style]\ntheme = \"monokai\"  # x").theme.as_deref(), Some("monokai"));
+        assert_eq!(parse("[style]\ntheme=\"\"").theme, None);
+        assert_eq!(parse("").theme, None);
+    }
+
+    #[test]
+    fn prompts() {
+        let c = parse("[style]\nbar_top_left = \"\\u@\\h\"  # who\nbar_command = \"$> \"\nbar_bottom_right=\"\\t\"\nbar_top_center=\"\"\n");
+        assert_eq!(c.bar_top_left.as_deref(), Some("\\u@\\h"));
+        assert_eq!(c.bar_command.as_deref(), Some("$> "));
+        assert_eq!(c.bar_bottom_right.as_deref(), Some("\\t"));
+        assert_eq!(c.bar_top_center.as_deref(), Some(""));
+        assert_eq!(c.bar_bottom_left, None);
+    }
+
+    fn problems(text: &str) -> Vec<String> {
+        parse_full(text).1
+    }
+
+    #[test]
+    fn a_valid_configuration_has_no_problems() {
+        let ok = "# my config\n[system]\nshell = \"/bin/sh\"\n[style]\nbanner = \"/tmp/x\"\nshow_banner = 1\nlogo_fx = \"scroll\"\n\
+                  logo_fx_ms = 700\ntheme = nord\ncommand_history = \"\\m \\w\\G \\M \\c\"\nbar_command = \"\\$ \"\n\
+                  bar_top_left = \"\\u@\\h\"\nbar_top_right = \"\\t\"\nbar_under_left = \"\\w \\D{%Y}\"\nbar_above_right = \"\\g\"\n";
+        assert_eq!(problems(ok), Vec::<String>::new());
+        assert_eq!(problems(""), Vec::<String>::new());
+        assert_eq!(problems("# nothing but comments\n\n"), Vec::<String>::new());
+    }
+
+    #[test]
+    fn every_problem_is_reported_with_its_line() {
+        let w = problems("[style]\nbogus = 1\ntheme = nord\n[nope]\nx = 1\n[system]\nfoo = 2\n");
+        assert_eq!(w.len(), 3, "{w:?}");
+        assert!(w[0].starts_with("brash.conf: line 2:") && w[0].contains("unknown key \"bogus\" in [style]"));
+        assert!(w[1].starts_with("brash.conf: line 4:") && w[1].contains("unknown section [nope]"));
+        assert!(w[2].starts_with("brash.conf: line 7:") && w[2].contains("unknown key \"foo\" in [system]"));
+        // the keys of an unknown section are not reported one by one
+        assert!(!w.iter().any(|m| m.contains("\"x\"")));
+    }
+
+    #[test]
+    fn lines_that_make_no_sense() {
+        let w = problems("theme = nord\n[style]\nthis is not a setting\n[style\ntheme = x\n");
+        assert!(w.iter().any(|m| m.contains("line 1") && m.contains("outside any section")), "{w:?}");
+        assert!(w.iter().any(|m| m.contains("line 3") && m.contains("not a `key = value` line")), "{w:?}");
+        assert!(w.iter().any(|m| m.contains("line 4") && m.contains("is not closed")), "{w:?}");
+        // after a broken header its keys are not guessed at
+        assert_eq!(w.len(), 3, "{w:?}");
+    }
+
+    #[test]
+    fn values_that_are_wrong() {
+        let w = problems("[style]\nshow_banner = maybe\nlogo_fx_ms = fast\nlogo_fx_ms = 9\nlogo_fx_ms = 99999\nlogo_fx = explode\n");
+        assert!(w[0].contains("line 2") && w[0].contains("show_banner must be 0 or 1"), "{w:?}");
+        assert!(w[1].contains("line 3") && w[1].contains("must be a number of milliseconds"), "{w:?}");
+        assert!(w[2].contains("line 4") && w[2].contains("out of range"), "{w:?}");
+        assert!(w[3].contains("line 5") && w[3].contains("out of range"), "{w:?}");
+        assert!(w[4].contains("line 6") && w[4].contains("unknown logo_fx \"explode\"") && w[4].contains("scroll_right"), "{w:?}");
+        assert_eq!(w.len(), 5);
+        // the valid spellings are all accepted
+        for v in ["0", "1", "true", "False", "yes", "NO", "on", "off"] {
+            assert!(problems(&format!("[style]\nshow_banner = {v}\n")).is_empty(), "{v}");
+        }
+    }
+
+    #[test]
+    fn keys_in_the_wrong_section_say_where_they_go() {
+        let w = problems("[style]\nshell = zsh\n[system]\ntheme = nord\nshow_banner = 0\n");
+        assert!(w[0].contains("\"shell\" belongs in [system]"), "{w:?}");
+        assert!(w[1].contains("\"theme\" belongs in [style]"), "{w:?}");
+        assert!(w[2].contains("\"show_banner\" belongs in [style]"), "{w:?}");
+        // and none of them took effect
+        let c = parse("[style]\nshell = zsh\n[system]\ntheme = nord\n");
+        assert_eq!((c.shell, c.theme), (None, None));
+    }
+
+    #[test]
+    fn prompt_formats_are_checked_for_tokens_that_do_not_exist() {
+        let w = problems("[style]\nbar_top_left = \"\\u \\q\"\nbar_command = \"\\c> \"\ncommand_history = \"\\c \\e[31m\"\nbar_under_right = \"$(date)\"\n");
+        assert!(w.iter().any(|m| m.contains("line 2") && m.contains("bar_top_left") && m.contains("unknown token \\q")), "{w:?}");
+        assert!(w.iter().any(|m| m.contains("line 3") && m.contains("bar_command") && m.contains("only means something in command_history")), "{w:?}");
+        // \c is fine in command_history, but \e is not
+        assert!(!w.iter().any(|m| m.contains("line 4") && m.contains("command_history") && m.contains("only means")), "{w:?}");
+        assert!(w.iter().any(|m| m.contains("line 4") && m.contains("\\e is ignored")), "{w:?}");
+        assert!(w.iter().any(|m| m.contains("line 5") && m.contains("command substitution")), "{w:?}");
+        assert_eq!(w.len(), 4, "{w:?}");
+    }
+
+    #[test]
+    fn system_section_sets_the_shell() {
+        let c = parse("[system]\nshell = \"/bin/zsh\"  # my shell\n[style]\nshell = \"/bin/fish\"\n");
+        assert_eq!(c.shell.as_deref(), Some("/bin/zsh")); // only in [system]
+        assert_eq!(parse("[system]\nshell = zsh\n").shell.as_deref(), Some("zsh"));
+        assert_eq!(parse("[system]\nshell = \"\"\n").shell, None);
+        assert_eq!(parse("[style]\nshell = \"zsh\"\n").shell, None);
+        assert_eq!(parse("shell = zsh").shell, None);
+        // the two sections coexist
+        let both = parse("[system]\nshell = \"~/bin/mysh\"\n[style]\ntheme = \"nord\"\n");
+        assert_eq!(both.theme.as_deref(), Some("nord"));
+        let shell = both.shell.unwrap();
+        assert!(shell.ends_with("/bin/mysh") && !shell.starts_with('~'), "{shell}"); // ~ is expanded
+    }
+
+    #[test]
+    fn command_history_key() {
+        let c = parse("[style]\ncommand_history = \"\\t \\c\"  # when it ran\n");
+        assert_eq!(c.command_history.as_deref(), Some("\\t \\c"));
+        assert_eq!(parse("[style]\ncommand_history = \"\"").command_history, None);
+        assert_eq!(parse("").command_history, None);
+    }
+
+    #[test]
+    fn command_result_key() {
+        let c = parse("[style]\ncommand_result = \"  \\K in \\R\"  # how it went\n");
+        assert_eq!(c.command_result.as_deref(), Some("  \\K in \\R"));
+        assert_eq!(parse("[style]\ncommand_result = \"\"").command_result, None);
+        assert_eq!(parse("").command_result, None);
+        // its tokens are checked like the other prompts', and \c is allowed (the command that ended)
+        let w = problems("[style]\ncommand_result = \"\\K \\c \\q\"\nbar_command = \"\\c\"\n");
+        assert!(w.iter().any(|m| m.contains("line 2") && m.contains("command_result") && m.contains("unknown token \\q")), "{w:?}");
+        assert!(!w.iter().any(|m| m.contains("line 2") && m.contains("only means")), "{w:?}");
+        assert!(w.iter().any(|m| m.contains("line 3") && m.contains("bar_command") && m.contains("only means")), "{w:?}");
+        assert!(problems("[style]\ncommand_result = \"  \\K  \\R\"\n").is_empty());
+    }
+
+    #[test]
+    fn logo_effect_keys() {
+        let c = parse("[style]\nlogo_fx = \"scroll\"  # in from the left\nlogo_fx_ms = 450\n");
+        assert_eq!(c.logo_fx.as_deref(), Some("scroll"));
+        assert_eq!(c.logo_fx_ms, Some(450));
+        let d = parse("[style]\nlogo_fx_ms = fast\nlogo_fx = \"\"\n");
+        assert_eq!((d.logo_fx, d.logo_fx_ms), (None, None));
+    }
+
+    #[test]
+    fn above_and_under_prompts() {
+        let c = parse("[style]\nbar_above_left = \"\\w\"\nbar_above_center=\"x\"\nbar_above_right = \"\\t\" # t\nbar_under_left=\"a\"\nbar_under_center = \"b\"\nbar_under_right = \"c\"\n");
+        assert_eq!(c.bar_above_left.as_deref(), Some("\\w"));
+        assert_eq!(c.bar_above_center.as_deref(), Some("x"));
+        assert_eq!(c.bar_above_right.as_deref(), Some("\\t"));
+        assert_eq!(c.bar_under_left.as_deref(), Some("a"));
+        assert_eq!(c.bar_under_center.as_deref(), Some("b"));
+        assert_eq!(c.bar_under_right.as_deref(), Some("c"));
+        // nothing set: the default rows; an empty value turns one off
+        let d = parse("");
+        assert_eq!(d.bar_above_left.as_deref(), Some(DEFAULT_ABOVE_LEFT));
+        assert_eq!(d.bar_under_right.as_deref(), Some(DEFAULT_UNDER_RIGHT));
+        assert_eq!(parse("[style]\nbar_above_left = \"\"").bar_above_left.as_deref(), Some(""));
+        assert_eq!(d.bar_above_center, None);
+        let simple = parse("[style]\nmode = simple\nbar_above_left = \"x\"");
+        assert_eq!(simple.bar_above_left.as_deref(), Some("x"));
+        let right = Some(ABOVE_RIGHT_ALONE);
+        assert_eq!(parse("[style]\nmode = minimal").bar_above_right.as_deref(), right);
+        assert_eq!(parse("[style]\nmode = empty").bar_command_right.as_deref(), right);
+        assert_eq!(parse("[style]\nmode = empty\nbar_command_right = \"\"").bar_command_right.as_deref(), Some(""));
+        assert_eq!(parse("[style]\nmode = full").bar_command_right, None);
+        assert_eq!(parse("[style]\nmode = empty").bar_command.as_deref(), Some("\\u@\\h\\_\\w\\$ "));
+        assert_eq!(parse("[style]\nmode = empty\nbar_command = \"> \"").bar_command.as_deref(), Some("> "));
+        assert_eq!(parse("[style]\nmode = full").bar_command, None);
+        assert_eq!(simple.bar_above_right.as_deref(), Some(ABOVE_RIGHT_ALONE));
+    }
+
+    #[test]
+    fn hash_in_quotes_and_other_sections() {
+        let c = parse("[other]\nbanner=/x\n[style]\nbanner = '/tmp/a#b'\nshow_banner=1 # on\n");
+        assert_eq!(c.banner.as_deref(), Some("/tmp/a#b"));
+        assert!(c.show_banner);
+    }
+
+    /// The file shipped with brash: all commented, and every example in it valid.
+    #[test]
+    fn the_shipped_conf_is_valid_when_uncommented() {
+        let shipped = include_str!("../brash.conf");
+        let (cfg, w) = parse_full(shipped);
+        assert!(w.is_empty() && cfg.colors.is_empty() && cfg.theme.is_none(), "{w:?}");
+        // the colors: every example line, uncommented, is a known key in its own section
+        let colors = shipped.split("[colors]").nth(1).expect("colors section");
+        let uncommented: String = format!("[colors]{}", colors)
+            .lines()
+            .map(|l| l.strip_prefix("# ").filter(|r| r.contains(" = \"")).unwrap_or(l).to_string() + "\n")
+            .collect();
+        let (cfg, w) = parse_full(&uncommented);
+        assert!(w.is_empty(), "{w:?}");
+        assert!(cfg.colors.len() > 60, "{}", cfg.colors.len());
+    }
+
+    #[test]
+    fn colors_in_the_conf_are_checked() {
+        let w = problems("[colors]\naccent = \"#fff\"\nnope = \"#fff\"\nclean = \"#fff\"\n[prompt]\nuser = \"zzz\"\n");
+        assert_eq!(w.len(), 2, "{w:?}"); // `nope` unknown; `clean` belongs in [git]
+        let c = parse("[colors]\naccent = \"#fff\"\n[prompt]\nuser = red\n");
+        assert_eq!(c.colors.len(), 2);
+    }
+}
+
+#[cfg(test)]
+mod mode_tests {
+    use super::*;
+
+    #[test]
+    fn preview_is_a_switch() {
+        assert!(!parse("").preview);
+        assert!(parse("[style]\ncommand_preview = 1").preview);
+        assert!(!parse("[style]\ncommand_preview = 0").preview);
+        let (c, w) = parse_full("[style]\ncommand_preview = maybe");
+        assert!(!c.preview && w.len() == 1);
+    }
+
+    #[test]
+    fn the_startup_command_is_read() {
+        assert_eq!(parse("[system]\ncmd = \"fastfetch --logo none\"").startup_cmd.as_deref(), Some("fastfetch --logo none"));
+        assert_eq!(parse("[system]\ncmd = \"\"").startup_cmd, None);
+        assert_eq!(parse("").startup_cmd, None);
+        let (c, w) = parse_full("[style]\ncmd = \"ls\"\n");
+        assert_eq!((c.startup_cmd, w.len()), (None, 1)); // it belongs in [system]
+    }
+
+    #[test]
+    fn the_mode_is_read_and_checked() {
+        assert_eq!(parse("").mode, Mode::Full);
+        assert_eq!(parse("[style]\nmode = \"Simple\"").mode, Mode::Simple);
+        assert_eq!(parse("[style]\nmode = minimal").mode, Mode::Minimal);
+        let (c, w) = parse_full("[style]\nmode = tiny\n");
+        assert_eq!((c.mode, w.len()), (Mode::Full, 1));
+        assert_eq!(Mode::Empty.lines(), (false, false));
+        assert_eq!(parse("[style]\nmode = empty").mode, Mode::Empty);
+        assert_eq!(parse("[style]\nbar_command_right = \"\\t\"").bar_command_right.as_deref(), Some("\\t"));
+        assert_eq!(Mode::Simple.lines(), (true, false));
+        assert_eq!(Mode::Minimal.lines(), (false, false));
+    }
+}

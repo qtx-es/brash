@@ -1,0 +1,807 @@
+use std::sync::mpsc::Sender;
+use std::time::Instant;
+
+use ratatui::text::Line;
+
+use crate::builtins::{handle_builtin, BuiltinResult};
+use crate::completion::{common_prefix, complete, get_word_boundary, warm_command_cache};
+use crate::executor::{needs_passthrough, spawn_command, PtyHandle};
+use crate::history::{append_history, load_history};
+use crate::line_buffer::LineBuffer;
+use crate::prompt::{command_prompt, get_git_branch, title_prompt, GitInfo, GitState, LastRun, Prompt, PromptCtx};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use crate::ui::{ansi_line, block_lines, header_lines, result_lines};
+
+pub enum BrashEvent {
+    PtyOutput(Vec<u8>),
+    PtyExit(u32),
+}
+
+#[derive(Clone)]
+pub struct Block {
+    pub cwd: String,
+    pub git_branch: Option<String>,
+    pub git: GitInfo,
+    /// how the command before this one ended (what `\?` shows in its first line)
+    pub last: Option<LastRun>,
+    pub command: String,
+    pub lines: Vec<String>,
+    pub exit_code: i32,
+    pub duration_ms: u128,
+    pub passthrough: bool,
+}
+
+/// Raw relay mode: a program inside the PTY took over the screen (alternate screen,
+/// e.g. vim, htop, a pager, an AI agent). Its bytes go straight to the terminal.
+#[derive(Default)]
+pub struct Relay {
+    pub active: bool,
+    /// Set when relay begins: main clears the bar and positions the cursor.
+    pub starting: bool,
+    /// Set when the program ended: main restores terminal modes and the bar.
+    pub finish: bool,
+    pub in_alt: bool,
+    pub app_cursor: bool,
+    pub out: Vec<u8>,
+}
+
+const ALT_ENTER: [&[u8]; 3] = [b"\x1b[?1049h", b"\x1b[?1047h", b"\x1b[?47h"];
+const ALT_LEAVE: [&[u8]; 3] = [b"\x1b[?1049l", b"\x1b[?1047l", b"\x1b[?47l"];
+
+fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
+    hay.windows(needle.len()).position(|w| w == needle)
+}
+
+fn find_last(hay: &[u8], needle: &[u8]) -> Option<usize> {
+    hay.windows(needle.len()).rposition(|w| w == needle)
+}
+
+impl Relay {
+    /// Track alternate-screen and application-cursor-key state in relayed output.
+    fn scan(&mut self, data: &[u8]) {
+        let last = |set: &[&[u8]]| set.iter().filter_map(|n| find_last(data, n)).max();
+        match (last(&ALT_ENTER), last(&ALT_LEAVE)) {
+            (Some(e), Some(l)) => self.in_alt = e > l,
+            (Some(_), None) => self.in_alt = true,
+            (None, Some(_)) => self.in_alt = false,
+            _ => {}
+        }
+        match (find_last(data, b"\x1b[?1h"), find_last(data, b"\x1b[?1l")) {
+            (Some(h), Some(l)) => self.app_cursor = h > l,
+            (Some(_), None) => self.app_cursor = true,
+            (None, Some(_)) => self.app_cursor = false,
+            _ => {}
+        }
+    }
+}
+
+pub struct PendingPassthrough {
+    pub command: String,
+    pub cwd: String,
+    pub git_branch: Option<String>,
+    pub git: GitInfo,
+    pub last: Option<LastRun>,
+}
+
+pub struct App {
+    pub cwd: String,
+    pub git_branch: Option<String>,
+    git_info: Arc<Mutex<GitInfo>>,
+    /// How the last command ended (for `\?`, `\E` and `\R`).
+    pub last: Option<LastRun>,
+    git_gen: Arc<AtomicUsize>,
+    /// Lines waiting to be written above the live viewport (terminal scrollback).
+    pub scrollback: Vec<Line<'static>>,
+    /// Everything already written to the screen (capped); used to repaint after a resize.
+    pub history: Vec<Line<'static>>,
+    pub pending_clear: bool,
+    /// The logo, until it is printed (it can be played as an animation).
+    pub banner: Option<Vec<Line<'static>>>,
+    /// Problems found at startup, printed right below the logo.
+    pub startup_notes: Vec<Line<'static>>,
+    pub logo_fx: crate::fx::Fx,
+    /// Set to leave brash (`exit [N]`); Ctrl+D leaves with 0.
+    pub quit: Option<i32>,
+    /// `[system] cmd`, until it is started (right after the logo).
+    pub startup_cmd: Option<String>,
+    /// The command that runs is the startup one: no header, no result line, not remembered.
+    quiet_run: bool,
+    /// Drawing the last frame: the bar is left on screen without its cursor block.
+    pub exiting: bool,
+    pub config: crate::config::Config,
+    /// The pending clear is the one done at startup (keeps the banner and scrollback).
+    pub startup_clear: bool,
+    pub cmd_history: Vec<String>,
+
+    // Input state
+    pub input_chars: Vec<char>,
+    pub input_cursor: usize,
+    pub hist_idx: i64,
+    pub saved_input: Vec<char>,
+
+    // Completions
+    pub completions: Vec<String>,
+    pub completion_idx: usize,
+    pub completion_base: usize,
+
+    // Running PTY state
+    pub pty_handle: Option<PtyHandle>,
+    pub running_command: String,
+    pub running_cwd: String,
+    pub running_branch: Option<String>,
+    /// what was known about the repository when the running command started
+    pub running_git: GitInfo,
+    pub running_start: Instant,
+    pub running_line_buffer: LineBuffer,
+
+    // Passthrough pending (checked in main loop after draw)
+    pub pending_passthrough: Option<PendingPassthrough>,
+    /// `command_preview = 1`: what Tab would add to the line, worked out in the background.
+    preview: std::sync::Arc<std::sync::Mutex<PreviewState>>,
+    pub relay: Relay,
+    pub ed: crate::keys::EditState,
+
+    pub term_rows: u16,
+    pub term_cols: u16,
+
+    pub spinner_frame: usize,
+    pub last_spinner_tick: Instant,
+
+    event_tx: Sender<BrashEvent>,
+}
+
+const SPINNER_FRAMES: &[&str] = &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+
+/// The answer for one line of input (`line` + `cwd`), and whether a worker is on it.
+#[derive(Default)]
+struct PreviewState {
+    line: String,
+    cwd: String,
+    rest: String,
+    busy: bool,
+}
+
+/// What to suggest after the cursor of `chars`: the rest of the only match, or the start the
+/// matches have in common, or (when they have nothing more in common) the last command of
+/// the history that began like the line, or the first match.
+/// Empty when there is nothing to add.
+fn preview_rest(chars: &[char], cursor: usize, cwd: &str, history: &[String]) -> String {
+    let found = crate::completion::complete(chars, cursor, cwd);
+    let start = crate::completion::get_word_boundary(chars, cursor);
+    let typed: String = chars[start..cursor].iter().collect();
+    let common = if found.len() == 1 { found[0].clone() } else { crate::completion::common_prefix(&found) };
+    let rest = common.strip_prefix(typed.as_str()).unwrap_or("");
+    if !rest.is_empty() {
+        return rest.to_string();
+    }
+    // nothing more in common (`ca` → cal, capsh, cargo...): the last command that began like
+    // this line, and otherwise the first match
+    let line: String = chars[..cursor].iter().collect();
+    if let Some(h) = history.iter().rev().find(|h| h.len() > line.len() && h.starts_with(line.as_str())) {
+        return h[line.len()..].to_string();
+    }
+    match found.first() {
+        Some(first) if found.len() > 1 => first.strip_prefix(typed.as_str()).unwrap_or("").to_string(),
+        _ => String::new(),
+    }
+}
+
+impl App {
+    /// Keep the preview up to date (call once per turn of the main loop). The work runs on
+    /// its own thread, so a slow completion (fish) never makes typing wait.
+    pub fn update_preview(&mut self) {
+        if !self.config.preview || !self.preview_wanted() {
+            return;
+        }
+        let line: String = self.input_chars.iter().collect();
+        let mut st = self.preview.lock().unwrap();
+        if st.busy || (st.line == line && st.cwd == self.cwd) {
+            return;
+        }
+        st.busy = true;
+        drop(st);
+        let (chars, cwd, slot) = (self.input_chars.clone(), self.cwd.clone(), self.preview.clone());
+        let history: Vec<String> = self.cmd_history.iter().rev().take(1000).rev().cloned().collect();
+        std::thread::spawn(move || {
+            let rest = preview_rest(&chars, chars.len(), &cwd, &history);
+            let mut st = slot.lock().unwrap();
+            *st = PreviewState { line: chars.iter().collect(), cwd, rest, busy: false };
+        });
+    }
+
+    /// The preview is only for a command being typed, with the cursor at its end.
+    fn preview_wanted(&self) -> bool {
+        !self.is_running()
+            && self.ed.search.is_none()
+            && self.completions.is_empty()
+            && self.input_cursor == self.input_chars.len()
+            && self.input_chars.iter().any(|c| !c.is_whitespace())
+    }
+
+    /// `→`, `End`, `Ctrl+E` and `Ctrl+F` at the end of the line take the faint text as typed.
+    /// Returns false (and does nothing) when there is none.
+    pub(crate) fn accept_preview(&mut self) -> bool {
+        let rest = self.preview_text();
+        if rest.is_empty() {
+            return false;
+        }
+        self.input_chars.extend(rest.chars());
+        self.input_cursor = self.input_chars.len();
+        true
+    }
+
+    /// The faint text to show after the cursor (empty if there is none for this very line).
+    pub fn preview_text(&self) -> String {
+        if !self.config.preview || !self.preview_wanted() {
+            return String::new();
+        }
+        let line: String = self.input_chars.iter().collect();
+        let st = self.preview.lock().unwrap();
+        if st.cwd != self.cwd {
+            return String::new();
+        }
+        if st.line == line {
+            return st.rest.clone();
+        }
+        // while the answer for the new line is on its way, keep showing the old one, shortened
+        // by what was just typed (so the faint text does not blink between two letters)
+        match line.strip_prefix(st.line.as_str()).and_then(|typed| st.rest.strip_prefix(typed)) {
+            Some(rest) if !st.line.is_empty() => rest.to_string(),
+            _ => String::new(),
+        }
+    }
+
+    pub fn new(term_cols: u16, term_rows: u16, tx: Sender<BrashEvent>) -> Self {
+        let cwd = std::env::current_dir()
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_else(|_| ".".to_string());
+        let git_branch = get_git_branch(&cwd);
+        let cmd_history = load_history();
+        warm_command_cache();
+
+        let (cfg, mut problems) = crate::config::load_full();
+        // the shell must be known before anything runs it (the alias lookup does)
+        problems.extend(crate::executor::init_shell(cfg.shell.as_deref()));
+        crate::segments::init(&cfg.segments, cfg.segment_ttl);
+        crate::executor::warm_aliases();
+        problems.extend(crate::theme::init(cfg.theme.as_deref(), &cfg.colors));
+        let (banner_lines, banner_problems) = crate::banner::startup_lines(&cfg, &cwd, git_branch.as_deref());
+        problems.extend(banner_problems);
+        // Every problem found in the configuration is told, below the logo, in the theme's
+        // warning color so that it is seen.
+        let warn = ratatui::style::Style::default().fg(crate::theme::colors().warn);
+        let startup_notes: Vec<Line<'static>> =
+            problems.into_iter().map(|w| Line::from(ratatui::text::Span::styled(w, warn))).collect();
+        let cfg_startup = cfg.startup_cmd.clone();
+        let logo_fx = match cfg.logo_fx.as_deref().map(crate::fx::Fx::parse) {
+            // not configured: slide in from the left
+            None => crate::fx::Fx::Scroll,
+            Some(Some(fx)) => fx,
+            // an unknown name was already reported when the file was read
+            Some(None) => crate::fx::Fx::None,
+        };
+        let app = Self {
+            config: cfg.clone(),
+            cwd,
+            git_branch,
+            git_info: Arc::new(Mutex::new(GitInfo::default())),
+            last: None,
+            git_gen: Arc::new(AtomicUsize::new(0)),
+            scrollback: Vec::new(),
+            startup_notes,
+            history: Vec::new(),
+            pending_clear: true,
+            banner: if banner_lines.is_empty() { None } else { Some(banner_lines) },
+            logo_fx,
+            quit: None,
+            startup_cmd: cfg_startup,
+            quiet_run: false,
+            exiting: false,
+            startup_clear: true,
+            cmd_history,
+            input_chars: Vec::new(),
+            input_cursor: 0,
+            hist_idx: -1,
+            saved_input: Vec::new(),
+            completions: Vec::new(),
+            completion_idx: 0,
+            completion_base: 0,
+            pty_handle: None,
+            running_command: String::new(),
+            running_cwd: String::new(),
+            running_branch: None,
+            running_git: GitInfo::default(),
+            running_start: Instant::now(),
+            running_line_buffer: LineBuffer::default(),
+            pending_passthrough: None,
+            preview: Default::default(),
+            relay: Relay::default(),
+            ed: Default::default(),
+            term_rows,
+            term_cols,
+            spinner_frame: 0,
+            last_spinner_tick: Instant::now(),
+            event_tx: tx,
+        };
+        app.refresh_git_state();
+        app
+    }
+
+    pub fn git_state(&self) -> GitState {
+        self.git_info.lock().unwrap().state
+    }
+
+    /// What is known about the repository (a snapshot; it is refreshed in the background).
+    pub fn git_info(&self) -> GitInfo {
+        self.git_info.lock().unwrap().clone()
+    }
+
+    /// Recompute the repository information in the background (the latest request wins);
+    /// `git status` can take a while in a big repository.
+    pub fn refresh_git_state(&self) {
+        let gen = self.git_gen.fetch_add(1, Ordering::SeqCst) + 1;
+        let (slot, gens, cwd) = (self.git_info.clone(), self.git_gen.clone(), self.cwd.clone());
+        std::thread::spawn(move || {
+            let info = crate::git::gather(&cwd);
+            if gens.load(Ordering::SeqCst) == gen {
+                *slot.lock().unwrap() = info;
+            }
+        });
+    }
+
+    fn prompt_ctx(&self) -> PromptCtx<'_> {
+        PromptCtx {
+            command: None,
+            cwd: &self.cwd,
+            history_len: self.cmd_history.len(),
+            git_branch: self.git_branch.as_deref(),
+            git_state: self.git_state(),
+            git: self.git_info(),
+            last: self.last,
+            in_result: false,
+        }
+    }
+
+    /// Prompt before the typed command (`bar_command`, or the default `$`/`#`).
+    pub fn bar_prompt(&self) -> Prompt {
+        command_prompt(&self.prompt_ctx(), &self.config)
+    }
+
+    /// Rows just above the bar and just below it: left/center/right of each.
+    pub fn bar_around(&self) -> [Option<Prompt>; 6] {
+        let (c, x) = (&self.config, self.prompt_ctx());
+        [
+            title_prompt(&c.bar_above_left, &x),
+            title_prompt(&c.bar_above_center, &x),
+            title_prompt(&c.bar_above_right, &x),
+            title_prompt(&c.bar_under_left, &x),
+            title_prompt(&c.bar_under_center, &x),
+            title_prompt(&c.bar_under_right, &x),
+        ]
+    }
+
+    /// Does the bar have a row above its top line / below its bottom line? (Decided by the
+    /// configuration, not by what the prompts expand to, so the bar does not jump around.)
+    pub fn has_above_row(&self) -> bool {
+        let c = &self.config;
+        c.mode != crate::config::Mode::Empty
+            && [&c.bar_above_left, &c.bar_above_center, &c.bar_above_right].iter().any(|p| p.as_deref().is_some_and(|s| !s.trim().is_empty()))
+    }
+
+    pub fn has_under_row(&self) -> bool {
+        let c = &self.config;
+        c.mode == crate::config::Mode::Full
+            && [&c.bar_under_left, &c.bar_under_center, &c.bar_under_right].iter().any(|p| p.as_deref().is_some_and(|s| !s.trim().is_empty()))
+    }
+
+    /// What goes at the right end of the line where you type.
+    pub fn bar_command_right(&self) -> Option<Prompt> {
+        title_prompt(&self.config.bar_command_right, &self.prompt_ctx())
+    }
+
+    /// Prompts on the bar's border lines: top left/center/right, bottom left/center/right.
+    pub fn bar_titles(&self) -> [Option<Prompt>; 6] {
+        let (c, x) = (&self.config, self.prompt_ctx());
+        [
+            title_prompt(&c.bar_top_left, &x),
+            title_prompt(&c.bar_top_center, &x),
+            title_prompt(&c.bar_top_right, &x),
+            title_prompt(&c.bar_bottom_left, &x),
+            title_prompt(&c.bar_bottom_center, &x),
+            title_prompt(&c.bar_bottom_right, &x),
+        ]
+    }
+
+    pub fn is_running(&self) -> bool {
+        self.pty_handle.is_some()
+    }
+
+    pub fn spinner_char(&self) -> &str {
+        SPINNER_FRAMES[self.spinner_frame % SPINNER_FRAMES.len()]
+    }
+
+    pub fn tick_spinner(&mut self) {
+        let now = Instant::now();
+        if now.duration_since(self.last_spinner_tick).as_millis() >= 80 {
+            self.spinner_frame = (self.spinner_frame + 1) % SPINNER_FRAMES.len();
+            self.last_spinner_tick = now;
+        }
+    }
+
+    pub fn set_cwd(&mut self, new_cwd: String) {
+        self.git_branch = get_git_branch(&new_cwd);
+        *self.git_info.lock().unwrap() = GitInfo::default();
+        self.cwd = new_cwd;
+        self.refresh_git_state();
+    }
+
+    fn push_block(&mut self, block: Block) {
+        self.last = Some(LastRun { code: block.exit_code, ms: block.duration_ms });
+        // this command is already in the history: its number is the last one
+        let n = self.cmd_history.len().saturating_sub(1);
+        self.scrollback.extend(block_lines(&block, &self.config.command_history, &self.config.command_result, n));
+    }
+
+    fn push_cmd(&mut self, cmd: &str) {
+        self.cmd_history.push(cmd.to_string());
+        append_history(cmd);
+    }
+
+    pub fn on_pty_output(&mut self, data: Vec<u8>) {
+        if self.relay.active {
+            self.relay.scan(&data);
+            self.relay.out.extend_from_slice(&data);
+            return;
+        }
+        // Did the program just switch to the alternate screen?
+        let enter = ALT_ENTER.iter().filter_map(|n| find(&data, n)).min();
+        let (before, after) = match enter {
+            Some(i) => data.split_at(i),
+            None => (&data[..], &data[..0]),
+        };
+        let new_lines = self.running_line_buffer.process(before);
+        self.scrollback.extend(new_lines.iter().map(|l| ansi_line(l)));
+        if enter.is_some() {
+            self.relay.active = true;
+            self.relay.starting = true;
+            self.relay.in_alt = false;
+            self.relay.app_cursor = false;
+            self.relay.scan(after);
+            self.relay.out.extend_from_slice(after);
+        }
+    }
+
+    pub fn on_pty_exit(&mut self, exit_code: u32) {
+        let remaining = self.running_line_buffer.flush();
+        self.scrollback.extend(remaining.iter().map(|l| ansi_line(l)));
+
+        if std::mem::take(&mut self.quiet_run) {
+            // the startup command: nothing after its output, and as if it never ran
+            self.running_command.clear();
+            self.git_branch = get_git_branch(&self.cwd);
+            self.refresh_git_state();
+            self.pty_handle = None;
+            self.running_line_buffer.reset();
+            if self.relay.active {
+                self.relay.active = false;
+                self.relay.finish = true;
+            }
+            return;
+        }
+        let duration_ms = self.running_start.elapsed().as_millis();
+        let ended = LastRun { code: exit_code as i32, ms: duration_ms };
+        let ctx = PromptCtx {
+            cwd: &self.running_cwd,
+            history_len: self.cmd_history.len().saturating_sub(1),
+            git_branch: self.running_branch.as_deref(),
+            git_state: self.running_git.state,
+            git: self.running_git.clone(),
+            command: Some(&self.running_command),
+            last: Some(ended),
+            in_result: true,
+        };
+        let line = result_lines(&self.config.command_result, &ctx);
+        self.scrollback.extend(line);
+        self.last = Some(ended);
+        self.running_command.clear();
+        self.git_branch = get_git_branch(&self.cwd);
+        self.refresh_git_state();
+        if self.relay.active {
+            self.relay.active = false;
+            self.relay.finish = true;
+        }
+        self.pty_handle = None;
+        self.running_line_buffer.reset();
+    }
+
+    /// A full-screen program (`vim`, `less`...) that ran in `p` has ended.
+    pub fn on_passthrough_done(&mut self, p: PendingPassthrough, exit_code: i32, duration_ms: u128) {
+        self.git_branch = get_git_branch(&self.cwd);
+        self.refresh_git_state();
+        let block = Block {
+            cwd: p.cwd,
+            git_branch: p.git_branch,
+            git: p.git,
+            last: p.last,
+            command: p.command,
+            lines: Vec::new(),
+            exit_code,
+            duration_ms,
+            passthrough: true,
+        };
+        self.push_block(block);
+    }
+
+    pub(crate) fn forward_key_to_pty(&mut self, key: crossterm::event::KeyEvent) {
+        use crossterm::event::{KeyCode, KeyModifiers};
+
+        let app_cur = self.relay.active && self.relay.app_cursor;
+        let raw: Option<Vec<u8>> = match key.code {
+            KeyCode::Char(c) if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                let lo = c.to_ascii_lowercase();
+                if lo.is_ascii_lowercase() {
+                    Some(vec![lo as u8 - b'a' + 1])
+                } else {
+                    None
+                }
+            }
+            KeyCode::Char(c) if key.modifiers.contains(KeyModifiers::ALT) => {
+                let mut buf = [0u8; 4];
+                let s = c.encode_utf8(&mut buf);
+                let mut v = vec![b'\x1b'];
+                v.extend_from_slice(s.as_bytes());
+                Some(v)
+            }
+            KeyCode::Char(c) => {
+                let mut buf = [0u8; 4];
+                Some(c.encode_utf8(&mut buf).as_bytes().to_vec())
+            }
+            KeyCode::Enter => Some(b"\r".to_vec()),
+            KeyCode::Backspace => Some(b"\x7f".to_vec()),
+            KeyCode::Delete => Some(b"\x1b[3~".to_vec()),
+            KeyCode::Tab => Some(b"\t".to_vec()),
+            KeyCode::BackTab => Some(b"\x1b[Z".to_vec()),
+            KeyCode::Esc => Some(b"\x1b".to_vec()),
+            // application cursor mode (\x1b[?1h) wants SS3 sequences
+            KeyCode::Up => Some(if app_cur { b"\x1bOA".to_vec() } else { b"\x1b[A".to_vec() }),
+            KeyCode::Down => Some(if app_cur { b"\x1bOB".to_vec() } else { b"\x1b[B".to_vec() }),
+            KeyCode::Right => Some(if app_cur { b"\x1bOC".to_vec() } else { b"\x1b[C".to_vec() }),
+            KeyCode::Left => Some(if app_cur { b"\x1bOD".to_vec() } else { b"\x1b[D".to_vec() }),
+            KeyCode::Home => Some(if app_cur { b"\x1bOH".to_vec() } else { b"\x1b[H".to_vec() }),
+            KeyCode::End => Some(if app_cur { b"\x1bOF".to_vec() } else { b"\x1b[F".to_vec() }),
+            KeyCode::PageUp => Some(b"\x1b[5~".to_vec()),
+            KeyCode::PageDown => Some(b"\x1b[6~".to_vec()),
+            KeyCode::F(n) => match n {
+                1 => Some(b"\x1bOP".to_vec()),
+                2 => Some(b"\x1bOQ".to_vec()),
+                3 => Some(b"\x1bOR".to_vec()),
+                4 => Some(b"\x1bOS".to_vec()),
+                5 => Some(b"\x1b[15~".to_vec()),
+                6 => Some(b"\x1b[17~".to_vec()),
+                7 => Some(b"\x1b[18~".to_vec()),
+                8 => Some(b"\x1b[19~".to_vec()),
+                9 => Some(b"\x1b[20~".to_vec()),
+                10 => Some(b"\x1b[21~".to_vec()),
+                11 => Some(b"\x1b[23~".to_vec()),
+                12 => Some(b"\x1b[24~".to_vec()),
+                _ => None,
+            },
+            _ => None,
+        };
+
+        if let (Some(data), Some(h)) = (raw, self.pty_handle.as_mut()) {
+            h.write_input(&data);
+        }
+    }
+
+    pub(crate) fn nav_history(&mut self, up: bool) {
+        if up {
+            if self.cmd_history.is_empty() { return; }
+            if self.hist_idx == -1 {
+                self.saved_input = self.input_chars.clone();
+            }
+            let next = (self.hist_idx + 1).min(self.cmd_history.len() as i64 - 1);
+            if next == self.hist_idx { return; }
+            self.hist_idx = next;
+            let entry = &self.cmd_history[self.cmd_history.len() - 1 - next as usize];
+            self.input_chars = entry.chars().collect();
+            self.input_cursor = self.input_chars.len();
+        } else {
+            if self.hist_idx == -1 { return; }
+            let next = self.hist_idx - 1;
+            self.hist_idx = next;
+            if next == -1 {
+                self.input_chars = self.saved_input.clone();
+            } else {
+                let entry = &self.cmd_history[self.cmd_history.len() - 1 - next as usize];
+                self.input_chars = entry.chars().collect();
+            }
+            self.input_cursor = self.input_chars.len();
+        }
+    }
+
+    pub(crate) fn dismiss_completions(&mut self) {
+        self.completions.clear();
+        self.completion_idx = 0;
+    }
+
+    pub(crate) fn handle_tab(&mut self, shift: bool) {
+        if self.completions.is_empty() {
+            let word_start = get_word_boundary(&self.input_chars, self.input_cursor);
+            let result = complete(&self.input_chars, self.input_cursor, &self.cwd);
+            if result.is_empty() { return; }
+
+            if result.len() == 1 {
+                let inserted: Vec<char> = result[0].chars().collect();
+                let len = inserted.len();
+                self.input_chars.splice(word_start..self.input_cursor, inserted);
+                self.input_cursor = word_start + len;
+                return;
+            }
+
+            let prefix: Vec<char> = common_prefix(&result).chars().collect();
+            let plen = prefix.len();
+            self.input_chars.splice(word_start..self.input_cursor, prefix);
+            self.input_cursor = word_start + plen;
+            self.completion_base = word_start;
+            self.completions = result;
+            self.completion_idx = 0;
+        } else {
+            let n = self.completions.len();
+            let next = if shift { (self.completion_idx + n - 1) % n } else { (self.completion_idx + 1) % n };
+            self.completion_idx = next;
+            let word: Vec<char> = self.completions[next].chars().collect();
+            let base = self.completion_base;
+            let wlen = word.len();
+            self.input_chars.splice(base..self.input_cursor, word);
+            self.input_cursor = base + wlen;
+        }
+    }
+
+    /// Run `[system] cmd`: like a typed command, but only its output is shown (no line before
+    /// or after it), and it is not remembered (history, `\?`, `\R`).
+    pub fn run_startup_command(&mut self, cmd: String) {
+        let cmd = cmd.trim().to_string();
+        match handle_builtin(&cmd, &self.cwd) {
+            BuiltinResult::Cwd { new_cwd, error } => {
+                match error {
+                    Some(e) => self.scrollback.push(ansi_line(&e)),
+                    None => self.set_cwd(new_cwd),
+                }
+                return;
+            }
+            BuiltinResult::Env { error, output } => {
+                self.scrollback.extend(output.iter().chain(error.iter()).map(|l| ansi_line(l)));
+                return;
+            }
+            BuiltinResult::Clear | BuiltinResult::Exit(_) => return, // not for a startup command
+            BuiltinResult::None => {}
+        }
+        match spawn_command(&cmd, &self.cwd, self.term_cols, self.term_rows, self.event_tx.clone()) {
+            Ok(handle) => {
+                self.pty_handle = Some(handle);
+                self.running_command = cmd;
+                self.running_cwd = self.cwd.clone();
+                self.running_branch = self.git_branch.clone();
+                self.running_git = self.git_info();
+                self.running_line_buffer.reset();
+                self.running_start = Instant::now();
+                self.quiet_run = true;
+            }
+            Err(e) => self.scrollback.push(ansi_line(&format!("brash: cmd failed: {}", e))),
+        }
+    }
+
+    pub(crate) fn run_command(&mut self, cmd: String) {
+        let trimmed = cmd.trim().to_string();
+        if trimmed.is_empty() { return; }
+
+        self.push_cmd(&trimmed);
+
+        let old_cwd = self.cwd.clone();
+        let old_branch = self.git_branch.clone();
+        let old_git = self.git_info();
+        let prev_last = self.last;
+
+        match handle_builtin(&trimmed, &old_cwd) {
+            BuiltinResult::Clear => {
+                self.pending_clear = true;
+                return;
+            }
+            BuiltinResult::Exit(code) => {
+                // leave through the main loop, which restores the terminal first
+                self.quit = Some(code);
+                return;
+            }
+            BuiltinResult::Cwd { new_cwd, error } => {
+                let exit_code = if error.is_some() { 1 } else { 0 };
+                let lines = error.map(|e| vec![e]).unwrap_or_default();
+                if exit_code == 0 {
+                    self.set_cwd(new_cwd);
+                }
+                self.push_block(Block {
+                    cwd: old_cwd,
+                    git_branch: old_branch,
+                    git: old_git.clone(),
+                    last: prev_last,
+                    command: trimmed,
+                    lines,
+                    exit_code,
+                    duration_ms: 0,
+                    passthrough: false,
+                });
+                return;
+            }
+            BuiltinResult::Env { error, output } => {
+                let exit_code = if error.is_some() { 1 } else { 0 };
+                let mut lines = output;
+                lines.extend(error);
+                self.push_block(Block {
+                    cwd: old_cwd,
+                    git_branch: old_branch,
+                    git: old_git.clone(),
+                    last: prev_last,
+                    command: trimmed,
+                    lines,
+                    exit_code,
+                    duration_ms: 0,
+                    passthrough: false,
+                });
+                return;
+            }
+            BuiltinResult::None => {}
+        }
+
+        if needs_passthrough(&trimmed) {
+            self.pending_passthrough = Some(PendingPassthrough {
+                command: trimmed,
+                cwd: old_cwd,
+                git_branch: old_branch,
+                git: old_git.clone(),
+                    last: prev_last,
+            });
+            return;
+        }
+
+        // PTY command
+        let tx = self.event_tx.clone();
+        match spawn_command(&trimmed, &self.cwd, self.term_cols, self.term_rows, tx) {
+            Ok(handle) => {
+                self.pty_handle = Some(handle);
+                self.running_command = trimmed;
+                self.running_cwd = self.cwd.clone();
+                self.running_branch = self.git_branch.clone();
+                self.running_git = old_git.clone();
+                self.running_line_buffer.reset();
+                let ctx = PromptCtx {
+                    cwd: &self.cwd,
+                    history_len: self.cmd_history.len().saturating_sub(1),
+                    git_branch: self.git_branch.as_deref(),
+                    git_state: old_git.state,
+                    git: old_git.clone(),
+                    last: prev_last,
+                    command: Some(&self.running_command),
+                    in_result: false,
+                };
+                let head = header_lines(&self.config.command_history, &ctx);
+                self.scrollback.extend(head);
+                self.running_start = Instant::now();
+            }
+            Err(e) => {
+                self.push_block(Block {
+                    cwd: old_cwd,
+                    git_branch: old_branch,
+                    git: old_git.clone(),
+                    last: prev_last,
+                    command: trimmed,
+                    lines: vec![format!("brash: spawn failed: {}", e)],
+                    exit_code: 1,
+                    duration_ms: 0,
+                    passthrough: false,
+                });
+            }
+        }
+    }
+}
+

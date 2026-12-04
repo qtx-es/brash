@@ -1,0 +1,563 @@
+//! Readline-style line editing for the input bar (bash key bindings).
+//!
+//! Movement : Ctrl+A/E  Ctrl+B/F  Ctrl+←/→ Alt+B/F Alt+←/→  Home/End
+//! Killing  : Ctrl+K Ctrl+U Ctrl+W Alt+D Alt+Backspace Ctrl+Backspace/Delete
+//! Yanking  : Ctrl+Y  Alt+Y (rotate)  Alt+. (last argument)
+//! Editing  : Ctrl+T Alt+T (transpose)  Alt+U/L/C (case)  Ctrl+D  Ctrl+H  Ctrl+_ (undo)
+//! History  : Up/Down Ctrl+P/N  Alt+< Alt+>  Ctrl+R / Ctrl+S (incremental search)
+
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+use crate::app::App;
+
+pub struct Search {
+    pub query: String,
+    /// Index into `cmd_history` of the current match.
+    pub found: Option<usize>,
+    pub failed: bool,
+    pub forward: bool,
+    pub saved: Vec<char>,
+    pub saved_cursor: usize,
+}
+
+#[derive(Default)]
+pub struct EditState {
+    pub kill_ring: Vec<Vec<char>>,
+    did_kill: bool,
+    prev_kill: bool,
+    yank_span: Option<(usize, usize)>,
+    prev_yank: Option<(usize, usize)>,
+    yank_pos: usize,
+    lastarg: Option<(usize, (usize, usize))>,
+    prev_lastarg: Option<(usize, (usize, usize))>,
+    undo: Vec<(Vec<char>, usize)>,
+    last_insert: bool,
+    undoing: bool,
+    undo_reset: bool,
+    pub search: Option<Search>,
+}
+
+const MAX_KILL_RING: usize = 60;
+const MAX_UNDO: usize = 200;
+
+// readline words are runs of alphanumerics
+fn is_word(c: char) -> bool {
+    c.is_alphanumeric()
+}
+
+fn word_back(ch: &[char], mut i: usize) -> usize {
+    while i > 0 && !is_word(ch[i - 1]) { i -= 1; }
+    while i > 0 && is_word(ch[i - 1]) { i -= 1; }
+    i
+}
+
+fn word_fwd(ch: &[char], mut i: usize) -> usize {
+    while i < ch.len() && !is_word(ch[i]) { i += 1; }
+    while i < ch.len() && is_word(ch[i]) { i += 1; }
+    i
+}
+
+// unix-word-rubout (Ctrl+W): whitespace-delimited
+fn ws_back(ch: &[char], mut i: usize) -> usize {
+    while i > 0 && ch[i - 1].is_whitespace() { i -= 1; }
+    while i > 0 && !ch[i - 1].is_whitespace() { i -= 1; }
+    i
+}
+
+impl App {
+    // Returns true if the app should exit.
+    pub fn handle_key(&mut self, key: KeyEvent) -> bool {
+        if self.is_running() {
+            self.forward_key_to_pty(key);
+            return false;
+        }
+        if self.ed.search.is_some() {
+            return self.handle_search_key(key);
+        }
+
+        if key.code == KeyCode::BackTab {
+            self.handle_tab(true);
+            return false;
+        }
+        if key.code == KeyCode::Tab {
+            self.handle_tab(key.modifiers.contains(KeyModifiers::SHIFT));
+            return false;
+        }
+        self.dismiss_completions();
+
+        // bookkeeping that depends on what the previous key did
+        self.ed.prev_kill = std::mem::take(&mut self.ed.did_kill);
+        self.ed.prev_yank = self.ed.yank_span.take();
+        self.ed.prev_lastarg = self.ed.lastarg.take();
+
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let alt = key.modifiers.contains(KeyModifiers::ALT);
+        let before = (self.input_chars.clone(), self.input_cursor);
+        let is_insert = matches!(key.code, KeyCode::Char(_)) && !ctrl && !alt;
+
+        let exit = if ctrl {
+            self.handle_ctrl(key.code)
+        } else if alt {
+            self.handle_alt(key.code);
+            false
+        } else {
+            self.handle_normal(key.code)
+        };
+
+        // undo snapshots (consecutive typing is one step, like readline)
+        if std::mem::take(&mut self.ed.undo_reset) {
+            self.ed.undo.clear();
+            self.ed.last_insert = false;
+        } else if std::mem::take(&mut self.ed.undoing) {
+            self.ed.last_insert = false;
+        } else if self.input_chars != before.0 {
+            if !(is_insert && self.ed.last_insert) {
+                self.ed.undo.push(before);
+                if self.ed.undo.len() > MAX_UNDO {
+                    self.ed.undo.remove(0);
+                }
+            }
+            self.ed.last_insert = is_insert;
+        } else if !is_insert {
+            self.ed.last_insert = false;
+        }
+        exit
+    }
+
+    // ── helpers ─────────────────────────────────────────────────────────────
+
+    fn submit(&mut self) -> bool {
+        let cmd: String = self.input_chars.iter().collect();
+        self.input_chars.clear();
+        self.input_cursor = 0;
+        self.hist_idx = -1;
+        self.saved_input.clear();
+        self.ed.undo_reset = true;
+        self.run_command(cmd);
+        false
+    }
+
+    /// Cut `start..end` into the kill ring; consecutive kills accumulate.
+    fn kill_range(&mut self, start: usize, end: usize, backward: bool) {
+        if start >= end || end > self.input_chars.len() {
+            return;
+        }
+        let killed: Vec<char> = self.input_chars.drain(start..end).collect();
+        if self.ed.prev_kill && !self.ed.kill_ring.is_empty() {
+            let top = self.ed.kill_ring.last_mut().unwrap();
+            if backward {
+                let mut v = killed;
+                v.extend_from_slice(top);
+                *top = v;
+            } else {
+                top.extend(killed);
+            }
+        } else {
+            self.ed.kill_ring.push(killed);
+            if self.ed.kill_ring.len() > MAX_KILL_RING {
+                self.ed.kill_ring.remove(0);
+            }
+        }
+        self.ed.did_kill = true;
+        self.input_cursor = start;
+    }
+
+    fn replace_span(&mut self, s: usize, e: usize, text: &[char]) {
+        self.input_chars.splice(s..e, text.iter().copied());
+        self.input_cursor = s + text.len();
+    }
+
+    fn yank(&mut self) {
+        if let Some(t) = self.ed.kill_ring.last().cloned() {
+            let s = self.input_cursor;
+            self.replace_span(s, s, &t);
+            self.ed.yank_span = Some((s, s + t.len()));
+            self.ed.yank_pos = 0;
+        }
+    }
+
+    fn yank_pop(&mut self) {
+        let Some((s, e)) = self.ed.prev_yank else { return };
+        let n = self.ed.kill_ring.len();
+        if n < 2 {
+            self.ed.yank_span = Some((s, e));
+            return;
+        }
+        self.ed.yank_pos = (self.ed.yank_pos + 1) % n;
+        let item = self.ed.kill_ring[n - 1 - self.ed.yank_pos].clone();
+        self.replace_span(s, e, &item);
+        self.ed.yank_span = Some((s, s + item.len()));
+    }
+
+    /// Alt+. : insert the last word of the previous command; repeat for older ones.
+    fn yank_last_arg(&mut self) {
+        let n = self.cmd_history.len();
+        let (k, span) = match self.ed.prev_lastarg {
+            Some((k, sp)) => (k + 1, Some(sp)),
+            None => (0, None),
+        };
+        if k >= n {
+            self.ed.lastarg = self.ed.prev_lastarg;
+            return;
+        }
+        let arg: Vec<char> = self.cmd_history[n - 1 - k]
+            .split_whitespace()
+            .last()
+            .unwrap_or("")
+            .chars()
+            .collect();
+        let (s, e) = span.unwrap_or((self.input_cursor, self.input_cursor));
+        self.replace_span(s, e, &arg);
+        self.ed.lastarg = Some((k, (s, s + arg.len())));
+    }
+
+    fn undo(&mut self) {
+        if let Some((chars, cur)) = self.ed.undo.pop() {
+            self.input_chars = chars;
+            self.input_cursor = cur.min(self.input_chars.len());
+        }
+        self.ed.undoing = true;
+    }
+
+    fn transpose_chars(&mut self) {
+        let n = self.input_chars.len();
+        if n < 2 || self.input_cursor == 0 {
+            return;
+        }
+        if self.input_cursor == n {
+            self.input_chars.swap(n - 2, n - 1);
+        } else {
+            self.input_chars.swap(self.input_cursor - 1, self.input_cursor);
+            self.input_cursor += 1;
+        }
+    }
+
+    fn transpose_words(&mut self) {
+        let ch = self.input_chars.clone();
+        let e2 = word_fwd(&ch, self.input_cursor);
+        let s2 = word_back(&ch, e2);
+        let s1 = word_back(&ch, s2);
+        let e1 = word_fwd(&ch, s1);
+        if s1 >= s2 || e1 > s2 || e2 <= s2 {
+            return;
+        }
+        let mut new: Vec<char> = ch[..s1].to_vec();
+        new.extend_from_slice(&ch[s2..e2]);
+        new.extend_from_slice(&ch[e1..s2]);
+        new.extend_from_slice(&ch[s1..e1]);
+        new.extend_from_slice(&ch[e2..]);
+        self.input_chars = new;
+        self.input_cursor = e2;
+    }
+
+    /// mode: 0 upcase, 1 downcase, 2 capitalize — from the cursor to the end of the word.
+    fn case_word(&mut self, mode: u8) {
+        let n = self.input_chars.len();
+        let mut i = self.input_cursor;
+        while i < n && !is_word(self.input_chars[i]) { i += 1; }
+        let start = i;
+        while i < n && is_word(self.input_chars[i]) { i += 1; }
+        for (k, ch) in self.input_chars[start..i].iter_mut().enumerate() {
+            let c = *ch;
+            let up = mode == 0 || (mode == 2 && k == 0);
+            *ch = if up {
+                c.to_uppercase().next().unwrap_or(c)
+            } else {
+                c.to_lowercase().next().unwrap_or(c)
+            };
+        }
+        self.input_cursor = i;
+    }
+
+    fn hist_goto(&mut self, idx: i64) {
+        if self.cmd_history.is_empty() {
+            return;
+        }
+        if self.hist_idx == -1 {
+            self.saved_input = self.input_chars.clone();
+        }
+        self.hist_idx = idx;
+        self.input_chars = if idx < 0 {
+            self.saved_input.clone()
+        } else {
+            self.cmd_history[self.cmd_history.len() - 1 - idx as usize].chars().collect()
+        };
+        self.input_cursor = self.input_chars.len();
+    }
+
+    // ── key tables ──────────────────────────────────────────────────────────
+
+    fn handle_ctrl(&mut self, code: KeyCode) -> bool {
+        let n = self.input_chars.len();
+        match code {
+            KeyCode::Left => self.input_cursor = word_back(&self.input_chars, self.input_cursor),
+            KeyCode::Right => self.input_cursor = word_fwd(&self.input_chars, self.input_cursor),
+            KeyCode::Backspace => {
+                let s = word_back(&self.input_chars, self.input_cursor);
+                self.kill_range(s, self.input_cursor, true);
+            }
+            KeyCode::Delete => {
+                let e = word_fwd(&self.input_chars, self.input_cursor);
+                self.kill_range(self.input_cursor, e, false);
+            }
+            KeyCode::Home => self.input_cursor = 0,
+            KeyCode::End => self.input_cursor = n,
+            KeyCode::Char(c) => match c.to_ascii_lowercase() {
+                'a' => self.input_cursor = 0,
+                'e' => {
+                    if !self.accept_preview() {
+                        self.input_cursor = n;
+                    }
+                }
+                'b' => self.input_cursor = self.input_cursor.saturating_sub(1),
+                'f' => {
+                    if !self.accept_preview() {
+                        self.input_cursor = (self.input_cursor + 1).min(n);
+                    }
+                }
+                'd' => {
+                    if n == 0 {
+                        return true; // Ctrl+D on an empty line = exit
+                    }
+                    if self.input_cursor < n {
+                        self.input_chars.remove(self.input_cursor);
+                    }
+                }
+                'h' => {
+                    if self.input_cursor > 0 {
+                        self.input_chars.remove(self.input_cursor - 1);
+                        self.input_cursor -= 1;
+                    }
+                }
+                'k' => self.kill_range(self.input_cursor, n, false),
+                'u' => self.kill_range(0, self.input_cursor, true),
+                'w' => {
+                    let s = ws_back(&self.input_chars, self.input_cursor);
+                    self.kill_range(s, self.input_cursor, true);
+                }
+                'y' => self.yank(),
+                't' => self.transpose_chars(),
+                'l' => self.pending_clear = true,
+                'c' => {
+                    self.input_chars.clear();
+                    self.input_cursor = 0;
+                    self.hist_idx = -1;
+                }
+                'p' => self.nav_history(true),
+                'n' => self.nav_history(false),
+                'j' | 'm' => return self.submit(),
+                'r' | 's' => {
+                    self.ed.search = Some(Search {
+                        query: String::new(),
+                        found: None,
+                        failed: false,
+                        forward: c.eq_ignore_ascii_case(&'s'),
+                        saved: self.input_chars.clone(),
+                        saved_cursor: self.input_cursor,
+                    });
+                }
+                // Ctrl+_  (arrives as Ctrl+7 or Ctrl+/ depending on the terminal)
+                '_' | '/' | '7' => self.undo(),
+                _ => {}
+            },
+            _ => {}
+        }
+        false
+    }
+
+    fn handle_alt(&mut self, code: KeyCode) {
+        let n = self.input_chars.len();
+        match code {
+            KeyCode::Left => self.input_cursor = word_back(&self.input_chars, self.input_cursor),
+            KeyCode::Right => self.input_cursor = word_fwd(&self.input_chars, self.input_cursor),
+            KeyCode::Backspace => {
+                let s = word_back(&self.input_chars, self.input_cursor);
+                self.kill_range(s, self.input_cursor, true);
+            }
+            KeyCode::Delete => {
+                let e = word_fwd(&self.input_chars, self.input_cursor);
+                self.kill_range(self.input_cursor, e, false);
+            }
+            KeyCode::Char(c) => match c.to_ascii_lowercase() {
+                'b' => self.input_cursor = word_back(&self.input_chars, self.input_cursor),
+                'f' => self.input_cursor = word_fwd(&self.input_chars, self.input_cursor),
+                'd' => {
+                    let e = word_fwd(&self.input_chars, self.input_cursor);
+                    self.kill_range(self.input_cursor, e, false);
+                }
+                'u' => self.case_word(0),
+                'l' => self.case_word(1),
+                'c' => self.case_word(2),
+                't' => self.transpose_words(),
+                'y' => self.yank_pop(),
+                '.' | '_' => self.yank_last_arg(),
+                '<' => self.hist_goto(self.cmd_history.len() as i64 - 1),
+                '>' => self.hist_goto(-1),
+                _ => {}
+            },
+            _ => {}
+        }
+        self.input_cursor = self.input_cursor.min(n.max(self.input_chars.len()));
+    }
+
+    fn handle_normal(&mut self, code: KeyCode) -> bool {
+        match code {
+            KeyCode::Up => self.nav_history(true),
+            KeyCode::Down => self.nav_history(false),
+            KeyCode::Left => self.input_cursor = self.input_cursor.saturating_sub(1),
+            KeyCode::Right | KeyCode::End if self.accept_preview() => {}
+            KeyCode::Right => self.input_cursor = (self.input_cursor + 1).min(self.input_chars.len()),
+            KeyCode::Home => self.input_cursor = 0,
+            KeyCode::End => self.input_cursor = self.input_chars.len(),
+            KeyCode::Backspace => {
+                if self.input_cursor > 0 {
+                    self.input_chars.remove(self.input_cursor - 1);
+                    self.input_cursor -= 1;
+                }
+            }
+            KeyCode::Delete => {
+                if self.input_cursor < self.input_chars.len() {
+                    self.input_chars.remove(self.input_cursor);
+                }
+            }
+            KeyCode::Enter => return self.submit(),
+            KeyCode::Char(c) => {
+                self.input_chars.insert(self.input_cursor, c);
+                self.input_cursor += 1;
+            }
+            _ => {}
+        }
+        false
+    }
+
+    // ── incremental history search (Ctrl+R / Ctrl+S) ────────────────────────
+
+    fn search_find(&self, q: &str, from: Option<usize>, forward: bool) -> Option<usize> {
+        let n = self.cmd_history.len();
+        if q.is_empty() || n == 0 {
+            return None;
+        }
+        if forward {
+            (from.unwrap_or(0)..n).find(|&i| self.cmd_history[i].contains(q))
+        } else {
+            (0..=from.unwrap_or(n - 1).min(n - 1)).rev().find(|&i| self.cmd_history[i].contains(q))
+        }
+    }
+
+    /// Leave search mode keeping the match in the input line.
+    fn accept_search(&mut self) {
+        let Some(s) = self.ed.search.take() else { return };
+        match s.found {
+            Some(f) => {
+                let line = self.cmd_history[f].clone();
+                let off = line
+                    .find(&s.query)
+                    .map(|b| line[..b].chars().count())
+                    .unwrap_or_else(|| line.chars().count());
+                self.input_chars = line.chars().collect();
+                self.input_cursor = off;
+                self.hist_idx = -1;
+            }
+            None => {
+                self.input_chars = s.saved;
+                self.input_cursor = s.saved_cursor;
+            }
+        }
+        self.ed.last_insert = false;
+    }
+
+    fn cancel_search(&mut self) {
+        if let Some(s) = self.ed.search.take() {
+            self.input_chars = s.saved;
+            self.input_cursor = s.saved_cursor;
+        }
+    }
+
+    fn handle_search_key(&mut self, key: KeyEvent) -> bool {
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let alt = key.modifiers.contains(KeyModifiers::ALT);
+        let n = self.cmd_history.len();
+        let (query, found, forward) = {
+            let s = self.ed.search.as_ref().unwrap();
+            (s.query.clone(), s.found, s.forward)
+        };
+        let set = |app: &mut App, found: Option<usize>, failed: bool| {
+            let s = app.ed.search.as_mut().unwrap();
+            if !failed {
+                s.found = found;
+            }
+            s.failed = failed;
+        };
+
+        match key.code {
+            KeyCode::Esc => self.cancel_search(),
+            KeyCode::Char(c) if ctrl && matches!(c.to_ascii_lowercase(), 'g' | 'c') => self.cancel_search(),
+            KeyCode::Char(c) if ctrl && c.eq_ignore_ascii_case(&'r') => {
+                self.ed.search.as_mut().unwrap().forward = false;
+                let from = match found {
+                    Some(0) => return { set(self, None, true); false },
+                    Some(f) => Some(f - 1),
+                    None => None,
+                };
+                let r = self.search_find(&query, from, false);
+                set(self, r, r.is_none());
+            }
+            KeyCode::Char(c) if ctrl && c.eq_ignore_ascii_case(&'s') => {
+                self.ed.search.as_mut().unwrap().forward = true;
+                let from = match found {
+                    Some(f) if f + 1 >= n => return { set(self, None, true); false },
+                    Some(f) => Some(f + 1),
+                    None => None,
+                };
+                let r = self.search_find(&query, from, true);
+                set(self, r, r.is_none());
+            }
+            KeyCode::Backspace => {
+                let mut q = query;
+                q.pop();
+                let r = self.search_find(&q, None, forward);
+                let failed = r.is_none() && !q.is_empty();
+                let s = self.ed.search.as_mut().unwrap();
+                s.query = q;
+                s.found = r;
+                s.failed = failed;
+            }
+            KeyCode::Enter => {
+                self.accept_search();
+                return self.submit();
+            }
+            KeyCode::Char(c) if !ctrl && !alt => {
+                let mut q = query;
+                q.push(c);
+                let r = self.search_find(&q, found, forward);
+                let s = self.ed.search.as_mut().unwrap();
+                s.query = q;
+                match r {
+                    Some(_) => { s.found = r; s.failed = false; }
+                    None => s.failed = true,
+                }
+            }
+            _ => {
+                // any other key ends the search, keeps the line, and acts normally
+                self.accept_search();
+                return self.handle_key(key);
+            }
+        }
+        false
+    }
+
+    /// What the bar shows while searching: (label, matched line, cursor offset).
+    pub fn search_view(&self) -> Option<(String, Vec<char>, usize)> {
+        let s = self.ed.search.as_ref()?;
+        let label = format!(
+            "({}{}i-search)`{}': ",
+            if s.failed { "failed " } else { "" },
+            if s.forward { "" } else { "reverse-" },
+            s.query
+        );
+        let line: Vec<char> = s.found.map(|f| self.cmd_history[f].chars().collect()).unwrap_or_default();
+        let text: String = line.iter().collect();
+        let off = text.find(&s.query).map(|b| text[..b].chars().count()).unwrap_or(line.len());
+        Some((label, line, off))
+    }
+}
