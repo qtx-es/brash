@@ -25,7 +25,22 @@ jobs:
       - name: Build
         run: cargo build --locked
       - name: Test
-        run: cargo test --locked
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --locked 2>&1 | tee test.log || {
+            # failures as annotations of the run, readable without opening the log
+            grep -E '^test .* FAILED|panicked at|^thread ' test.log | head -40 | while IFS= read -r line; do
+              echo "::error::${line}"
+            done
+            exit 1
+          }
+      - name: Test log
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-log-${{ matrix.os }}
+          path: test.log
       - name: Clippy
         run: cargo clippy --locked -- -D warnings
 

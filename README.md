@@ -5,7 +5,7 @@ Type in a bar anchored to the bottom of the terminal; command output flows from 
 the screen downwards and then into the real scrollback. It wraps the shell you already use,
 so your aliases and tools keep working.
 
-![brash](docs/img/full.svg)
+![brash, with Nerd Font icons in the prompt](docs/img/hero.svg)
 
 * **A bar you can shape**: a line above and below the place you type, plus optional rows
   above and under it, showing the user, host, directory, git state, CPU and memory, the time,
@@ -75,7 +75,8 @@ bar_command = "❯ "
 bar_above_right = "[\g] \b \S \C \U"
 ```
 
-![Themes](docs/img/theme-dracula.svg)
+![Themes: dracula and nord](docs/img/theme-dracula.svg)
+![](docs/img/theme-nord.svg)
 
 Quick commands:
 
@@ -90,6 +91,9 @@ If something in your configuration is wrong, brash starts anyway and tells you, 
 line number, under a logo that turns red and shakes:
 
 ![Config errors](docs/img/config-error.svg)
+
+The icons in the pictures are plain characters of [Nerd Fonts](https://www.nerdfonts.com):
+put them in any prompt and use a Nerd Font in your terminal.
 
 ## Documentation
 

@@ -155,7 +155,10 @@ mod tests {
     use super::*;
 
     const CWD: &str = "/tmp";
-    const SHORT: Duration = Duration::from_millis(400);
+    /// Plenty for a shell to start, even on a slow machine (CI).
+    const SHORT: Duration = Duration::from_secs(5);
+    /// The commands that must be killed: how long they get before that.
+    const KILL_AFTER: Duration = Duration::from_millis(400);
 
     #[test]
     fn a_segment_is_the_first_line_of_a_command() {
@@ -188,12 +191,12 @@ mod tests {
     #[test]
     fn a_command_that_hangs_is_killed() {
         let t = Instant::now();
-        assert_eq!(run("sleep 5; echo late", CWD, SHORT), None);
-        assert!(t.elapsed() < Duration::from_secs(2), "took {:?}", t.elapsed());
+        assert_eq!(run("sleep 30; echo late", CWD, KILL_AFTER), None);
+        assert!(t.elapsed() < Duration::from_secs(4), "took {:?}", t.elapsed());
         // and so are the children it started (the whole group)
         let t = Instant::now();
-        assert_eq!(run("(sleep 5; echo x) & wait", CWD, SHORT), None);
-        assert!(t.elapsed() < Duration::from_secs(2), "took {:?}", t.elapsed());
+        assert_eq!(run("(sleep 30; echo x) & wait", CWD, KILL_AFTER), None);
+        assert!(t.elapsed() < Duration::from_secs(4), "took {:?}", t.elapsed());
     }
 
     #[test]

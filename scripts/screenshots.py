@@ -1,30 +1,122 @@
 #!/usr/bin/env python3
-"""Make the SVG screenshots of docs/img: run brash in a pseudo-terminal, read the screen with
-pyte, and draw it as an SVG. Not part of the build; needs `pip install pyte`.
+"""Make the screenshots of docs/img: run brash in a pseudo-terminal, read the screen with
+pyte, and draw it as an SVG.
 
+The text is drawn with JetBrains Mono, with the icons of the Nerd Fonts, **as vector outlines**,
+so the images look the same everywhere, with no font needed by the viewer (GitHub shows SVGs
+as pictures, without the fonts of the page).
+
+    pip install pyte fonttools
     cargo build --release && python3 scripts/screenshots.py [path/to/brash]
 
+The fonts (JetBrains Mono, and the "Symbols Only" Nerd Font) are downloaded once into
+scripts/fonts/ (not committed). Both are under the SIL Open Font License.
 The user and host names are replaced ("user", "box") so the images show nothing personal.
 """
-import fcntl, os, pty, select, shutil, struct, subprocess, sys, tempfile, termios, time
-from xml.sax.saxutils import escape
+import fcntl, io, os, pty, select, shutil, struct, subprocess, sys, tempfile, termios, time, urllib.request, zipfile
 
 import pyte
+from fontTools.pens.svgPathPen import SVGPathPen
+from fontTools.pens.transformPen import TransformPen
+from fontTools.ttLib import TTFont
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BRASH = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(ROOT, "target/release/brash")
 OUT = os.path.join(ROOT, "docs/img")
+FONT_DIR = os.path.join(ROOT, "scripts/fonts")
 
-CHAR_W, LINE_H, FONT = 8.4, 18, 14
+FONT = 15                      # px; a cell is 0.6 em wide in JetBrains Mono
+CHAR_W = FONT * 0.6
+LINE_H = FONT * 1.32           # the line height of JetBrains Mono: block characters touch
+PAD = 14
+
+FONT_FILES = {
+    "regular": ("https://github.com/JetBrains/JetBrainsMono/releases/download/v2.304/JetBrainsMono-2.304.zip", "fonts/ttf/JetBrainsMono-Regular.ttf"),
+    "bold": ("https://github.com/JetBrains/JetBrainsMono/releases/download/v2.304/JetBrainsMono-2.304.zip", "fonts/ttf/JetBrainsMono-Bold.ttf"),
+    "symbols": ("https://github.com/ryanoasis/nerd-fonts/releases/latest/download/NerdFontsSymbolsOnly.zip", "SymbolsNerdFontMono-Regular.ttf"),
+}
+
 ANSI = {
     "black": "#1b1d26", "red": "#e06c75", "green": "#98c379", "brown": "#e5c07b", "blue": "#61afef",
     "magenta": "#c678dd", "cyan": "#56b6c2", "white": "#abb2bf",
     "brightblack": "#5c6370", "brightred": "#ff7b86", "brightgreen": "#b5e890", "brightbrown": "#f0d28a",
     "brightblue": "#82c4ff", "brightmagenta": "#e19bf5", "brightcyan": "#7fd6e2", "brightwhite": "#ffffff",
 }
-DARK = ("#1e2030", "#d5d9e6")
+DARK = ("#1a1b26", "#c0caf5")
 LIGHT = ("#fdf6e3", "#586e75")
-SUBST = [("brue", "user"), ("dev", "box")]
+SUBST = [("brue", "user"), ("dev", "box")]  # same lengths: the cells keep their colors
+
+
+def load_fonts():
+    """TTFont objects for regular, bold and the Nerd symbols; downloaded the first time."""
+    os.makedirs(FONT_DIR, exist_ok=True)
+    fonts, zips = {}, {}
+    for key, (url, member) in FONT_FILES.items():
+        path = os.path.join(FONT_DIR, os.path.basename(member))
+        if not os.path.exists(path):
+            print("downloading", url)
+            if url not in zips:
+                zips[url] = zipfile.ZipFile(io.BytesIO(urllib.request.urlopen(url).read()))
+            with open(path, "wb") as f:
+                f.write(zips[url].read(member))
+        fonts[key] = TTFont(path)
+    return fonts
+
+
+class Glyphs:
+    """Outlines of characters, scaled to FONT px with the baseline at y = 0, shared in <defs>."""
+
+    def __init__(self):
+        self.fonts = load_fonts()
+        self.maps = {k: f.getBestCmap() for k, f in self.fonts.items()}
+        self.defs = {}      # id -> path data
+        self.ids = {}       # (font, glyph name) -> id
+
+    def find(self, ch, bold):
+        order = ["bold", "regular"] if bold else ["regular"]
+        for key in order + ["symbols"]:
+            if ord(ch) in self.maps[key]:
+                return key
+        return None
+
+    def use(self, ch, bold):
+        key = self.find(ch, bold)
+        if key is None:
+            return None
+        font = self.fonts[key]
+        name = self.maps[key][ord(ch)]
+        gid = self.ids.get((key, name))
+        if gid is None:
+            gid = f"g{len(self.ids)}"
+            self.ids[(key, name)] = gid
+            gs = font.getGlyphSet()
+            scale = FONT / font["head"].unitsPerEm
+            pen = SVGPathPen(gs, ntos=lambda v: f"{v:.2f}".rstrip("0").rstrip("."))
+            gs[name].draw(TransformPen(pen, (scale, 0, 0, -scale, 0, 0)))
+            d = pen.getCommands()
+            # a glyph wider than a cell (some icons) is squeezed to one
+            adv = font["hmtx"][name][0] * scale
+            if adv > CHAR_W * 1.05 and key == "symbols":
+                f = CHAR_W / adv
+                pen = SVGPathPen(gs, ntos=lambda v: f"{v:.2f}".rstrip("0").rstrip("."))
+                gs[name].draw(TransformPen(pen, (scale * f, 0, 0, -scale, 0, 0)))
+                d = pen.getCommands()
+            self.defs[gid] = d
+        return gid
+
+
+def braille(cp, x, y, fill):
+    """The dots of a braille pattern (U+2800..U+28FF), which neither font has, as circles."""
+    bits = cp - 0x2800
+    # dot number -> (column, row) in a 2x4 cell
+    pos = {1: (0, 0), 2: (0, 1), 3: (0, 2), 4: (1, 0), 5: (1, 1), 6: (1, 2), 7: (0, 3), 8: (1, 3)}
+    out = []
+    for n, (cx, cy) in pos.items():
+        if bits & (1 << (n - 1)):
+            px = x + CHAR_W * (0.30 + 0.40 * cx)
+            py = y + LINE_H * (0.16 + 0.22 * cy) + FONT * 0.05
+            out.append(f'<circle cx="{px:.2f}" cy="{py:.2f}" r="{FONT * 0.085:.2f}" fill="{fill}"/>')
+    return "".join(out)
 
 
 def color(name, default):
@@ -35,43 +127,59 @@ def color(name, default):
     return "#" + name if len(name) == 6 else default
 
 
+GLYPHS = None
+
+
 def to_svg(screen, palette, rows):
+    global GLYPHS
+    if GLYPHS is None:
+        GLYPHS = Glyphs()
     bg, fg = palette
-    w = screen.columns * CHAR_W + 24
-    h = rows * LINE_H + 24
-    out = [
-        f'<svg xmlns="http://www.w3.org/2000/svg" width="{w:.0f}" height="{h}" viewBox="0 0 {w:.0f} {h}">',
-        f'<rect width="100%" height="100%" rx="8" fill="{bg}"/>',
-        f'<g font-family="DejaVu Sans Mono, Menlo, Consolas, monospace" font-size="{FONT}" xml:space="preserve">',
-    ]
+    w = screen.columns * CHAR_W + 2 * PAD
+    h = rows * LINE_H + 2 * PAD
+    rects, uses = [], []
+    baseline = FONT * 1.02 + (LINE_H - FONT * 1.32) / 2
     for y in range(rows):
         line = screen.buffer[y]
+        text = "".join(line[x].data for x in range(screen.columns))
+        for old, new in SUBST:
+            text = text.replace(old, new)
+        py = PAD + y * LINE_H
         x = 0
         while x < screen.columns:
             c = line[x]
-            key = (c.fg, c.bg, c.bold, c.reverse, c.italics)
+            key = (c.fg, c.bg, c.reverse)
             end = x
-            while end < screen.columns and (line[end].fg, line[end].bg, line[end].bold, line[end].reverse, line[end].italics) == key:
+            while end < screen.columns and (line[end].fg, line[end].bg, line[end].reverse) == key:
                 end += 1
-            text = "".join(line[i].data for i in range(x, end))
-            f, b = color(c.fg, fg), color(c.bg, None) if c.bg != "default" else None
+            f = color(c.fg, fg)
+            b = color(c.bg, None) if c.bg != "default" else None
             if c.reverse:
-                f, b = (b or bg), (color(c.fg, fg))
-            for old, new in SUBST:
-                text = text.replace(old, new)
-            px, py = 12 + x * CHAR_W, 12 + y * LINE_H
+                f, b = (b or bg), color(c.fg, fg)
             if b:
-                out.append(f'<rect x="{px:.1f}" y="{py}" width="{(end - x) * CHAR_W:.1f}" height="{LINE_H}" fill="{b}"/>')
-            if text.strip():
-                weight = ' font-weight="bold"' if c.bold else ""
-                style = ' font-style="italic"' if c.italics else ""
-                out.append(
-                    f'<text x="{px:.1f}" y="{py + 13}" fill="{f}" textLength="{(end - x) * CHAR_W:.1f}" '
-                    f'lengthAdjust="spacing"{weight}{style}>{escape(text)}</text>'
-                )
+                rects.append(f'<rect x="{PAD + x * CHAR_W:.2f}" y="{py:.2f}" width="{(end - x) * CHAR_W + 0.3:.2f}" height="{LINE_H + 0.3:.2f}" fill="{b}"/>')
+            for i in range(x, end):
+                ch = text[i]
+                if ch == " ":
+                    continue
+                px = PAD + i * CHAR_W
+                cp = ord(ch)
+                if 0x2800 <= cp <= 0x28FF:
+                    uses.append(braille(cp, px, py, f))
+                    continue
+                gid = GLYPHS.use(ch, line[i].bold)
+                if gid is None:
+                    print(f"warning: no glyph for U+{cp:04X} {ch!r}")
+                else:
+                    uses.append(f'<use href="#{gid}" x="{px:.2f}" y="{py + baseline:.2f}" fill="{f}"/>')
             x = end
-    out.append("</g></svg>")
-    return "\n".join(out)
+    defs = "".join(f'<path id="{i}" d="{d}"/>' for i, d in GLYPHS.defs.items())
+    return (
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{w:.0f}" height="{h:.0f}" viewBox="0 0 {w:.0f} {h:.0f}">'
+        f'<defs>{defs}</defs>'
+        f'<rect width="100%" height="100%" rx="10" fill="{bg}"/>'
+        + "".join(rects) + "".join(uses) + "</svg>\n"
+    )
 
 
 def make_home(conf):
@@ -148,29 +256,47 @@ def preview(name, theme, palette=DARK):
 
 NO_BANNER = "[style]\nshow_banner = 0\n"
 
+# A prompt with Nerd Font icons (the characters are plain text in brash.conf; the terminal's font,
+# a Nerd Font, draws them): user, host, folder, git branch, clock, speedometer, chip.
+ICONS = NO_BANNER + (
+    'bar_command = "\u276f "\n'
+    'bar_above_left = "\uf007 \\u  \uf233 \\h  \uf07b \\w"\n'
+    'bar_above_right = "\ue0a0 \\g \\b \\S \\C \\U"\n'
+    'bar_under_left = "\uf017 \\A"\n'
+    'bar_under_right = "\uf0e4 \\P  \uf2db \\F"\n'
+)
+
 if __name__ == "__main__":
     os.makedirs(OUT, exist_ok=True)
+    TYPED = [cmd("ls"), cmd("false"), typed("git sta")]
     shot("banner", "[style]\nshow_banner = 1\n", [], rows=14)
-    shot("full", NO_BANNER, [cmd("ls"), cmd("false"), typed("git sta")], rows=16)
+    shot("hero", ICONS, TYPED, rows=16)
+    shot("full", NO_BANNER, TYPED, rows=16)
     shot("running", NO_BANNER, [cmd("sleep 5", 1.0)], rows=12)
-    for mode, extra in (("simple", ""), ("minimal", ""), ("empty", "")):
+    for mode in ("simple", "minimal", "empty"):
         shot("mode-" + mode, NO_BANNER + f'mode = "{mode}"\n', [cmd("ls"), typed("echo hi")], rows=12)
-    shot("custom-bar", NO_BANNER + '''bar_command = "❯ "
-bar_top_left = "\\u@\\h"
-bar_top_right = "\\A"
-bar_bottom_left = "\\w"
-bar_above_left = ""
-bar_above_right = ""
-bar_under_left = "history \\!"
-bar_under_right = "up \\k"
-''', [cmd("echo hello"), typed("ls")], rows=12)
-    shot("tokens", NO_BANNER + 'bar_above_left = "\\u@\\h:\\_\\w"\nbar_above_right = "branch:\\g  staged:\\S changed:\\C untracked:\\U  repo:\\N"\nbar_under_left = ""\nbar_under_right = "mem:\\F cpus:\\Q cpu:\\P up:\\k"\n',
-         [cmd("ls")], rows=12)
+    shot("custom-bar", NO_BANNER + (
+        'bar_command = "\u276f "\n'
+        'bar_top_left = "\uf007 \\u@\\h"\n'
+        'bar_top_right = "\uf017 \\A"\n'
+        'bar_bottom_left = "\uf07b \\w"\n'
+        'bar_above_left = ""\n'
+        'bar_above_right = ""\n'
+        'bar_under_left = "\uf1da \\!"\n'
+        'bar_under_right = "\uf0e4 \\P  \uf2db \\F"\n'
+    ), [cmd("echo hello"), typed("ls")], rows=12)
+    shot("tokens", NO_BANNER + (
+        'bar_above_left = "\uf007 \\u@\\h  \uf07b \\w"\n'
+        'bar_above_right = "\ue0a0 \\g  \uf067 \\S  \uf040 \\C  \uf128 \\U  \uf1c0 \\N"\n'
+        'bar_under_left = ""\n'
+        'bar_under_right = "\uf2db \\F  \uf085 \\Q  \uf0e4 \\P  \uf2f2 \\k"\n'
+    ), [cmd("ls")], rows=12)
     shot("history-format", NO_BANNER + 'command_history = "\\t \\W\\G \\M \\c"\ncommand_result = "  \\K in \\R"\n',
          [cmd("ls"), cmd("false")], rows=12)
     shot("config-error", "[style]\nshow_banner = 1\nbogus = 1\nlogo_fx = \"spin\"\n", [], rows=20)
-    shot("theme-dracula", NO_BANNER + 'theme = "dracula"\n', [cmd("ls"), cmd("false"), typed("git sta")], rows=16)
-    shot("theme-solarized-light", NO_BANNER + 'theme = "solarized-light"\n', [cmd("ls"), cmd("false"), typed("git sta")], rows=16, palette=LIGHT)
+    shot("theme-dracula", ICONS + 'theme = "dracula"\n', TYPED, rows=16)
+    shot("theme-nord", ICONS + 'theme = "nord"\n', TYPED, rows=16)
+    shot("theme-solarized-light", ICONS + 'theme = "solarized-light"\n', TYPED, rows=16, palette=LIGHT)
     shot("preview", NO_BANNER + "command_preview = 1\n", [cmd("ls"), typed("cat R")], rows=12)
     shot("completion", NO_BANNER, [typed("ca", 0.3), (b"\t", 0.6)], rows=12)
     preview("preview-theme", "nord")

@@ -30,7 +30,7 @@ You type in a bar anchored to the bottom of the terminal; what commands print fl
 top of the screen downwards and then scrolls into the terminal's **real scrollback**, so
 your mouse wheel, `tmux` copy mode and search keep working.
 
-![The bar](docs/img/full.svg)
+![The bar, with Nerd Font icons in the prompts](docs/img/hero.svg)
 
 * Every command is announced by a line (`◆ ~/project (main) ❯ ls`) and closed by another
   (`✓ 3ms`, or `✗ exit 1`). Both are fully configurable.
@@ -306,11 +306,20 @@ The bar is edited like bash's readline:
 | `Ctrl+R` / `Ctrl+S` | incremental history search, backwards / forwards (`Enter` accepts, `Esc` or `Ctrl+G` cancels) |
 | `Tab`, `Shift+Tab` | complete; with several matches they appear under the bar and `Tab` cycles through them (`Shift+Tab` backwards) |
 
-**Completion preview.** With `command_preview = 1` in `[style]`, brash shows, in a faint color after the
-cursor, what `Tab` would complete right now: the rest of the only match, or the start the matches
-have in common. Press `Tab` to accept it, or keep typing and it adjusts. It is worked out in the
-background, so typing never waits, even with fish. Its color is the theme key `preview` (it
-follows `line` unless you set it).
+**Completion preview.** With `command_preview = 1` in `[style]`, brash shows, in a faint color after
+the cursor, what you are most likely to want next:
+
+1. what `Tab` would complete right now: the rest of the only match, or the start the several
+   matches have in common (`cat Car` shows `go.` for `Cargo.lock` and `Cargo.toml`);
+2. when the matches have nothing more in common (`ca` could be `cal`, `cargo`, `cat`...), the
+   **last command of your history** that began like the line (`ca` shows `t notes.txt` if you
+   ran `cat notes.txt` before);
+3. and, with no such command, the first match.
+
+Press `→`, `End`, `Ctrl+E` or `Ctrl+F` at the end of the line to take it as typed, or `Tab` to
+complete as usual; keep typing and it adjusts. It is worked out in the background, so typing
+never waits, even with fish. Its color is the theme key `preview` (it follows `line` unless you set
+it, and it is dimmed on top of that).
 
 ![Completion preview](docs/img/preview.svg)
 
@@ -389,7 +398,7 @@ Your own commands, to show their output in any prompt. See
 | `banner` | built-in logo | A file printed instead of the built-in logo ([section 8](#8-the-logo-and-the-banner)). |
 | `logo_fx` | `scroll` | Entrance animation of the logo: `none`, `scroll`, `scroll_right`, `reveal`, `lines`, `type`. |
 | `logo_fx_ms` | `700` | How long the animation lasts, 50-5000 ms. Any key skips it. |
-| `command_preview` | `0` | `1` shows, faintly after the cursor, the rest of the command that `Tab` would complete ([section 3](#3-using-brash)). |
+| `command_preview` | `0` | `1` shows, faintly after the cursor, a suggestion for the rest of the command: what `Tab` would complete, or the last similar command of your history ([section 3](#3-using-brash)). |
 | `theme` | `default` | A built-in theme name or a `NAME.theme` file ([section 9](#9-themes-and-colors)). |
 | `bar_command` | `$ ` (`# ` for root) | The prompt in front of what you type. |
 | `bar_command_right` | *(none)* | Text at the right end of the line you type on. |
@@ -490,6 +499,22 @@ bar_under_right  = "up \k"
 ```
 
 ![A custom bar](docs/img/custom-bar.svg)
+
+### Icons
+
+Prompts are text, so **icons are just characters**: paste them in any prompt. The pictures of
+this guide use the icons of [Nerd Fonts](https://www.nerdfonts.com) (they need a Nerd Font in
+your terminal, for example *JetBrainsMono Nerd Font*; without one they show as empty boxes):
+
+```ini
+bar_above_left  = " \u   \h   \w"        # user, host, folder (U+F007, U+F233, U+F07B)
+bar_above_right = " \g \b \S \C \U"                 # git branch (U+E0A0)
+bar_under_left  = " \A"                              # clock (U+F017)
+bar_under_right = " \P   \F"                  # speedometer, chip (U+F0E4, U+F2DB)
+```
+
+Icons have no color of their own: they take the theme's `text` color, like any other literal
+text. Find the code of an icon at [nerdfonts.com/cheat-sheet](https://www.nerdfonts.com/cheat-sheet).
 
 On the top and bottom **lines**, a plain space is see-through (the line shows through the
 text); use `\_` when you want a real, blank space.
@@ -764,6 +789,8 @@ theme = "dracula"
 ```
 
 ![dracula](docs/img/theme-dracula.svg)
+
+![nord](docs/img/theme-nord.svg)
 
 ![solarized-light](docs/img/theme-solarized-light.svg)
 
@@ -1104,13 +1131,19 @@ every push and pull request.
 
 ### The images of this guide
 
-They are generated from the real program by `scripts/screenshots.py` (it runs brash in a
-pseudo-terminal, reads the screen and draws SVG; it needs `pip install pyte`):
+They are generated from the real program by `scripts/screenshots.py`: it runs brash in a
+pseudo-terminal, reads the screen and draws it as SVG, with the text set in **JetBrains Mono**
+and the icons of the **Nerd Fonts** *Symbols Only* font. The characters are drawn as vector
+outlines, so the pictures look the same everywhere and need no font in the viewer.
 
 ```sh
+pip install pyte fonttools
 cargo build --release
 python3 scripts/screenshots.py
 ```
+
+The two fonts (both under the [SIL Open Font License](https://openfontlicense.org)) are
+downloaded the first time, into `scripts/fonts/`, which is not committed.
 
 ### Layout of the code
 

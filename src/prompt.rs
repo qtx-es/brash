@@ -993,6 +993,8 @@ mod tests {
                 "\\[ \\]" | "$NAME ${NAME}" | "\\\\" | "\\n" => continue,
                 // network, hardware and environment dependent: tested on their own
                 "\\i" | "\\I" | "\\B" | "\\z" | "\\y" | "\\x{name}" | "\\P" => continue,
+                // they read /proc, so they print nothing outside Linux (tested on their own)
+                "\\k" | "\\F" if !cfg!(target_os = "linux") => continue,
                 other => other.to_string(),
             };
             let segs = expand_prompt(&probe, &ctx());
