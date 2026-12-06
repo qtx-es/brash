@@ -351,7 +351,8 @@ impl App {
         let gen = self.git_gen.fetch_add(1, Ordering::SeqCst) + 1;
         let (slot, gens, cwd) = (self.git_info.clone(), self.git_gen.clone(), self.cwd.clone());
         std::thread::spawn(move || {
-            let info = crate::git::gather(&cwd);
+            // a newer request makes this one pointless: stop between two `git` calls
+            let info = crate::git::gather_while(&cwd, &|| gens.load(Ordering::SeqCst) == gen);
             if gens.load(Ordering::SeqCst) == gen {
                 *slot.lock().unwrap_or_else(|e| e.into_inner()) = info;
             }
