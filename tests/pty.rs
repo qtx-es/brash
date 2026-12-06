@@ -98,6 +98,11 @@ impl Session {
         }
     }
 
+    /// Everything printed since the last `clear`, as text.
+    pub fn text(&self) -> String {
+        String::from_utf8_lossy(&self.out.lock().unwrap()).to_string()
+    }
+
     pub fn clear(&self) {
         self.out.lock().unwrap().clear();
     }
@@ -150,4 +155,27 @@ fn a_flood_of_output_does_not_eat_the_memory_and_ctrl_c_is_heard() {
     }
     assert!(ok, "brash did not come back after Ctrl+C");
     assert!(s.alive());
+}
+
+#[test]
+fn cd_chained_with_a_command_runs_the_command_there_and_stays() {
+    let s = Session::start("cd", "", &[], &[]);
+    std::fs::create_dir_all(s.home.join("cdtarget")).unwrap();
+    wait_ready(&s);
+    // `cd dir && command` and `cd dir; command`: the command runs in dir, and brash is left there
+    s.send(b"cd cdtarget && echo AND:$(pwd)\r");
+    assert!(s.wait_for("AND:/", Duration::from_secs(10)), "the command after `cd ... &&` did not run");
+    s.send(b"echo NEXT:$(pwd)\r");
+    assert!(s.wait_for("NEXT:/", Duration::from_secs(10)));
+    let text = s.text();
+    assert!(text.contains("AND:/") && text.contains("cdtarget"), "{text:?}");
+    let next = text.split("NEXT:/").nth(1).unwrap();
+    assert!(next.split_whitespace().next().unwrap().ends_with("cdtarget"), "the directory did not stay: {next:?}");
+
+    // `cd nowhere && command` stops, like the shell: the command does not run
+    s.clear();
+    s.send(b"cd nowhere && echo SHOULD_NOT$((1+1))\r");
+    assert!(s.wait_for("no such file or directory: nowhere", Duration::from_secs(10)));
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(!s.text().contains("SHOULD_NOT2"));
 }

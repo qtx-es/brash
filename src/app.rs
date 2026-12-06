@@ -77,8 +77,13 @@ impl Relay {
 }
 
 pub struct PendingPassthrough {
+    /// what was typed (shown in the history line)
     pub command: String,
+    /// what the shell runs: the same, or what follows `cd dir &&`
+    pub exec: String,
+    /// where it was typed (shown) and where it runs
     pub cwd: String,
+    pub run_cwd: String,
     pub git_branch: Option<String>,
     pub git: GitInfo,
     pub last: Option<LastRun>,
@@ -86,6 +91,8 @@ pub struct PendingPassthrough {
 
 pub struct App {
     pub cwd: String,
+    /// where `cd -` goes: the directory before the last `cd`
+    prev_cwd: Option<String>,
     pub git_branch: Option<String>,
     git_info: Arc<Mutex<GitInfo>>,
     /// How the last command ended (for `\?`, `\E` and `\R`).
@@ -284,6 +291,7 @@ impl App {
         let app = Self {
             config: cfg.clone(),
             cwd,
+            prev_cwd: None,
             git_branch,
             git_info: Arc::new(Mutex::new(GitInfo::default())),
             last: None,
@@ -430,6 +438,9 @@ impl App {
     }
 
     pub fn set_cwd(&mut self, new_cwd: String) {
+        if new_cwd != self.cwd {
+            self.prev_cwd = Some(std::mem::take(&mut self.cwd));
+        }
         self.git_branch = get_git_branch(&new_cwd);
         *self.git_info.lock().unwrap() = GitInfo::default();
         self.cwd = new_cwd;
@@ -662,14 +673,19 @@ impl App {
     /// Run `[system] cmd`: like a typed command, but only its output is shown (no line before
     /// or after it), and it is not remembered (history, `\?`, `\R`).
     pub fn run_startup_command(&mut self, cmd: String) {
-        let cmd = cmd.trim().to_string();
-        match handle_builtin(&cmd, &self.cwd) {
-            BuiltinResult::Cwd { new_cwd, error } => {
+        let mut cmd = cmd.trim().to_string();
+        match handle_builtin(&cmd, &self.cwd, self.prev_cwd.as_deref()) {
+            BuiltinResult::Cwd { new_cwd, error, then } => {
+                let ok = error.is_none();
                 match error {
                     Some(e) => self.scrollback.push(ansi_line(&e)),
                     None => self.set_cwd(new_cwd),
                 }
-                return;
+                // `cd dir && command`: the command goes on from there
+                match then {
+                    Some(t) if ok || !t.only_if_ok => cmd = t.rest,
+                    _ => return,
+                }
             }
             BuiltinResult::Env { error, output } => {
                 self.scrollback.extend(output.iter().chain(error.iter()).map(|l| ansi_line(l)));
@@ -704,7 +720,11 @@ impl App {
         let old_git = self.git_info();
         let prev_last = self.last;
 
-        match handle_builtin(&trimmed, &old_cwd) {
+        // what the shell is to run: the line, or what follows `cd dir &&`
+        let mut exec = trimmed.clone();
+        // an error of a `cd` that did not stop the line (`cd nowhere; ls`), shown before its output
+        let mut cd_error: Option<String> = None;
+        match handle_builtin(&trimmed, &old_cwd, self.prev_cwd.as_deref()) {
             BuiltinResult::Clear => {
                 self.pending_clear = true;
                 return;
@@ -714,24 +734,37 @@ impl App {
                 self.quit = Some(code);
                 return;
             }
-            BuiltinResult::Cwd { new_cwd, error } => {
-                let exit_code = if error.is_some() { 1 } else { 0 };
-                let lines = error.map(|e| vec![e]).unwrap_or_default();
-                if exit_code == 0 {
-                    self.set_cwd(new_cwd);
+            BuiltinResult::Cwd { new_cwd, error, then } => {
+                let failed = error.is_some();
+                match then {
+                    // `cd dir && command` / `cd dir; command`: the shell runs the rest from there
+                    Some(t) if !(failed && t.only_if_ok) => {
+                        if failed {
+                            cd_error = error;
+                        } else {
+                            self.set_cwd(new_cwd);
+                        }
+                        exec = t.rest;
+                    }
+                    _ => {
+                        let lines = error.map(|e| vec![e]).unwrap_or_default();
+                        if !failed {
+                            self.set_cwd(new_cwd);
+                        }
+                        self.push_block(Block {
+                            cwd: old_cwd,
+                            git_branch: old_branch,
+                            git: old_git.clone(),
+                            last: prev_last,
+                            command: trimmed,
+                            lines,
+                            exit_code: if failed { 1 } else { 0 },
+                            duration_ms: 0,
+                            passthrough: false,
+                        });
+                        return;
+                    }
                 }
-                self.push_block(Block {
-                    cwd: old_cwd,
-                    git_branch: old_branch,
-                    git: old_git.clone(),
-                    last: prev_last,
-                    command: trimmed,
-                    lines,
-                    exit_code,
-                    duration_ms: 0,
-                    passthrough: false,
-                });
-                return;
             }
             BuiltinResult::Env { error, output } => {
                 let exit_code = if error.is_some() { 1 } else { 0 };
@@ -753,20 +786,22 @@ impl App {
             BuiltinResult::None => {}
         }
 
-        if needs_passthrough(&trimmed) {
+        if needs_passthrough(&exec) {
             self.pending_passthrough = Some(PendingPassthrough {
                 command: trimmed,
+                exec,
                 cwd: old_cwd,
+                run_cwd: self.cwd.clone(),
                 git_branch: old_branch,
                 git: old_git.clone(),
-                    last: prev_last,
+                last: prev_last,
             });
             return;
         }
 
         // PTY command
         let tx = self.event_tx.clone();
-        match spawn_command(&trimmed, &self.cwd, self.term_cols, self.term_rows, tx) {
+        match spawn_command(&exec, &self.cwd, self.term_cols, self.term_rows, tx) {
             Ok(handle) => {
                 self.pty_handle = Some(handle);
                 self.running_command = trimmed;
@@ -786,6 +821,9 @@ impl App {
                 };
                 let head = header_lines(&self.config.command_history, &ctx);
                 self.scrollback.extend(head);
+                if let Some(e) = cd_error {
+                    self.scrollback.push(ansi_line(&e));
+                }
                 self.running_start = Instant::now();
             }
             Err(e) => {

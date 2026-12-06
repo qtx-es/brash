@@ -288,13 +288,15 @@ commands: each command is a fresh `shell -c`. Use scripts or aliases for those.
 
 | Command | What it does |
 |---|---|
-| `cd [dir]` | change directory (`~`, `~/x`, relative and absolute paths) |
+| `cd [dir]`, `cd -` | change directory (`~`, `~/x`, relative and absolute paths, quotes and `\ ` escapes, `$VAR`, `-L`/`-P`) |
+| `cd dir && command`, `cd dir; command` | change directory, then the shell runs `command` there (with `&&` only if the `cd` worked). A `cd` further along the line (`make && cd build`) runs in the shell and does not move brash |
 | `export NAME=value`, `unset NAME`, `NAME=value` | change the environment of brash and everything it starts afterwards |
 | `clear` | clear the screen **and** the scrollback, and put the bar back at the bottom |
 | `exit [code]`, `quit` | leave brash (also `Ctrl+D` on an empty line) |
 
 Lines that use shell syntax brash does not parse (pipes, `;`, `&&`, redirections, `$(...)`)
-are simply handed to the shell.
+are simply handed to the shell. That includes `cd $(command)` and `cd dir | other`: they run, but
+brash does not change directory.
 
 ### Interactive and full-screen programs
 

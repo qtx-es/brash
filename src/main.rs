@@ -569,7 +569,7 @@ fn run_loop(
             // Wipe the live bar so the program starts on a clean line
             terminal.clear()?;
             let start = std::time::Instant::now();
-            let exit_code = run_passthrough(&p.command, &p.cwd);
+            let exit_code = run_passthrough(&p.exec, &p.run_cwd);
             let duration_ms = start.elapsed().as_millis();
             // A full-screen program (vim, less...) prints nothing on the main screen: the cursor
             // is where it started (`top`), plus the line break before it and the one after.
