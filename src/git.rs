@@ -69,31 +69,8 @@ const GIT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
 
 /// Standard output of `git args` in `cwd`; `None` if it fails, or takes longer than `GIT_TIMEOUT`.
 fn git_run(cwd: &str, args: &[&str]) -> Option<Vec<u8>> {
-    use std::io::Read;
-    let mut c = git_command(cwd, args);
-    let mut child = crate::executor::detach_from_tty(&mut c).spawn().ok()?;
-    let mut stdout = child.stdout.take()?;
-    let reader = std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        let _ = stdout.read_to_end(&mut buf);
-        buf
-    });
-    let start = std::time::Instant::now();
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(s)) => break Some(s),
-            Ok(None) if start.elapsed() < GIT_TIMEOUT => std::thread::sleep(std::time::Duration::from_millis(2)),
-            _ => {
-                // the whole group: git may have started helpers
-                unsafe { libc::kill(-(child.id() as libc::pid_t), libc::SIGKILL) };
-                let _ = child.kill();
-                let _ = child.wait();
-                break None;
-            }
-        }
-    };
-    let out = reader.join().ok()?;
-    status.filter(|s| s.success()).map(|_| out)
+    let (status, out) = crate::executor::output_within(&mut git_command(cwd, args), GIT_TIMEOUT)?;
+    status.success().then_some(out)
 }
 
 /// Output of a `git` command, trimmed; `None` if it failed or printed nothing.

@@ -323,3 +323,18 @@ fn a_program_killed_by_ctrl_c_reports_130() {
     s.send(b"sh -c 'exit 7'\r");
     assert!(s.wait_for("49m7\u{1b}", Duration::from_secs(10)));
 }
+
+#[test]
+fn a_shell_whose_startup_never_ends_does_not_block_the_first_command() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = scratch("hang");
+    // an interactive shell that waits for ever (an rc file that asks a question); `-c` works
+    let shell = d.join("hangsh");
+    std::fs::write(&shell, "#!/bin/sh\ncase \"$1\" in -i) sleep 1000 ;; *) exec /bin/sh \"$@\" ;; esac\n").unwrap();
+    std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let conf = format!("[system]\nshell = \"{}\"\n", shell.display());
+    let s = Session::start("hang", &conf, &[], &[]);
+    s.send(b"echo READY$((20+22))\r");
+    // the aliases are given up on after 5 s; the command runs, without them
+    assert!(s.wait_for("READY42", Duration::from_secs(25)), "the command never ran: {:?}", s.text());
+}

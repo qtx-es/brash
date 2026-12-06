@@ -106,6 +106,42 @@ pub fn detach_from_tty(c: &mut Command) -> &mut Command {
     c
 }
 
+/// Run `c` (its standard output must be piped) in its own session and collect what it prints.
+/// After `timeout` the whole process group is killed and the answer is `None`, so a program that
+/// waits for something forever (a startup file that asks a question, a stuck file system) cannot
+/// hold up whoever is waiting for it, nor leave helpers behind.
+pub fn output_within(c: &mut Command, timeout: std::time::Duration) -> Option<(std::process::ExitStatus, Vec<u8>)> {
+    use std::io::Read;
+    let mut child = detach_from_tty(c).spawn().ok()?;
+    let mut stdout = child.stdout.take()?;
+    let reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = stdout.read_to_end(&mut buf);
+        buf
+    });
+    let start = std::time::Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(s)) => break Some(s),
+            Ok(None) if start.elapsed() < timeout => std::thread::sleep(std::time::Duration::from_millis(2)),
+            _ => {
+                // the session leader's pid is the group's: its helpers go too
+                unsafe { libc::kill(-(child.id() as libc::pid_t), libc::SIGKILL) };
+                let _ = child.kill();
+                let _ = child.wait();
+                break None;
+            }
+        }
+    };
+    // the group is dead, so the pipe closes; a helper that escaped the group could keep it open
+    // for ever, so the reader is not waited for when the child had to be killed
+    let out = if status.is_some() { reader.join().ok()? } else { Vec::new() };
+    status.map(|s| (s, out))
+}
+
+/// How long the shell may take to list its aliases.
+const ALIAS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// Alias definitions from the user's interactive shell, loaded once.
 /// (Running every command through `-i` would re-run the whole rc file each time:
 /// banners, slow startup. `-c` alone never reads it, so aliases would be missing.)
@@ -160,10 +196,11 @@ fn load_aliases() -> String {
     // `alias -L` prints re-runnable `alias ...` lines, `-g` ones included
     c.args(["-i", "-c", if kind == ShellKind::Zsh { "alias -L" } else { "alias" }])
         .stdin(Stdio::null())
+        .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    let out = detach_from_tty(&mut c).output();
-    let Ok(out) = out else { return String::new() };
-    parse_aliases(&String::from_utf8_lossy(&out.stdout), kind)
+    // a startup file that never finishes costs the aliases, not the whole session
+    let Some((_, out)) = output_within(&mut c, ALIAS_TIMEOUT) else { return String::new() };
+    parse_aliases(&String::from_utf8_lossy(&out), kind)
 }
 
 /// Start loading aliases in the background (first command waits if still running).
@@ -611,5 +648,45 @@ mod exit_tests {
         assert_eq!(pty_exit_code(&portable_pty::ExitStatus::from(status)), 128 + libc::SIGTERM as u32);
         let status = Command::new("sh").args(["-c", "exit 42"]).status().unwrap();
         assert_eq!(pty_exit_code(&portable_pty::ExitStatus::from(status)), 42);
+    }
+}
+
+#[cfg(test)]
+mod timeout_tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    fn sh(script: &str) -> Command {
+        let mut c = Command::new("sh");
+        c.args(["-c", script]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+        c
+    }
+
+    #[test]
+    fn a_quick_command_gives_its_output() {
+        let (st, out) = output_within(&mut sh("echo hi"), Duration::from_secs(5)).unwrap();
+        assert!(st.success());
+        assert_eq!(out, b"hi\n");
+    }
+
+    #[test]
+    fn a_command_that_never_ends_is_killed_with_its_helpers() {
+        let marker = std::env::temp_dir().join(format!("brash-helper-{}", std::process::id()));
+        let _ = std::fs::remove_file(&marker);
+        // a helper that would write the marker after 2 s, if it survived
+        let script = format!("(sleep 2; touch '{}') & sleep 100", marker.display());
+        let t = Instant::now();
+        assert!(output_within(&mut sh(&script), Duration::from_millis(300)).is_none());
+        assert!(t.elapsed() < Duration::from_secs(2), "{:?}", t.elapsed());
+        std::thread::sleep(Duration::from_millis(2500));
+        assert!(!marker.exists(), "a helper outlived its group");
+    }
+
+    #[test]
+    fn a_shell_that_hangs_costs_the_aliases_not_the_session() {
+        // what load_aliases does, with a startup that blocks
+        let t = Instant::now();
+        let r = output_within(&mut sh("echo \"alias a='b'\"; sleep 100"), Duration::from_millis(300));
+        assert!(r.is_none() && t.elapsed() < Duration::from_secs(2));
     }
 }
