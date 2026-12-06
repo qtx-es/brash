@@ -164,8 +164,43 @@ fn shell_kind(shell: &str) -> ShellKind {
     }
 }
 
+/// What the shell is asked (`-i -c`) to list its aliases.
+///
+/// plain `alias` in zsh prints `name=value` (and global aliases as normal ones); `alias -L` prints
+/// re-runnable `alias ...` lines, `-g` ones included. fish's own `alias` listing is no use: it
+/// mangles an apostrophe inside double quotes and leaves out aliases that have `$` or quotes. A
+/// fish alias is a function, so what is asked for is the source of each function that `alias`
+/// made, which is exactly what has to be defined again. The markers are there because a startup
+/// file may print things of its own (and what is read here is going to be run).
+fn alias_listing_command(kind: ShellKind) -> &'static str {
+    match kind {
+        ShellKind::Zsh => "alias -L",
+        ShellKind::Fish => {
+            "echo BRASH-ALIASES-BEGIN; for f in (functions -n); if string match -q 'alias *' -- (functions -Dv $f)[-1]; functions $f; end; end; echo BRASH-ALIASES-END"
+        }
+        _ => "alias",
+    }
+}
+
 /// Turn the output of the shell's alias listing into definitions that `kind` can run.
 fn parse_aliases(text: &str, kind: ShellKind) -> String {
+    if kind == ShellKind::Fish {
+        // the function definitions between the markers, as they are
+        let mut inside = false;
+        let mut defs = String::new();
+        for line in text.lines() {
+            match line {
+                "BRASH-ALIASES-BEGIN" => inside = true,
+                "BRASH-ALIASES-END" => break,
+                _ if inside => {
+                    defs.push_str(line);
+                    defs.push('\n');
+                }
+                _ => {}
+            }
+        }
+        return defs;
+    }
     let mut defs = String::new();
     for line in text.lines() {
         if line.starts_with("alias ") {
@@ -192,9 +227,7 @@ fn load_aliases() -> String {
     let shell = shell();
     let kind = shell_kind(&shell);
     let mut c = Command::new(&shell);
-    // plain `alias` in zsh prints `name=value` (and global aliases as normal ones);
-    // `alias -L` prints re-runnable `alias ...` lines, `-g` ones included
-    c.args(["-i", "-c", if kind == ShellKind::Zsh { "alias -L" } else { "alias" }])
+    c.args(["-i", "-c", alias_listing_command(kind)])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
@@ -503,7 +536,10 @@ mod shell_tests {
         let rc = [
             ("bash", "alias hi='echo hello'\nalias ls='echo aliased'\nalias q='echo \"it'\\''s\"'\n"),
             ("zsh", "alias hi='echo hello'\nalias ls='echo aliased'\nalias q='echo \"it'\\''s\"'\nalias -g G='| tr a-z A-Z'\necho NOISE=1\n"),
-            ("fish", "alias hi 'echo hello'\nalias ls 'echo aliased'\nalias q 'echo \"it is\"'\n"),
+            (
+                "fish",
+                "echo NOISE=1\nalias hi 'echo hello'\nalias ls 'echo aliased'\nalias q \"echo \\\"it's\\\"\"\nalias v 'echo \"$HOME\" \\'x y\\''\nfunction plain; echo not-an-alias; end\n",
+            ),
         ];
         for (name, rcfile) in rc {
             let Ok(shell) = find_shell(name, &std::env::var("PATH").unwrap_or_default()) else {
@@ -521,7 +557,7 @@ mod shell_tests {
             std::fs::write(&rcpath, rcfile).unwrap();
             let kind = shell_kind(&shell);
             let list = Command::new(&shell)
-                .args(["-i", "-c", if kind == ShellKind::Zsh { "alias -L" } else { "alias" }])
+                .args(["-i", "-c", alias_listing_command(kind)])
                 .env(env_key, &env_val)
                 .env("HOME", &home)
                 .stdin(Stdio::null())
@@ -530,10 +566,14 @@ mod shell_tests {
                 .unwrap();
             let aliases = parse_aliases(&String::from_utf8_lossy(&list.stdout), kind);
             assert!(!aliases.contains("NOISE"), "{}: rc noise taken as alias: {}", name, aliases);
-            // (fish's own `alias` listing mangles an apostrophe inside double quotes, so it
-            // gets a different `q`)
-            let q_out = if kind == ShellKind::Fish { "it is" } else { "it's" };
-            let mut cmds = vec![("hi", "hello"), ("q", q_out), ("hi 'a b'", "hello a b")];
+            let v_out = format!("{} x y", home.display());
+            let mut cmds = vec![("hi", "hello"), ("q", "it's"), ("hi 'a b'", "hello a b")];
+            if kind == ShellKind::Fish {
+                assert!(!aliases.contains("not-an-alias"), "a function that is no alias was taken: {aliases}");
+                // an alias with `$` and quotes (the listing of `alias` leaves it out), and a
+                // function that is not an alias is not taken for one
+                cmds.push(("v", v_out.as_str()));
+            }
             if kind == ShellKind::Zsh {
                 cmds.push(("echo abc G", "ABC"));
             }
