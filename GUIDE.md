@@ -28,9 +28,9 @@ Everything about brash and how to configure it. If you only want to try it, the
 brash is a shell wrapper with an inline command bar, in the style of the Claude Code CLI.
 You type in a bar anchored to the bottom of the terminal; what commands print flows from the
 top of the screen downwards and then scrolls into the terminal's **real scrollback**, so
-your mouse wheel, `tmux` copy mode and search keep working. (If you would rather have the
-bar stay still while the wheel scrolls only the output, turn on `fixed_bar`: see
-[The screen](#the-screen).)
+your `tmux` copy mode and search keep working. By default the mouse wheel scrolls only the
+output while the bar stays still (`fixed_bar`: see [The screen](#the-screen), where it is
+also explained how to leave the wheel to the terminal).
 
 ![The bar, with Nerd Font icons in the prompts](docs/img/hero.svg)
 
@@ -390,14 +390,14 @@ shrinks again when you delete text.
 * After `clear` (or at startup) the bar sits at the bottom and new output fills the screen
   from the top.
 * Resizing the window repaints everything from brash's own record, with no duplicated lines.
-* **A bar that stays still: `[system] fixed_bar = 1`.** By default the wheel scrolls the
-  terminal as a whole, so the bar goes up with the text. With `fixed_bar = 1` brash takes the
-  wheel and scrolls only the output above the bar; the bar, with the rows above and under it,
-  does not move:
+* **A bar that stays still: `[system] fixed_bar`, on by default.** brash takes the wheel and
+  scrolls only the output above the bar; the bar, with the rows above and under it, does not
+  move. To leave the wheel, the selection and the scrollback to the terminal (the bar then
+  scrolls away with the text):
 
   ```ini
   [system]
-  fixed_bar = 1
+  fixed_bar = 0
   ```
 
   | You do | What happens |
@@ -411,7 +411,8 @@ shrinks again when you delete text.
   It scrolls the last 20000 lines brash has printed. The price is the mouse: with it taken by
   brash, **to select text hold `Shift`** (`Alt` in some terminals), and the terminal's own
   scrollback no longer moves with the wheel (`tmux` copy mode still works). The terminal must
-  report the wheel (every common one does).
+  report the wheel (every common one does); if yours does not, or you prefer its own
+  selection, set `fixed_bar = 0`.
 
 ---
 
@@ -449,7 +450,7 @@ Rules:
 | Key | Default | Meaning |
 |---|---|---|
 | `shell` | `$SHELL` | The shell commands run with: a path (`/bin/zsh`) or a name found in the `PATH` (`fish`). `~` is expanded. |
-| `fixed_bar` | `0` | `1`: **the bar stays still while the output scrolls.** The mouse wheel (and `Shift+PageUp` / `Shift+PageDown`) scroll the output above the bar, and the bar with the rows above and under it does not move; any key, a new command or a window resize bring the output back to its end, and output that arrives while you are looking at older lines waits (a `↓ N` mark in the corner says how far up you are). It keeps what has been printed in memory (the last 20000 lines). The price: brash takes the mouse from the terminal, so the terminal's own scrollback does not scroll and **selecting text needs `Shift` held** (or `Alt` in some terminals). Full-screen programs (`vim`, `less`, `emacs`) get the mouse back while they run. With `0` the wheel scrolls the terminal's scrollback, the bar with it. |
+| `fixed_bar` | `1` | `1`: **the bar stays still while the output scrolls.** The mouse wheel (and `Shift+PageUp` / `Shift+PageDown`) scroll the output above the bar, and the bar with the rows above and under it does not move; any key, a new command or a window resize bring the output back to its end, and output that arrives while you are looking at older lines waits (a `↓ N` mark in the corner says how far up you are). It keeps what has been printed in memory (the last 20000 lines). The price: brash takes the mouse from the terminal, so the terminal's own scrollback does not scroll and **selecting text needs `Shift` held** (or `Alt` in some terminals). Full-screen programs (`vim`, `less`, `emacs`) get the mouse back while they run. With `0` the mouse stays with the terminal: the wheel scrolls its scrollback (the bar with it) and text is selected as usual. |
 | `history_file` | `~/.brash_history` | Where the history is kept. `~` is expanded; the directory is created (mode `0700`) if it does not exist; `""` keeps **no history at all**. It is brash's own file, one command per line: do not point it at your shell's `$HISTFILE` (zsh writes another format into it, and the two would spoil each other). |
 | `history_size` | `2000` | How many commands are loaded and kept; the file is shortened to them when it holds more than twice as many. `0` keeps none. |
 | `cmd` | *(none)* | A command run **once when brash starts**, right after the logo. Only its output is shown: no line before it, no result line after it (no time, no `✓`/`✗`), and it is not added to the history or to `\?`/`\R`. Use it for things that print and end, such as `fastfetch`, `date`, `fortune` or a status script. `cd ~/work` and `export NAME=value` also work and print nothing. It is not for full-screen programs (`vim`, `htop`). |
@@ -1155,7 +1156,7 @@ buffer stores plain text; generate the file outside Emacs.
 
 **With `fixed_bar` I cannot select text with the mouse.** brash has the mouse so that the
 wheel scrolls the output. Hold `Shift` (or `Alt`, in some terminals) while you drag. If you
-never want that, leave `fixed_bar = 0` (the default).
+never want that, set `fixed_bar = 0` in `[system]`.
 
 **My aliases do not work.** brash reads them from the shell in `[system] shell`
 (`shell -i -c alias`). Check that `shell` is the shell where they are defined.

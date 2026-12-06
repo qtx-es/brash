@@ -169,7 +169,7 @@ pub struct Config {
     pub show_banner: bool,
     /// `[system] shell`: the shell every command is handed to (default: `$SHELL`).
     pub shell: Option<String>,
-    /// `[system] fixed_bar = 1`: brash scrolls the output with the mouse wheel itself, and the
+    /// `[system] fixed_bar` (default 1): brash scrolls the output with the mouse wheel itself, and the
     /// bar (with the rows above and under it) stays where it is.
     pub fixed_bar: bool,
     /// `[system] history_file`: where the history is kept (default `~/.brash_history`); `Some("")`
@@ -224,7 +224,7 @@ impl Default for Config {
             show_banner: true,
             shell: None,
             startup_cmd: None,
-            fixed_bar: false,
+            fixed_bar: true,
             history_file: None,
             history_size: None,
             segments: Vec::new(),
@@ -798,9 +798,9 @@ mod mode_tests {
         // the bar that stays
         assert!(parse("[system]\nfixed_bar = 1").fixed_bar);
         assert!(!parse("[system]\nfixed_bar = 0").fixed_bar);
-        assert!(!parse("").fixed_bar);
+        assert!(parse("").fixed_bar, "on unless it is turned off");
         let (c, w) = parse_full("[system]\nfixed_bar = maybe");
-        assert_eq!((c.fixed_bar, w.len()), (false, 1));
+        assert_eq!((c.fixed_bar, w.len()), (true, 1)); // the default stays, and it is said
         // the history
         let c = parse("[system]\nhistory_file = \"~/.local/share/brash/history\"\nhistory_size = 500");
         assert_eq!(c.history_size, Some(500));

@@ -504,19 +504,20 @@ const WHEEL_UP: &[u8] = b"\x1b[<64;10;5M";
 const WHEEL_DOWN: &[u8] = b"\x1b[<65;10;5M";
 
 #[test]
-fn the_wheel_belongs_to_brash_only_when_the_bar_is_fixed() {
-    let off = Session::start("wheel-off", "", &[], &[]);
+fn the_wheel_belongs_to_brash_unless_the_bar_is_left_to_scroll() {
+    let off = Session::start("wheel-off", "[system]\nfixed_bar = 0\n", &[], &[]);
     wait_ready(&off);
-    assert!(!off.text().contains("\x1b[?1000h"), "the mouse was taken without being asked");
+    assert!(!off.text().contains("\x1b[?1000h"), "the mouse was taken though it was turned off");
 
-    let on = Session::start("wheel-on", "[system]\nfixed_bar = 1\n", &[], &[]);
+    // nothing said: on
+    let on = Session::start("wheel-on", "", &[], &[]);
     on.wait_for("\x1b[?1000h", Duration::from_secs(20));
     assert!(on.text().contains("\x1b[?1000h") && on.text().contains("\x1b[?1006h"), "{:?}", on.text());
 }
 
 #[test]
 fn the_wheel_scrolls_the_output_and_a_key_brings_it_back() {
-    let s = Session::start("wheel", "[system]\nfixed_bar = 1\n", &[], &[]);
+    let s = Session::start("wheel", "", &[], &[]);
     wait_ready(&s);
     s.send(b"seq -f 'LINE%g' 1 100\r");
     assert!(s.wait_for("LINE100", Duration::from_secs(10)));
@@ -556,7 +557,7 @@ fn the_wheel_scrolls_the_output_and_a_key_brings_it_back() {
 
 #[test]
 fn output_that_comes_while_scrolled_waits_and_nothing_is_lost() {
-    let s = Session::start("wheel-wait", "[system]\nfixed_bar = 1\n", &[], &[]);
+    let s = Session::start("wheel-wait", "", &[], &[]);
     wait_ready(&s);
     s.send(b"seq -f 'OLD%g' 1 100\r");
     assert!(s.wait_for("OLD100", Duration::from_secs(10)));
@@ -581,7 +582,7 @@ fn output_that_comes_while_scrolled_waits_and_nothing_is_lost() {
 
 #[test]
 fn shift_page_up_and_down_scroll_like_the_wheel() {
-    let s = Session::start("wheel-keys", "[system]\nfixed_bar = 1\n", &[], &[]);
+    let s = Session::start("wheel-keys", "", &[], &[]);
     wait_ready(&s);
     s.send(b"seq -f 'ROW%g' 1 100\r");
     assert!(s.wait_for("ROW100", Duration::from_secs(10)));
