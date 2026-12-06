@@ -272,6 +272,8 @@ pub fn run_passthrough(command: &str, cwd: &str) -> i32 {
     use crossterm::{cursor, execute};
     use std::io;
 
+    // the program has its own idea of pasting (and marks nothing if it does not know of it)
+    execute!(io::stdout(), crossterm::event::DisableBracketedPaste).ok();
     crossterm::terminal::disable_raw_mode().ok();
     execute!(io::stdout(), cursor::Show, crossterm::style::Print("\r\n")).ok();
 
@@ -290,6 +292,7 @@ pub fn run_passthrough(command: &str, cwd: &str) -> i32 {
 
     print!("\r\n");
     crossterm::terminal::enable_raw_mode().ok();
+    execute!(io::stdout(), crossterm::event::EnableBracketedPaste).ok();
 
     exit_code
 }

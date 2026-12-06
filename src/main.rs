@@ -493,6 +493,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // everything brash starts (the shell, the programs, other shells) can tell it is inside brash
     std::env::set_var("BRASH", "1");
     enable_raw_mode()?;
+    // pasted text arrives as one event (`Event::Paste`), never as keys: a pasted newline must not
+    // run what came before it
+    execute!(io::stdout(), event::EnableBracketedPaste).ok();
 
     let (cols, rows) = crossterm::terminal::size()?;
 
@@ -506,6 +509,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let result = run_loop(&mut terminal, &mut app, &pty_rx);
 
     // Cleanup
+    execute!(io::stdout(), event::DisableBracketedPaste).ok();
     disable_raw_mode().ok();
     execute!(io::stdout(), cursor::Show).ok();
     match result {
@@ -673,7 +677,7 @@ fn run_loop(
                 out.write_all(b"\x1b[?1049l")?; // program died without leaving
             }
             // reset modes a full-screen program may have left on
-            out.write_all(b"\x1b[0m\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?2004l\x1b[?1l\x1b>\x1b[?25h")?;
+            out.write_all(b"\x1b[0m\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?2004h\x1b[?1l\x1b>\x1b[?25h")?;
             out.flush()?;
             app.relay.in_alt = false;
             app.relay.app_cursor = false;
@@ -702,6 +706,7 @@ fn run_loop(
                         app.quit = Some(0); // Ctrl+D on an empty line
                     }
                 }
+                Event::Paste(text) => app.handle_paste(&text),
                 Event::Resize(new_cols, new_rows) => {
                     app.term_cols = new_cols;
                     app.term_rows = new_rows;

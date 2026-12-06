@@ -64,7 +64,81 @@ fn ws_back(ch: &[char], mut i: usize) -> usize {
     i
 }
 
+/// What a paste puts on the line: one line. Line breaks become spaces (a trailing one goes), tabs
+/// too, and the other control characters (an escape sequence in a pasted web page...) are dropped.
+pub fn paste_to_line(text: &str) -> Vec<char> {
+    let text = text.trim_end_matches(['\n', '\r']);
+    let mut out: Vec<char> = Vec::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\r' => {
+                if chars.peek() == Some(&'\n') {
+                    chars.next();
+                }
+                out.push(' ');
+            }
+            '\n' | '\t' => out.push(' '),
+            c if c.is_control() => {}
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// What a paste sends to a running program: as typed (line breaks are Enter), without the
+/// control characters that could be taken for keys or escape sequences.
+pub fn paste_to_program(text: &str) -> Vec<u8> {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\r' | '\n' => {
+                if c == '\r' && chars.peek() == Some(&'\n') {
+                    chars.next();
+                }
+                out.push('\r');
+            }
+            '\t' => out.push('\t'),
+            c if c.is_control() => {}
+            c => out.push(c),
+        }
+    }
+    out.into_bytes()
+}
+
 impl App {
+    /// Text pasted with the terminal's bracketed paste: it goes on the line (or to the running
+    /// program) and is **never run by itself**: you read it, then press Enter.
+    pub fn handle_paste(&mut self, text: &str) {
+        if self.is_running() {
+            if let Some(h) = self.pty_handle.as_mut() {
+                h.write_input(&paste_to_program(text));
+            }
+            return;
+        }
+        if self.ed.search.is_some() {
+            self.accept_search();
+        }
+        self.dismiss_completions();
+        let pasted = paste_to_line(text);
+        if pasted.is_empty() {
+            return;
+        }
+        let before = (self.input_chars.clone(), self.input_cursor);
+        let at = self.input_cursor.min(self.input_chars.len());
+        let len = pasted.len();
+        self.input_chars.splice(at..at, pasted);
+        self.input_cursor = at + len;
+        self.hist_idx = -1;
+        // one undo step for the whole paste
+        self.ed.undo.push(before);
+        if self.ed.undo.len() > MAX_UNDO {
+            self.ed.undo.remove(0);
+        }
+        self.ed.last_insert = false;
+    }
+
     // Returns true if the app should exit.
     pub fn handle_key(&mut self, key: KeyEvent) -> bool {
         if self.is_running() {
@@ -559,5 +633,36 @@ impl App {
         let text: String = line.iter().collect();
         let off = text.find(&s.query).map(|b| text[..b].chars().count()).unwrap_or(line.len());
         Some((label, line, off))
+    }
+}
+
+#[cfg(test)]
+mod paste_tests {
+    use super::*;
+
+    fn line(t: &str) -> String {
+        paste_to_line(t).into_iter().collect()
+    }
+
+    #[test]
+    fn a_paste_is_one_line_that_nothing_runs() {
+        assert_eq!(line("echo a\necho b"), "echo a echo b");
+        assert_eq!(line("curl x | sh\n"), "curl x | sh"); // the newline at the end goes
+        assert_eq!(line("a\r\nb\rc"), "a b c");
+        assert_eq!(line("a\tb"), "a b");
+        assert_eq!(line("\n\n"), "");
+    }
+
+    #[test]
+    fn controls_in_a_paste_are_dropped() {
+        assert_eq!(line("a\x1b[31mb\x07c\u{9b}d\u{7f}e"), "a[31mbcde");
+        assert_eq!(line("ñandú ✓"), "ñandú ✓");
+    }
+
+    #[test]
+    fn a_paste_to_a_program_is_typed_text() {
+        assert_eq!(paste_to_program("ls\nnext\r\nlast"), b"ls\rnext\rlast");
+        assert_eq!(paste_to_program("a\x1bb\x03c"), b"abc");
+        assert_eq!(paste_to_program("\tx"), b"\tx");
     }
 }

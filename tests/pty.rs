@@ -179,3 +179,25 @@ fn cd_chained_with_a_command_runs_the_command_there_and_stays() {
     std::thread::sleep(Duration::from_millis(500));
     assert!(!s.text().contains("SHOULD_NOT2"));
 }
+
+#[test]
+fn a_paste_with_line_breaks_is_not_run_until_enter() {
+    let s = Session::start("paste", "", &[], &[]);
+    // brash asks the terminal to mark pastes
+    assert!(s.wait_for("\x1b[?2004h", Duration::from_secs(20)), "bracketed paste was not asked for");
+    wait_ready(&s);
+    let marker = s.home.join("pasted");
+    // as a terminal sends it: the text between the two marks, line break included
+    s.send(b"\x1b[200~echo PASTED > pasted\necho second\x1b[201~");
+    std::thread::sleep(Duration::from_secs(1));
+    assert!(!marker.exists(), "the first pasted line ran by itself");
+    // it is on the line, as one line; Enter runs it
+    s.send(b"\r");
+    for _ in 0..100 {
+        if marker.exists() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert_eq!(std::fs::read_to_string(&marker).unwrap_or_default().trim(), "PASTED echo second");
+}

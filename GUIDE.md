@@ -324,6 +324,7 @@ The bar is edited like bash's readline:
 | `Ctrl+T`, `Alt+T` | transpose characters / words |
 | `Alt+U`, `Alt+L`, `Alt+C` | upper-case, lower-case, capitalize the word |
 | `Ctrl+_` | undo |
+| paste | the text goes on the line, as one line (line breaks become spaces, control characters are dropped) and **is never run by itself**: read it, then press `Enter`. It needs a terminal that supports bracketed paste (all the usual ones do); while a program runs, the text goes to it as typed |
 | `Ctrl+D` | delete the character under the cursor; exit on an empty line |
 | `Ctrl+L` | clear the screen |
 | `Ctrl+C` | clear the line (while a command runs, the key goes to the program and interrupts it) |
