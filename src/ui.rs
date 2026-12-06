@@ -3,7 +3,7 @@ use ratatui::{
     layout::{Constraint, Layout, Rect},
     style::{Color, Modifier, Style, Stylize},
     text::{Line, Span},
-    widgets::{Block as UiBlock, BorderType, Borders, Clear, Paragraph, Wrap},
+    widgets::{Block as UiBlock, BorderType, Borders, Paragraph, Wrap},
 };
 
 use crate::app::{App, Block};
@@ -566,13 +566,15 @@ fn draw_command_right(frame: &mut Frame, app: &App, area: Rect, line_top: bool, 
     }
     let room = Rect::new(used, y, area.x + area.width - used, 1);
     if let Some(text) = toast {
-        // right-aligned, cut to what fits
-        let fits: String = text.chars().take(room.width.saturating_sub(1) as usize).collect();
-        let len = Line::from(fits.clone()).width() as u16;
-        let style = Style::default().fg(crate::theme::colors().warn);
-        let at = Rect::new(room.x + room.width - len - 1, y, len + 1, 1);
-        frame.render_widget(Clear, at);
-        frame.render_widget(Paragraph::new(Span::styled(fits, style)), Rect::new(at.x, y, len, 1));
+        // right-aligned, cut to what fits, with a space of margin at each end. The warning color
+        // is the background (the text takes the terminal's own background color, by reverse
+        // video): it is seen in any theme, and the text always has contrast against it.
+        let fits: String = text.chars().take(room.width.saturating_sub(3) as usize).collect();
+        let label = format!(" {fits} ");
+        let len = Line::from(label.clone()).width() as u16;
+        let style = Style::default().fg(crate::theme::colors().warn).add_modifier(Modifier::REVERSED | Modifier::BOLD);
+        let at = Rect::new(room.x + room.width - len - 1, y, len, 1);
+        frame.render_widget(Paragraph::new(Span::styled(label, style)), at);
         return;
     }
     draw_prompts(frame, room, &[(prompt, 2, y)]);
