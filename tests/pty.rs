@@ -51,24 +51,26 @@ impl Session {
         let (o, w) = (out.clone(), writer.clone());
         std::thread::spawn(move || {
             let mut buf = [0u8; 65536];
-            let mut answered = 0;
+            // the last bytes of the previous read: a question can be split between two reads
+            let mut tail: Vec<u8> = Vec::new();
             loop {
                 match reader.read(&mut buf) {
                     Ok(0) | Err(_) => break,
                     Ok(n) => {
+                        // the terminal's side: tell where the cursor is, once per question
+                        tail.extend_from_slice(&buf[..n]);
+                        let asked = tail.windows(4).filter(|w| *w == b"\x1b[6n").count();
+                        for _ in 0..asked {
+                            let _ = w.lock().unwrap().write_all(b"\x1b[28;1R");
+                        }
+                        let keep = tail.len().saturating_sub(3);
+                        tail.drain(..keep);
                         let mut o = o.lock().unwrap();
                         o.extend_from_slice(&buf[..n]);
-                        // the terminal's side: tell where the cursor is, once per question
-                        let asked = o.windows(4).filter(|w| *w == b"\x1b[6n").count();
-                        while answered < asked {
-                            let _ = w.lock().unwrap().write_all(b"\x1b[28;1R");
-                            answered += 1;
-                        }
-                        // keep the tail only: tests look at what arrived lately
+                        // keep the end only: tests look at what arrived lately
                         if o.len() > 1 << 20 {
                             let cut = o.len() - (1 << 19);
                             o.drain(..cut);
-                            answered = o.windows(4).filter(|w| *w == b"\x1b[6n").count();
                         }
                     }
                 }
@@ -84,17 +86,25 @@ impl Session {
         w.flush().unwrap();
     }
 
-    /// Wait until `needle` has been printed (after the first `skip` bytes seen so far).
+    /// Wait until `needle` has been printed (since the last `clear`).
     pub fn wait_for(&self, needle: &str, timeout: Duration) -> bool {
+        self.wait_for_any(&[needle], timeout)
+    }
+
+    /// Wait until one of `needles` has been printed (since the last `clear`).
+    pub fn wait_for_any(&self, needles: &[&str], timeout: Duration) -> bool {
         let start = Instant::now();
         loop {
-            if find(&self.out.lock().unwrap(), needle.as_bytes()).is_some() {
-                return true;
+            {
+                let out = self.out.lock().unwrap();
+                if needles.iter().any(|n| find(&out, n.as_bytes()).is_some()) {
+                    return true;
+                }
             }
             if start.elapsed() > timeout {
                 return false;
             }
-            std::thread::sleep(Duration::from_millis(20));
+            std::thread::sleep(Duration::from_millis(50));
         }
     }
 
@@ -144,16 +154,12 @@ fn a_flood_of_output_does_not_eat_the_memory_and_ctrl_c_is_heard() {
     }
     s.send(b"\x03"); // Ctrl+C
     s.clear();
-    // the bar answers again: a command typed now runs
-    let mut ok = false;
-    for _ in 0..40 {
-        s.send(b"echo ALIVE$((1+1))\r");
-        if s.wait_for("ALIVE2", Duration::from_millis(500)) {
-            ok = true;
-            break;
-        }
-    }
-    assert!(ok, "brash did not come back after Ctrl+C");
+    // what is left of the output is shown, the program's result line (✓ or ✗) closes it...
+    assert!(s.wait_for_any(&["\u{2713}", "\u{2717}"], Duration::from_secs(60)), "no result line after Ctrl+C");
+    // ...and the bar answers again: a command typed now runs
+    s.clear();
+    s.send(b"echo ALIVE$((1+1))\r");
+    assert!(s.wait_for("ALIVE2", Duration::from_secs(30)), "brash did not come back after Ctrl+C");
     assert!(s.alive());
 }
 
