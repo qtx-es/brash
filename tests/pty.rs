@@ -289,3 +289,24 @@ fn without_any_shell_to_hand_over_to_it_ends_with_its_own_status() {
     assert!(s.text().contains("cannot run /no/such/shell"));
     drop(d);
 }
+
+#[test]
+fn the_history_is_private_and_keeps_secrets_out() {
+    use std::os::unix::fs::PermissionsExt;
+    let s = Session::start("history", "", &[], &[]);
+    wait_ready(&s);
+    // a space before it keeps a command out of the history; the same twice in a row is kept once
+    s.send(b" echo SECRET$((1+1))\r");
+    assert!(s.wait_for("SECRET2", Duration::from_secs(10)));
+    s.send(b"echo PUBLIC$((1+1))\r");
+    assert!(s.wait_for("PUBLIC2", Duration::from_secs(10)));
+    s.clear();
+    s.send(b"echo PUBLIC$((1+1))\r");
+    assert!(s.wait_for("PUBLIC2", Duration::from_secs(10)));
+    std::thread::sleep(Duration::from_millis(300));
+    let file = s.home.join(".brash_history");
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(!text.contains("SECRET"), "a secret reached the history: {text:?}");
+    assert_eq!(text.matches("echo PUBLIC").count(), 1, "{text:?}");
+    assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+}

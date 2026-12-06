@@ -371,7 +371,10 @@ itself (`complete -C`), so you get fish's completions: subcommands (`git ch` →
 nothing to offer, brash falls back to its own completion. For other shells (bash, zsh...) brash
 uses its own: their programmable completion cannot be asked for in the same way.
 
-The history is kept in `~/.brash_history` (the last 2000 commands are loaded).
+The history is kept in `~/.brash_history` (the last 2000 commands are loaded; the file is shortened to
+them when it passes 4000). Only its owner can read it (mode `0600`). A command typed **with a space
+before it is not recorded**, which is how to keep a password out of it, and the same command twice in a
+row is kept once.
 
 If the typed command is longer than the terminal is wide, the bar **grows upwards**; it
 shrinks again when you delete text.

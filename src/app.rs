@@ -6,7 +6,7 @@ use ratatui::text::Line;
 use crate::builtins::{handle_builtin, BuiltinResult};
 use crate::completion::{common_prefix, complete, get_word_boundary, warm_command_cache};
 use crate::executor::{needs_passthrough, spawn_command, PtyHandle};
-use crate::history::{append_history, load_history};
+use crate::history::{append_history, load_history, should_record};
 use crate::line_buffer::LineBuffer;
 use crate::prompt::{command_prompt, get_git_branch, title_prompt, GitInfo, GitState, LastRun, Prompt, PromptCtx};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -714,7 +714,10 @@ impl App {
         let trimmed = cmd.trim().to_string();
         if trimmed.is_empty() { return; }
 
-        self.push_cmd(&trimmed);
+        // a command typed with a space before it (a secret), or the same as the last, is not kept
+        if should_record(&cmd, self.cmd_history.last().map(String::as_str)) {
+            self.push_cmd(&trimmed);
+        }
 
         let old_cwd = self.cwd.clone();
         let old_branch = self.git_branch.clone();
