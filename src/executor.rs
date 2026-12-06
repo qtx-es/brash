@@ -411,9 +411,9 @@ mod shell_tests {
     #[test]
     fn aliases_work_in_every_installed_shell() {
         let rc = [
-            ("bash", "alias hi='echo hello'\nalias ls='ls --color=always'\nalias q='echo \"it'\\''s\"'\n"),
-            ("zsh", "alias hi='echo hello'\nalias ls='ls --color=always'\nalias q='echo \"it'\\''s\"'\nalias -g G='| tr a-z A-Z'\necho NOISE=1\n"),
-            ("fish", "alias hi 'echo hello'\nalias ls 'ls --color=always'\nalias q 'echo \"it is\"'\n"),
+            ("bash", "alias hi='echo hello'\nalias ls='echo aliased'\nalias q='echo \"it'\\''s\"'\n"),
+            ("zsh", "alias hi='echo hello'\nalias ls='echo aliased'\nalias q='echo \"it'\\''s\"'\nalias -g G='| tr a-z A-Z'\necho NOISE=1\n"),
+            ("fish", "alias hi 'echo hello'\nalias ls 'echo aliased'\nalias q 'echo \"it is\"'\n"),
         ];
         for (name, rcfile) in rc {
             let Ok(shell) = find_shell(name, &std::env::var("PATH").unwrap_or_default()) else {
@@ -447,14 +447,15 @@ mod shell_tests {
             if kind == ShellKind::Zsh {
                 cmds.push(("echo abc G", "ABC"));
             }
-            // an alias of an existing command fails silently when not expanded: the plain
-            // `ls` runs, just without colour (`ls='ls --color=tty'` in the bug report)
+            // an alias of an existing command fails silently when not expanded: the real
+            // `ls` runs instead (`ls='ls --color=tty'` in the bug report). `echo` stands in for
+            // the options, which differ between GNU and BSD `ls`
             let out = Command::new(&shell)
                 .arg("-c")
                 .arg(wrap_with_aliases(kind, &aliases, "ls -d /"))
                 .output()
                 .unwrap();
-            assert!(String::from_utf8_lossy(&out.stdout).contains("\x1b["), "{}: ls alias not expanded", name);
+            assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "aliased -d /", "{}: ls alias not expanded", name);
             for (cmd, want) in cmds {
                 let out = Command::new(&shell)
                     .arg("-c")
