@@ -338,3 +338,16 @@ fn a_shell_whose_startup_never_ends_does_not_block_the_first_command() {
     // the aliases are given up on after 5 s; the command runs, without them
     assert!(s.wait_for("READY42", Duration::from_secs(25)), "the command never ran: {:?}", s.text());
 }
+
+#[test]
+fn export_with_a_command_substitution_reaches_the_next_command() {
+    let s = Session::start("exportsub", "", &[], &[]);
+    wait_ready(&s);
+    s.send(b"export BRASH_GREETING=$(echo hel)lo; echo not-this\r");
+    std::thread::sleep(Duration::from_millis(500));
+    s.clear();
+    s.send(b"export BRASH_SUB=$(echo val$((1+1)))\r");
+    std::thread::sleep(Duration::from_millis(500));
+    s.send(b"echo GOT[$BRASH_SUB]\r");
+    assert!(s.wait_for("GOT[val2]", Duration::from_secs(10)), "{:?}", s.text());
+}

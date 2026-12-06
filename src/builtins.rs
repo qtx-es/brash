@@ -137,20 +137,23 @@ fn is_ident(s: &str) -> bool {
         && c.all(|x| x.is_ascii_alphanumeric() || x == '_')
 }
 
-/// Expand `$VAR` / `${VAR}` from the environment.
-fn expand_vars(s: &str) -> String {
+/// Expand `$VAR` / `${VAR}` from the environment. `None` when there is a `$` this cannot
+/// expand like a shell would (`${X:-d}`, `$1`, `$?`, `$$`...): the caller must not guess.
+fn expand_vars(s: &str) -> Option<String> {
     let ch: Vec<char> = s.chars().collect();
     let mut out = String::new();
     let mut i = 0;
     while i < ch.len() {
         if ch[i] == '$' && i + 1 < ch.len() {
             if ch[i + 1] == '{' {
-                if let Some(end) = ch[i + 2..].iter().position(|&c| c == '}') {
-                    let name: String = ch[i + 2..i + 2 + end].iter().collect();
-                    out.push_str(&std::env::var(&name).unwrap_or_default());
-                    i += end + 3;
-                    continue;
+                let end = ch[i + 2..].iter().position(|&c| c == '}')?;
+                let name: String = ch[i + 2..i + 2 + end].iter().collect();
+                if !is_ident(&name) {
+                    return None;
                 }
+                out.push_str(&std::env::var(&name).unwrap_or_default());
+                i += end + 3;
+                continue;
             } else if ch[i + 1].is_ascii_alphabetic() || ch[i + 1] == '_' {
                 let name: String = ch[i + 1..]
                     .iter()
@@ -159,10 +162,31 @@ fn expand_vars(s: &str) -> String {
                 i += 1 + name.len();
                 out.push_str(&std::env::var(&name).unwrap_or_default());
                 continue;
+            } else if ch[i + 1].is_ascii_digit() || "?$@*#!-".contains(ch[i + 1]) {
+                return None;
             }
         }
         out.push(ch[i]);
         i += 1;
+    }
+    Some(out)
+}
+
+/// `~` and `~/...` at the start of a word, and after the `=` or `:` of an assignment, are the
+/// home directory. `before` is the word so far; `raw` an unquoted run that continues it.
+fn expand_tildes(before: &str, raw: &str) -> String {
+    let home = dirs::home_dir().map(|h| h.to_string_lossy().to_string());
+    let Some(home) = home else { return raw.to_string() };
+    let is_assignment = |w: &str| w.split_once('=').is_some_and(|(n, _)| is_ident(n));
+    let mut word = before.to_string();
+    let mut out = String::new();
+    let ch: Vec<char> = raw.chars().collect();
+    for (i, &c) in ch.iter().enumerate() {
+        let at_start = word.is_empty() || (is_assignment(&word) && (word.ends_with('=') || word.ends_with(':')));
+        let alone = ch.get(i + 1).is_none_or(|&n| n == '/' || (is_assignment(&word) && n == ':'));
+        let piece = if c == '~' && at_start && alone { home.clone() } else { c.to_string() };
+        word.push_str(&piece);
+        out.push_str(&piece);
     }
     out
 }
@@ -209,7 +233,7 @@ fn split_words(s: &str) -> Option<Vec<String>> {
                 }
                 if i >= ch.len() { return None; }
                 i += 1;
-                cur.push_str(&expand_vars(&seg).replace('\u{1}', "$"));
+                cur.push_str(&expand_vars(&seg)?.replace('\u{1}', "$"));
             }
             '\\' => {
                 in_word = true;
@@ -225,12 +249,108 @@ fn split_words(s: &str) -> Option<Vec<String>> {
                     i += 1;
                 }
                 let raw: String = ch[start..i].iter().collect();
-                cur.push_str(&expand_vars(&raw));
+                let raw = expand_tildes(&cur, &raw);
+                cur.push_str(&expand_vars(&raw)?);
             }
         }
     }
     if in_word { words.push(cur); }
     Some(words)
+}
+
+/// Is there an operator (`; & | < >`, a new line) outside quotes, escapes and `$(...)`? Then the
+/// line is more than an assignment and the shell must run all of it.
+fn has_top_level_operator(command: &str) -> bool {
+    let (mut quote, mut escaped, mut depth) = (None::<char>, false, 0i32);
+    for c in command.chars() {
+        if escaped {
+            escaped = false;
+        } else if c == '\\' && quote != Some('\'') {
+            escaped = true;
+        } else if let Some(q) = quote {
+            if c == q { quote = None }
+        } else if c == '\'' || c == '"' {
+            quote = Some(c);
+        } else if c == '(' {
+            depth += 1;
+        } else if c == ')' {
+            depth -= 1;
+        } else if depth <= 0 && ";&|<>\n".contains(c) {
+            return true;
+        }
+    }
+    false
+}
+
+/// The words of the line as written (quotes and `$(...)` kept, split at the spaces outside them).
+fn top_level_words(command: &str) -> Vec<String> {
+    let (mut words, mut cur) = (Vec::new(), String::new());
+    let (mut quote, mut escaped, mut depth) = (None::<char>, false, 0i32);
+    for c in command.chars() {
+        if escaped {
+            escaped = false;
+        } else if c == '\\' && quote != Some('\'') {
+            escaped = true;
+        } else if let Some(q) = quote {
+            if c == q { quote = None }
+        } else if c == '\'' || c == '"' {
+            quote = Some(c);
+        } else if c == '(' || c == '{' {
+            depth += 1;
+        } else if c == ')' || c == '}' {
+            depth -= 1;
+        } else if c.is_whitespace() && depth <= 0 {
+            if !cur.is_empty() {
+                words.push(std::mem::take(&mut cur));
+            }
+            continue;
+        }
+        cur.push(c);
+    }
+    if !cur.is_empty() {
+        words.push(cur);
+    }
+    words
+}
+
+/// How long a `$(...)` in an assignment may take.
+const EVAL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// For an assignment brash cannot expand itself (`export X=$(date)`, `A=${B:-c}`): run it in
+/// `sh`, and take over the environment that comes out. Returns what to show as an error.
+fn eval_in_shell(command: &str) -> Option<String> {
+    use std::process::{Command, Stdio};
+    // what the line prints goes to the error stream, so that standard output is only the
+    // environment (`env -0`: names and values may hold anything)
+    let script = format!("set -a; {{ {}\n}} 1>&2; env -0", command);
+    let mut c = Command::new("sh");
+    c.args(["-c", &script]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+    let Some((status, out)) = crate::executor::output_within(&mut c, EVAL_TIMEOUT) else {
+        return Some(format!("{}: took too long, gave up", command.split_whitespace().next().unwrap_or("")));
+    };
+    let mut after = std::collections::HashMap::new();
+    for entry in out.split(|&b| b == 0).filter(|e| !e.is_empty()) {
+        let text = String::from_utf8_lossy(entry);
+        if let Some((k, v)) = text.split_once('=') {
+            after.insert(k.to_string(), v.to_string());
+        }
+    }
+    if after.is_empty() {
+        return Some("could not evaluate it".to_string());
+    }
+    // what the shell itself sets or changes on its own is not the user's doing
+    const OWN: [&str; 4] = ["_", "PWD", "OLDPWD", "SHLVL"];
+    for (k, v) in &after {
+        if !OWN.contains(&k.as_str()) && std::env::var(k).ok().as_deref() != Some(v) {
+            std::env::set_var(k, v);
+        }
+    }
+    for (k, _) in std::env::vars() {
+        if !OWN.contains(&k.as_str()) && !after.contains_key(&k) {
+            std::env::remove_var(k);
+        }
+    }
+    (!status.success()).then(|| "the command failed".to_string())
 }
 
 fn handle_env(command: &str) -> Option<BuiltinResult> {
@@ -239,7 +359,21 @@ fn handle_env(command: &str) -> Option<BuiltinResult> {
     if first != "export" && first != "unset" && !is_assign {
         return None;
     }
-    let words = split_words(command)?;
+    if has_top_level_operator(command) {
+        return None; // more than an assignment: the shell runs it all
+    }
+    let Some(words) = split_words(command) else {
+        // `$(...)`, `${X:-y}`, `$?`...: only a shell can say what it is worth. But only for lines
+        // that are nothing else than assignments: `A=$(x) prog` runs `prog`, which is the
+        // shell's to do (once, and with its output).
+        let only_assignments = first == "export"
+            || first == "unset"
+            || top_level_words(command).iter().all(|w| w.split_once('=').is_some_and(|(n, _)| is_ident(n)));
+        if !only_assignments {
+            return None;
+        }
+        return Some(BuiltinResult::Env { error: eval_in_shell(command), output: Vec::new() });
+    };
     let mut err: Option<String> = None;
     let mut output = Vec::new();
 
@@ -249,7 +383,7 @@ fn handle_env(command: &str) -> Option<BuiltinResult> {
             if args.is_empty() {
                 let mut vars: Vec<(String, String)> = std::env::vars().collect();
                 vars.sort();
-                output = vars.into_iter().map(|(k, v)| format!("export {}='{}'", k, v)).collect();
+                output = vars.into_iter().map(|(k, v)| format!("export {}='{}'", k, v.replace('\'', "'\\''"))).collect();
             }
             for a in args {
                 let (name, val) = match a.split_once('=') {
@@ -274,11 +408,15 @@ fn handle_env(command: &str) -> Option<BuiltinResult> {
         }
         // bare `NAME=value` (one or more assignments, no command)
         _ => {
+            let mut pairs = Vec::new();
             for a in &words {
                 match a.split_once('=') {
-                    Some((n, v)) if is_ident(n) => std::env::set_var(n, v),
-                    _ => return None, // `FOO=1 cmd`: let the shell run it
+                    Some((n, v)) if is_ident(n) => pairs.push((n, v)),
+                    _ => return None, // `FOO=1 cmd`: let the shell run it, and set nothing here
                 }
+            }
+            for (n, v) in pairs {
+                std::env::set_var(n, v);
             }
         }
     }
@@ -386,5 +524,99 @@ mod tests {
         // and other commands that merely mention cd are not touched
         assert!(matches!(handle_builtin("echo a && cd b", &t, None), BuiltinResult::None));
         assert!(matches!(handle_builtin("cdrecord x", &t, None), BuiltinResult::None));
+    }
+
+    // these tests set variables of the process: one at a time
+    fn env_lock() -> std::sync::MutexGuard<'static, ()> {
+        static L: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        L.lock().unwrap_or_else(|e| e.into_inner())
+    }
+    fn env_cmd(c: &str) -> (Option<String>, Vec<String>) {
+        match handle_env(c) {
+            Some(BuiltinResult::Env { error, output }) => (error, output),
+            _ => panic!("not handled as an environment command: {c}"),
+        }
+    }
+    fn var(n: &str) -> String {
+        std::env::var(n).unwrap_or_else(|_| "<unset>".to_string())
+    }
+
+    #[test]
+    fn the_tilde_is_the_home_directory_where_a_shell_would_say_so() {
+        let _g = env_lock();
+        let home = dirs::home_dir().unwrap().to_string_lossy().to_string();
+        env_cmd("export BRASH_T1=~/bin");
+        assert_eq!(var("BRASH_T1"), format!("{home}/bin"));
+        env_cmd("BRASH_T2=~");
+        assert_eq!(var("BRASH_T2"), home);
+        env_cmd("export BRASH_T3=/a:~/b:~");
+        assert_eq!(var("BRASH_T3"), format!("/a:{home}/b:{home}"));
+        // not where a shell would not: quoted, in the middle of a word, `~user`
+        env_cmd("export BRASH_T4='~/x' BRASH_T5=\"~/y\" BRASH_T6=a~b BRASH_T7=~root");
+        assert_eq!((var("BRASH_T4").as_str(), var("BRASH_T5").as_str(), var("BRASH_T6").as_str(), var("BRASH_T7").as_str()), ("~/x", "~/y", "a~b", "~root"));
+        for n in ["BRASH_T1", "BRASH_T2", "BRASH_T3", "BRASH_T4", "BRASH_T5", "BRASH_T6", "BRASH_T7"] {
+            std::env::remove_var(n);
+        }
+    }
+
+    #[test]
+    fn what_a_shell_expands_is_asked_to_a_shell() {
+        let _g = env_lock();
+        let (err, _) = env_cmd("export BRASH_E1=$(echo from-sh)");
+        assert_eq!((err, var("BRASH_E1").as_str()), (None, "from-sh"));
+        env_cmd("BRASH_E2=${BRASH_NOPE:-fallback}");
+        assert_eq!(var("BRASH_E2"), "fallback");
+        env_cmd("export BRASH_E3=\"$(echo a b)\" BRASH_E4=$((6*7))");
+        assert_eq!((var("BRASH_E3").as_str(), var("BRASH_E4").as_str()), ("a b", "42"));
+        // a variable that is already set is seen by the shell that expands the line
+        env_cmd("export BRASH_E6=base");
+        env_cmd("export BRASH_E7=\"${BRASH_E6}-$(echo plus)\"");
+        assert_eq!(var("BRASH_E7"), "base-plus");
+        // what the line prints is not for the environment
+        env_cmd("export BRASH_E8=$(echo noisy >&2; echo quiet)");
+        assert_eq!(var("BRASH_E8"), "quiet");
+        for n in ["BRASH_E1", "BRASH_E2", "BRASH_E3", "BRASH_E4", "BRASH_E6", "BRASH_E7", "BRASH_E8"] {
+            std::env::remove_var(n);
+        }
+    }
+
+    #[test]
+    fn a_line_that_is_more_than_an_assignment_is_left_to_the_shell() {
+        let _g = env_lock();
+        let marker = std::env::temp_dir().join(format!("brash-env-marker-{}", std::process::id()));
+        let _ = std::fs::remove_file(&marker);
+        for c in [
+            format!("BRASH_X=$(echo 1) touch {}", marker.display()),
+            format!("export BRASH_X=1; touch {}", marker.display()),
+            format!("export BRASH_X=1 && touch {}", marker.display()),
+            format!("export BRASH_X=$(date) | cat > {}", marker.display()),
+        ] {
+            assert!(handle_env(&c).is_none(), "{c}");
+        }
+        assert!(!marker.exists());
+        assert_eq!(var("BRASH_X"), "<unset>");
+        // `A=1 cmd`: nothing is set here, not even the first assignment
+        assert!(handle_env("BRASH_Y=1 BRASH_Z").is_none());
+        assert_eq!(var("BRASH_Y"), "<unset>");
+    }
+
+    #[test]
+    fn export_prints_values_that_a_shell_reads_back() {
+        let _g = env_lock();
+        std::env::set_var("BRASH_Q", "it's a 'test'");
+        let (_, out) = env_cmd("export");
+        let line = out.iter().find(|l| l.starts_with("export BRASH_Q=")).unwrap().clone();
+        let shown = std::process::Command::new("sh").args(["-c", &format!("{line}; printf %s \"$BRASH_Q\"")]).output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&shown.stdout), "it's a 'test'");
+        std::env::remove_var("BRASH_Q");
+    }
+
+    #[test]
+    fn dollars_that_are_not_variables_are_not_guessed() {
+        assert_eq!(expand_vars("a$"), Some("a$".to_string()));
+        assert_eq!(expand_vars("5$ and $"), Some("5$ and $".to_string()));
+        for bad in ["$1", "$?", "$$", "$@", "${X:-d}", "${X", "${1}"] {
+            assert_eq!(expand_vars(bad), None, "{bad}");
+        }
     }
 }
