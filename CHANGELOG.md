@@ -3,6 +3,15 @@
 `brash-update` prints the entries of the versions after yours before it offers to update.
 The headings are the version numbers (`## 0.1.5`); keep them that way.
 
+## 0.1.7
+- Clicking the private IP (`\i`), the public IP (`\I`), the git tag (`\L`) or the output of a
+  custom segment (`\x{name}`) copies it, as the git branch, the remote and the directory
+  already did.
+- The public IP is asked again as soon as the network changes (a VPN goes up or down, wifi to
+  cable...): brash watches the interfaces and their addresses once a second. Before, it kept
+  the old address for up to 10 minutes.
+- The default git branch in the bar no longer has square brackets around it: `main`, not `[main]`.
+
 ## 0.1.6
 - The empty row under the bar is gone: the bar ends on the last row of the terminal. The new
   `bottom_margin` in `[style]` (0 to 10, default 0) leaves that many empty rows under it. Several

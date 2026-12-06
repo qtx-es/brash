@@ -42,14 +42,86 @@ fn interface_ip() -> Option<IpAddr> {
     }
 }
 
+/// What the machine's network looks like: every interface that is up with its addresses (a VPN
+/// adds a `tun0`, `wg0`, `utun3`... with its own address) and the address the default route
+/// uses. When it changes, the network changed (a VPN went up or down, wifi to cable...), and the
+/// public address is no longer the one that was fetched.
+fn fingerprint() -> String {
+    let mut parts: Vec<String> = Vec::new();
+    unsafe {
+        let mut list: *mut libc::ifaddrs = std::ptr::null_mut();
+        if libc::getifaddrs(&mut list) == 0 {
+            let mut cur = list;
+            while !cur.is_null() {
+                let ifa = &*cur;
+                let up = ifa.ifa_flags & libc::IFF_UP as libc::c_uint != 0;
+                if up && !ifa.ifa_addr.is_null() && ifa.ifa_flags & libc::IFF_LOOPBACK as libc::c_uint == 0 {
+                    let name = std::ffi::CStr::from_ptr(ifa.ifa_name).to_string_lossy();
+                    match (*ifa.ifa_addr).sa_family as i32 {
+                        libc::AF_INET => {
+                            let sin = &*(ifa.ifa_addr as *const libc::sockaddr_in);
+                            parts.push(format!("{name}={}", Ipv4Addr::from(u32::from_be(sin.sin_addr.s_addr))));
+                        }
+                        libc::AF_INET6 => {
+                            let sin6 = &*(ifa.ifa_addr as *const libc::sockaddr_in6);
+                            let ip = std::net::Ipv6Addr::from(sin6.sin6_addr.s6_addr);
+                            // link-local addresses come and go on their own: they say nothing
+                            if (ip.segments()[0] & 0xffc0) != 0xfe80 {
+                                parts.push(format!("{name}={ip}"));
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                cur = ifa.ifa_next;
+            }
+            libc::freeifaddrs(list);
+        }
+    }
+    parts.sort();
+    let route = route_ip().map(|ip| ip.to_string()).unwrap_or_default();
+    format!("{route}|{}", parts.join(","))
+}
+
+/// How often the network is looked at (reading the interfaces is cheap, but prompts are
+/// redrawn all the time).
+const WATCH: Duration = Duration::from_secs(1);
+
+struct Watch {
+    at: Option<Instant>,
+    seen: Option<String>,
+}
+
+static WATCHED: Mutex<Watch> = Mutex::new(Watch { at: None, seen: None });
+
+/// True if the network changed since the last time this was asked (never the first time).
+fn network_changed() -> bool {
+    if cfg!(test) {
+        return false;
+    }
+    let mut w = WATCHED.lock().unwrap_or_else(|e| e.into_inner());
+    if w.at.is_some_and(|t| t.elapsed() < WATCH) {
+        return false;
+    }
+    w.at = Some(Instant::now());
+    let now = fingerprint();
+    let changed = w.seen.as_ref().is_some_and(|old| *old != now);
+    w.seen = Some(now);
+    changed
+}
+
 static PRIVATE: Mutex<Option<(Instant, String)>> = Mutex::new(None);
 
 /// Private IP, or "" if there is none. Cached for a few seconds (prompts are redrawn
 /// all the time).
 pub fn private_ip() -> String {
+    let changed = network_changed();
+    if changed {
+        forget_public();
+    }
     let mut g = PRIVATE.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((t, v)) = g.as_ref() {
-        if t.elapsed() < Duration::from_secs(5) {
+        if !changed && t.elapsed() < Duration::from_secs(5) {
             return v.clone();
         }
     }
@@ -100,23 +172,42 @@ struct Public {
     value: Option<String>,
     at: Option<Instant>,
     fetching: bool,
+    /// Counts the changes of network: an answer that was asked before one is not the answer now.
+    generation: u64,
 }
 
-static PUBLIC: Mutex<Public> = Mutex::new(Public { value: None, at: None, fetching: false });
+static PUBLIC: Mutex<Public> = Mutex::new(Public { value: None, at: None, fetching: false, generation: 0 });
+
+/// The network changed: what was fetched belongs to the old one. It is dropped (an old address
+/// shown as if it were the new one would be wrong) and asked again the next time it is needed.
+fn forget_public() {
+    let mut g = PUBLIC.lock().unwrap_or_else(|e| e.into_inner());
+    g.value = None;
+    g.at = None;
+    g.fetching = false;
+    g.generation += 1;
+}
 
 /// Public IP, or "" until it has been fetched (or if there is no network). It is looked up
 /// in the background the first time it is asked for, and again after 10 minutes (1 minute
 /// after a failure); nothing is contacted unless a prompt or banner uses it.
 pub fn public_ip() -> String {
+    if network_changed() {
+        forget_public();
+    }
     let mut g = PUBLIC.lock().unwrap_or_else(|e| e.into_inner());
     let max_age = if g.value.is_some() { FRESH } else { RETRY };
     let stale = g.at.is_none_or(|t| t.elapsed() > max_age);
     // `cargo test` must never reach the internet
     if stale && !g.fetching && !cfg!(test) {
         g.fetching = true;
-        std::thread::spawn(|| {
+        let generation = g.generation;
+        std::thread::spawn(move || {
             let found = fetch_public_ip();
             let mut g = PUBLIC.lock().unwrap_or_else(|e| e.into_inner());
+            if g.generation != generation {
+                return; // the network changed while asking: that answer is already old
+            }
             if found.is_some() {
                 g.value = found;
             } // on failure keep the old value

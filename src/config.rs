@@ -100,13 +100,13 @@ use std::path::PathBuf;
 /// (`bar_above_left = ""` and so on turn one off): host and directory, the git branch, the
 /// user, and the processors and memory.
 pub const DEFAULT_ABOVE_LEFT: &str = "\\h\\_\\w";
-pub const DEFAULT_ABOVE_RIGHT: &str = "[\\g]";
+pub const DEFAULT_ABOVE_RIGHT: &str = "\\g";
 /// The right of the one row there is (simple and minimal), and of the only line (empty).
 /// (The processor and memory tokens read /proc, so elsewhere, macOS, they are left out.)
 #[cfg(target_os = "linux")]
-const ABOVE_RIGHT_ALONE: &str = "[\\g] cpu:\\P mem:\\F";
+const ABOVE_RIGHT_ALONE: &str = "\\g cpu:\\P mem:\\F";
 #[cfg(not(target_os = "linux"))]
-const ABOVE_RIGHT_ALONE: &str = "[\\g]";
+const ABOVE_RIGHT_ALONE: &str = "\\g";
 /// The prompt of the only line in empty mode: user, host and directory, then the usual $ or #.
 const EMPTY_COMMAND: &str = "\\u@\\h\\_\\w\\$ ";
 pub const DEFAULT_UNDER_LEFT: &str = "\\u";

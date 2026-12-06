@@ -579,13 +579,13 @@ When you do not set a row, brash fills it according to the mode:
 
 | Mode | `bar_above_left` | `bar_above_right` | `bar_under_left` | `bar_under_right` | other |
 |---|---|---|---|---|---|
-| `full` | `\h\_\w` | `[\g]` | `\u` | `cpu:\P mem:\F` | |
-| `simple` | `\u@\h\_\w` | `[\g] cpu:\P mem:\F` | *(hidden)* | *(hidden)* | |
-| `minimal` | `\h\_\w` | `[\g] cpu:\P mem:\F` | *(hidden)* | *(hidden)* | |
-| `empty` | *(hidden)* | *(hidden)* | *(hidden)* | *(hidden)* | `bar_command = "\u@\h\_\w\$ "`, `bar_command_right = "[\g] cpu:\P mem:\F"` |
+| `full` | `\h\_\w` | `\g` | `\u` | `cpu:\P mem:\F` | |
+| `simple` | `\u@\h\_\w` | `\g cpu:\P mem:\F` | *(hidden)* | *(hidden)* | |
+| `minimal` | `\h\_\w` | `\g cpu:\P mem:\F` | *(hidden)* | *(hidden)* | |
+| `empty` | *(hidden)* | *(hidden)* | *(hidden)* | *(hidden)* | `bar_command = "\u@\h\_\w\$ "`, `bar_command_right = "\g cpu:\P mem:\F"` |
 
 (`cpu` and `mem` need Linux; on macOS they are left out of the defaults.) What you write
-always wins. `[\g]` shows the git branch, so it is empty (`[]`) outside a repository.
+always wins. `\g` shows the git branch, so it is empty outside a repository.
 
 ### The command line
 
@@ -666,7 +666,7 @@ bar_command = "\W (\g) \$ "     # → project (main) $
 | `\W` | last component of the current directory | `dir` |
 | `\g` | current git branch, empty outside a repository; colored by its state (clean, changed, staged...) | `git_clean/git_modified/git_staged/git_staged_modified` |
 | `\i` | private IP address: the local address used to reach the internet, empty with no network | `ip` |
-| `\I` | public IP address, asked in the background to api.ipify.org (or icanhazip.com, ifconfig.me) only when used, cached 10 minutes; empty until it arrives or if offline | `ip_public` |
+| `\I` | public IP address, asked in the background to api.ipify.org (or icanhazip.com, ifconfig.me) only when used, cached 10 minutes and asked again when the network changes (a VPN, another wifi); empty until it arrives or if offline | `ip_public` |
 | `\$` | $ for a normal user, # for root (its own color, root) | `symbol` |
 | `\s` | shell name (brash) | `shell` |
 | `\v` | brash version | `version` |
