@@ -109,5 +109,16 @@ check "the settings stay without --purge" sh -c "[ -f '$T/home3/xdg/brash/brash.
 uninstall 3 --purge >/dev/null 2>&1
 check "--purge takes them" sh -c "[ ! -e '$T/home3/xdg/brash' ]"
 
+echo "a block that was not closed"
+newhome 4
+printf 'export BEFORE=1\n\n# >>> brash >>>\nexec brash\nexport KEEP_ME=1\nexport AND_ME=1\n' > "$T/home4/.bashrc"
+cp "$T/home4/.bashrc" "$T/home4/.bashrc.orig"
+check "uninstall goes on" uninstall 4
+check "the file is left exactly as it was" cmp -s "$T/home4/.bashrc" "$T/home4/.bashrc.orig"
+printf 'export BEFORE=1\n# a comment that mentions # >>> brash >>> in passing\nexport KEEP=1\n' > "$T/home4/.bashrc"
+cp "$T/home4/.bashrc" "$T/home4/.bashrc.orig"
+uninstall 4 >/dev/null 2>&1
+check "a line that only mentions the mark is not one" cmp -s "$T/home4/.bashrc" "$T/home4/.bashrc.orig"
+
 echo
 if [ "$fails" -eq 0 ]; then echo "all good"; else echo "$fails failed"; exit 1; fi

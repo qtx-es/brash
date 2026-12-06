@@ -52,17 +52,22 @@ for rc in "$HOME/.bashrc" "$HOME/.bash_profile" "${ZDOTDIR:-$HOME}/.zshrc" "$con
           "$HOME/.tcshrc" "$HOME/.cshrc" "$config/nushell/config.nu" \
           "$HOME/Library/Application Support/nushell/config.nu" "$HOME/.xonshrc" \
           "$config/elvish/rc.elv" "$config/powershell/Microsoft.PowerShell_profile.ps1"; do
-    if [ -f "$rc" ] && grep -qF "$BEGIN_MARK" "$rc" 2>/dev/null; then
+    if [ -f "$rc" ] && grep -qxF "$BEGIN_MARK" "$rc" 2>/dev/null; then
         tmp="$(mktemp)"
-        awk -v b="$BEGIN_MARK" -v e="$END_MARK" '
-            index($0, b) { if (n > 0 && out[n - 1] == "") n--; skip = 1 }   # and the blank line before it
+        # Only whole lines count as marks. A block that is not closed is not touched: it would
+        # take with it everything that follows it in the file.
+        if awk -v b="$BEGIN_MARK" -v e="$END_MARK" '
+            $0 == b { if (n > 0 && out[n - 1] == "") n--; skip = 1 }   # and the blank line before it
             !skip { out[n++] = $0 }
-            index($0, e) { skip = 0 }
-            END { for (i = 0; i < n; i++) print out[i] }
-        ' "$rc" > "$tmp"
-        cat "$tmp" > "$rc"   # keeps the file's permissions and links
+            $0 == e { skip = 0 }
+            END { if (skip) exit 3; for (i = 0; i < n; i++) print out[i] }
+        ' "$rc" > "$tmp"; then
+            cat "$tmp" > "$rc"   # keeps the file's permissions and links
+            say "Removed the brash lines from $rc"
+        else
+            say "Left $rc as it is: it has \"$BEGIN_MARK\" but no \"$END_MARK\" after it. Delete the lines the installer added by hand."
+        fi
         rm -f "$tmp"
-        say "Removed the brash lines from $rc"
     fi
 done
 
