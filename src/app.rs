@@ -198,6 +198,11 @@ struct PreviewState {
 /// matches have in common, or (when they have nothing more in common) the last command of
 /// the history that began like the line, or the first match.
 /// Empty when there is nothing to add.
+/// Where this brash is (to run it again with `--update`).
+fn own_path() -> String {
+    std::env::current_exe().map(|p| p.to_string_lossy().to_string()).unwrap_or_else(|_| "brash".to_string())
+}
+
 fn preview_rest(chars: &[char], cursor: usize, cwd: &str, history: &[String]) -> String {
     let found = crate::completion::complete(chars, cursor, cwd);
     let start = crate::completion::get_word_boundary(chars, cursor);
@@ -771,7 +776,7 @@ impl App {
                 self.scrollback.extend(output.iter().chain(error.iter()).map(|l| ansi_line(l)));
                 return;
             }
-            BuiltinResult::Clear | BuiltinResult::Exit(_) | BuiltinResult::Upgrade => return, // not for a startup command
+            BuiltinResult::Clear | BuiltinResult::Exit(_) | BuiltinResult::Update => return, // not for a startup command
             BuiltinResult::None => {}
         }
         match spawn_command(&cmd, &self.cwd, self.term_cols, self.term_rows, self.event_tx.clone()) {
@@ -807,29 +812,16 @@ impl App {
         let mut exec = trimmed.clone();
         // an error of a `cd` that did not stop the line (`cd nowhere; ls`), shown before its output
         let mut cd_error: Option<String> = None;
+        let mut force_passthrough = false;
         match handle_builtin(&trimmed, &old_cwd, self.prev_cwd.as_deref()) {
             BuiltinResult::Clear => {
                 self.pending_clear = true;
                 return;
             }
-            BuiltinResult::Upgrade => {
-                let line = if crate::upgrade::start_manual() {
-                    "looking for a new version: how it goes is told at the right of the bar"
-                } else {
-                    "an upgrade is already going"
-                };
-                self.push_block(Block {
-                    cwd: old_cwd,
-                    git_branch: old_branch,
-                    git: old_git.clone(),
-                    last: prev_last,
-                    command: trimmed,
-                    lines: vec![line.to_string()],
-                    exit_code: 0,
-                    duration_ms: 0,
-                    passthrough: false,
-                });
-                return;
+            BuiltinResult::Update => {
+                // it asks questions: it runs as `brash --update`, with the real terminal
+                exec = format!("{} --update", crate::executor::shell_quote(&own_path()));
+                force_passthrough = true;
             }
             BuiltinResult::Exit(code) => {
                 // leave through the main loop, which restores the terminal first
@@ -888,7 +880,7 @@ impl App {
             BuiltinResult::None => {}
         }
 
-        if needs_passthrough(&exec) {
+        if force_passthrough || needs_passthrough(&exec) {
             self.pending_passthrough = Some(PendingPassthrough {
                 command: trimmed,
                 exec,

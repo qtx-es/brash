@@ -6,7 +6,7 @@
 //! [system]
 //! shell = "/bin/zsh"           # the shell commands are run with (default: $SHELL); a path or a name
 //! cmd   = "fastfetch"          # a command run once at startup, with only its output shown
-//! auto_upgrade = 1             # 0: do not look for a new release at startup (brash-upgrade does it on demand)
+//! auto_upgrade = 1             # 0: do not look for a new release at startup (brash-update does it on demand)
 //!
 //! [segments]
 //! kube = "kubectl config current-context"   # a command whose output prompts can show: \x{kube}

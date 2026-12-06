@@ -464,6 +464,11 @@ fn needs_passthrough_base(command: &str) -> bool {
     false
 }
 
+/// `s` as one word for a shell: in single quotes, with each `'` closed, escaped and reopened.
+pub fn shell_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
+}
+
 /// Does `command` need the real terminal? Looks through `sudo`/`doas` wrappers, so
 /// `sudo su`, `sudo -i`, `sudo -u bob bash` or `sudo vim x` all count as interactive.
 pub fn needs_passthrough(command: &str) -> bool {

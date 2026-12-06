@@ -34,6 +34,7 @@ pub const OWN_OPTIONS: &[&str] = &[
     "--list-history-tokens",
     "--list-result-tokens",
     "--list-logo-fx",
+    "--update",
 ];
 
 #[derive(Debug, PartialEq, Eq)]

@@ -1,0 +1,31 @@
+# Changelog
+
+`brash-update` prints the entries of the versions after yours before it offers to update.
+The headings are the version numbers (`## 0.1.5`); keep them that way.
+
+## 0.1.5
+- A command that starts with `sudo` is painted bright white on red, as you type it and in the
+  line printed when it runs. The colors are the theme keys `sudo` and `sudo_bg`.
+- New internal commands: `brash-version` prints the version, and `brash-update` looks for a
+  new release, prints what is new and asks before installing it (it replaces `brash-upgrade`,
+  which still works). They, and `cd`, `clear`, `exit`, `export` and `unset`, are completed and
+  suggested like any other command.
+- `brash --update` does the same from any shell.
+- `brash-update` does not use the right end of the command line: that place is only for the
+  news of the automatic check at startup.
+
+## 0.1.4
+- `brash-upgrade` and the check at startup (`auto_upgrade`): look for a newer release and install it.
+- Inside tmux the copy for the primary selection also goes through, so the middle button pastes it.
+
+## 0.1.3
+- The keyboard goes through untouched to full-screen programs.
+- fish aliases are read from their functions.
+- The history can live where you say, as long as you say, or nowhere.
+
+## 0.1.2
+- brash is licensed under MIT; the Rust version it needs is checked.
+- `export` and assignments expand like a shell, or ask one.
+- File names are completed the way the shell reads them back.
+- A program killed by a signal reports 128 + the signal, as a shell does.
+- The history is kept private and short, and free of secrets typed on purpose.

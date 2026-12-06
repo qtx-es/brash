@@ -1,10 +1,13 @@
-//! `brash-upgrade` and the check at startup: look for a newer release and install it.
+//! `brash-update` and the check at startup: look for a newer release and install it.
 //!
 //! The newest release is found by asking GitHub where `releases/latest` leads (no API, no
 //! token). It is installed by the `install.sh` of that same release, which checks the sha256 of
 //! the download, so there is a single way to install and it is the one that is tested. The
 //! binary is replaced in the directory it runs from; the running brash keeps going, and the new
 //! one is used from the next start.
+//!
+//! Two ways in: at startup (`start_auto`, in the background, told at the right of the bar), and
+//! `brash-update` (`interactive`, which runs in the real terminal: it prints what is new and asks).
 
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
@@ -15,10 +18,8 @@ const CURRENT: &str = env!("CARGO_PKG_VERSION");
 #[derive(Clone, Debug, PartialEq)]
 enum State {
     Idle,
-    Checking,
     Installing(String),
     Installed(String),
-    UpToDate,
     Failed(String),
 }
 
@@ -34,17 +35,11 @@ pub fn notice() -> Option<String> {
     let age = since.map_or(Duration::ZERO, |t| t.elapsed());
     match state {
         State::Idle => None,
-        State::Checking => Some("looking for a new version…".into()),
         State::Installing(v) => Some(format!("installing brash {v}…")),
         State::Installed(v) => Some(format!("brash {v} installed: restart to use it")),
-        State::UpToDate if age < Duration::from_secs(8) => Some(format!("brash {CURRENT} is the latest version")),
         State::Failed(e) if age < Duration::from_secs(30) => Some(format!("upgrade failed: {e}")),
         _ => None,
     }
-}
-
-fn busy() -> bool {
-    matches!(STATE.lock().unwrap().0, State::Checking | State::Installing(_))
 }
 
 /// `1.2.3` / `v1.2.3` as numbers; anything else is not a version.
@@ -116,7 +111,7 @@ fn install(tag: &str) -> Result<(), String> {
         r#"t=$(mktemp) || exit 1; {get} && sh "$t" --version "$2" --dir "$3" --no-config --no-autostart >"$t.log" 2>&1; rc=$?; [ $rc -eq 0 ] || tail -n 3 "$t.log" >&2; rm -f "$t" "$t.log"; exit $rc"#
     );
     let o = Command::new("sh")
-        .args(["-c", &script, "brash-upgrade", &url, tag])
+        .args(["-c", &script, "brash-update", &url, tag])
         .arg(dir)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -130,22 +125,107 @@ fn install(tag: &str) -> Result<(), String> {
     Err(last.trim_start_matches("install.sh: ").to_string())
 }
 
-fn run(manual: bool) {
-    if !manual && std::env::var_os("BRASH_NO_UPGRADE").is_some() {
-        return;
+/// The text at `url`, with curl or wget.
+fn fetch(url: &str) -> Result<String, String> {
+    let o = if have("curl") {
+        Command::new("curl").args(["-fsSL", "-m", "15", "--proto-redir", "=https", url]).stdin(Stdio::null()).output()
+    } else if have("wget") {
+        Command::new("wget").args(["-q", "-T", "15", "-O", "-", url]).stdin(Stdio::null()).output()
+    } else {
+        return Err("curl or wget is needed".into());
+    };
+    let o = o.map_err(|e| e.to_string())?;
+    if o.status.success() {
+        Ok(String::from_utf8_lossy(&o.stdout).to_string())
+    } else {
+        Err("could not download it".into())
     }
+}
+
+/// The sections of a `CHANGELOG.md` (`## 0.1.5`, `## [0.1.5] - date`, `## v0.1.5`) for the
+/// versions after `current`, up to `latest`, newest first, as the file has them.
+fn changelog_since(text: &str, current: &str, latest: &str) -> String {
+    let mut out = String::new();
+    let mut keep = false;
+    for line in text.lines() {
+        if let Some(head) = line.strip_prefix("## ") {
+            let version = head.trim().trim_start_matches('[').split([']', ' ']).next().unwrap_or("");
+            keep = parse_version(version).is_some() && is_newer(version, current) && !is_newer(version, latest);
+            if keep {
+                out.push_str(&format!("{}\n", head.trim()));
+            }
+        } else if keep {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    out.trim_end().to_string()
+}
+
+/// Ask a yes/no question on the terminal; Enter means yes.
+fn confirm(question: &str) -> bool {
+    use std::io::Write;
+    print!("{question} [Y/n] ");
+    let _ = std::io::stdout().flush();
+    let mut answer = String::new();
+    if std::io::stdin().read_line(&mut answer).is_err() {
+        return false;
+    }
+    matches!(answer.trim().to_lowercase().as_str(), "" | "y" | "yes" | "s" | "si" | "sí")
+}
+
+/// `brash-update` (and `brash --update`): look for a new release, say what is new, and offer to
+/// install it. It talks on the terminal, and gives the exit status of the command.
+pub fn interactive() -> i32 {
+    println!("brash {CURRENT}: looking for a new version…");
     let tag = match latest_tag() {
         Ok(t) => t,
-        // at startup, being offline is not worth a word
-        Err(e) if !manual => {
-            let _ = e;
-            set(State::Idle);
-            return;
+        Err(e) => {
+            eprintln!("brash-update: {e}");
+            return 1;
         }
-        Err(e) => return set(State::Failed(e)),
     };
     if !is_newer(&tag, CURRENT) {
-        return set(if manual { State::UpToDate } else { State::Idle });
+        println!("brash {CURRENT} is the latest version");
+        return 0;
+    }
+    println!("brash {} is available (this is {CURRENT})", tag.trim_start_matches('v'));
+    let url = format!("https://raw.githubusercontent.com/{}/{}/CHANGELOG.md", repo(), tag);
+    match fetch(&url) {
+        Ok(text) => {
+            let news = changelog_since(&text, CURRENT, &tag);
+            if !news.is_empty() {
+                println!("\n{news}\n");
+            }
+        }
+        Err(_) => println!("(the changelog could not be read: https://github.com/{}/releases/tag/{})", repo(), tag),
+    }
+    if !confirm(&format!("Update to brash {}?", tag.trim_start_matches('v'))) {
+        println!("not updated");
+        return 0;
+    }
+    println!("installing brash {}…", tag.trim_start_matches('v'));
+    match install(&tag) {
+        Ok(()) => {
+            println!("brash {} installed: restart brash to use it", tag.trim_start_matches('v'));
+            0
+        }
+        Err(e) => {
+            eprintln!("brash-update: {e}");
+            1
+        }
+    }
+}
+
+/// The check at startup: quiet unless there is something to install.
+fn run() {
+    if std::env::var_os("BRASH_NO_UPGRADE").is_some() {
+        return;
+    }
+    // being offline is not worth a word
+    let Ok(tag) = latest_tag() else { return };
+    if !is_newer(&tag, CURRENT) {
+        return;
     }
     set(State::Installing(tag.clone()));
     match install(&tag) {
@@ -154,23 +234,12 @@ fn run(manual: bool) {
     }
 }
 
-/// `brash-upgrade`: in the background (the bar keeps working); the bar tells how it goes.
-/// False if one is already going.
-pub fn start_manual() -> bool {
-    if busy() {
-        return false;
-    }
-    set(State::Checking);
-    std::thread::spawn(|| run(true));
-    true
-}
-
 /// At startup (`[system] auto_upgrade`, on by default): look, and install if there is a new one.
 pub fn start_auto() {
     if std::env::var_os("BRASH_NO_UPGRADE").is_some() {
         return;
     }
-    std::thread::spawn(|| run(false));
+    std::thread::spawn(run);
 }
 
 #[cfg(test)]
@@ -185,5 +254,15 @@ mod tests {
         assert!(!is_newer("v0.1.4", "0.1.4"));
         assert!(!is_newer("0.1.3", "0.1.4"));
         assert!(!is_newer("nonsense", "0.1.4"));
+    }
+
+    #[test]
+    fn the_changelog_gives_what_is_new_and_nothing_else() {
+        let text = "# Changelog\n\n## Unreleased\n- later\n\n## [0.1.6] - 2026-12-10\n- six\n\n## 0.1.5\n- five\n- more\n\n## v0.1.4\n- four\n";
+        let got = changelog_since(text, "0.1.4", "v0.1.6");
+        assert_eq!(got, "[0.1.6] - 2026-12-10\n- six\n\n0.1.5\n- five\n- more");
+        // not past the release being installed
+        assert_eq!(changelog_since(text, "0.1.4", "0.1.5"), "0.1.5\n- five\n- more");
+        assert_eq!(changelog_since(text, "0.1.6", "0.1.6"), "");
     }
 }

@@ -908,11 +908,23 @@ fn a_click_on_the_directory_in_the_bar_copies_it_and_the_middle_button_pastes_it
 }
 
 #[test]
-fn brash_upgrade_tells_at_the_right_of_the_bar_how_it_went() {
+fn brash_update_talks_on_the_terminal_and_not_at_the_right_of_the_bar() {
     // a repository that does not exist: the answer is a failure, with or without a network
-    let s = Session::start("upgrade", "", &[], &[("BRASH_REPO", "brash-no-such-owner/brash-no-such-repo")]);
+    let s = Session::start("update", "", &[], &[("BRASH_REPO", "brash-no-such-owner/brash-no-such-repo")]);
     wait_ready(&s);
-    s.send(b"brash-upgrade\r");
+    s.send(b"brash-update\r");
     assert!(s.wait_for("looking for a new version", Duration::from_secs(10)), "{:?}", s.text());
-    assert!(s.wait_for("upgrade failed", Duration::from_secs(30)), "{:?}", s.text());
+    assert!(s.wait_for("brash-update: ", Duration::from_secs(30)), "{:?}", s.text());
+    // the old name still works, and the bar's right end never said anything about it
+    assert!(!s.text().contains("upgrade failed"), "{:?}", s.text());
+}
+
+#[test]
+fn brash_version_prints_the_version_and_the_internal_commands_are_completed() {
+    let s = Session::start("version", "", &[], &[]);
+    wait_ready(&s);
+    s.send(b"brash-vers\t");
+    std::thread::sleep(Duration::from_millis(500));
+    s.send(b"\r");
+    assert!(s.wait_for(&format!("brash {}", env!("CARGO_PKG_VERSION")), Duration::from_secs(10)), "{:?}", s.text());
 }

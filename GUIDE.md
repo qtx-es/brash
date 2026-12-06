@@ -98,6 +98,16 @@ The same can be set with the variables `BRASH_VERSION`, `BRASH_INSTALL_DIR` and
 binary and keeps your configuration. To see the options your new version has that your
 `brash.conf` does not mention yet, run `brash --dump-config`.
 
+### Update
+
+Inside brash, `brash-update` looks for a newer release, prints its changelog and asks before
+installing it ([section 3](#3-using-brash)). Besides that, **at startup** brash looks by itself
+(`[system] auto_upgrade`, on by default) and, if there is a newer release, installs it in the
+background: how it goes is told at the right end of the command line (`bar_command_right`), and
+the new version is used from the next start. `auto_upgrade = 0`, or the variable
+`BRASH_NO_UPGRADE`, turn the check at startup off; `brash-update` does not depend on them.
+`brash-update` never writes in that place: it asks and answers in the terminal.
+
 ### Uninstall
 
 ```sh
@@ -308,6 +318,10 @@ commands: each command is a fresh `shell -c`. Use scripts or aliases for those.
 | `export NAME=value`, `unset NAME`, `NAME=value` | change the environment of brash and everything it starts afterwards |
 | `clear` | clear the screen **and** the scrollback, and put the bar back at the bottom |
 | `exit [code]`, `quit` | leave brash (also `Ctrl+D` on an empty line) |
+| `brash-version` | print the version of brash |
+| `brash-update` | look for a new release, print what is new in it (the `CHANGELOG.md` entries after your version) and ask `Update to brash X? [Y/n]`; on yes it installs it, and you restart brash to use it. It talks on the terminal like any interactive program (`brash --update` does the same from any shell). `brash-upgrade` is its old name |
+
+All of them are completed with `Tab` and suggested while you type, like the commands of your `PATH`.
 
 Lines that use shell syntax brash does not parse (pipes, `;`, `&&`, redirections, `$(...)`)
 are simply handed to the shell. That includes `cd $(command)` and `cd dir | other`: they run, but
@@ -472,6 +486,7 @@ Rules:
 |---|---|---|
 | `shell` | `$SHELL` | The shell commands run with: a path (`/bin/zsh`) or a name found in the `PATH` (`fish`). `~` is expanded. |
 | `fixed_bar` | `1` | `1`: **the bar stays still while the output scrolls.** The mouse wheel (and `Shift+PageUp` / `Shift+PageDown`) scroll the output above the bar, and the bar with the rows above and under it does not move; any key, a new command or a window resize bring the output back to its end, and output that arrives while you are looking at older lines waits (a `↓ N` mark in the corner says how far up you are). It keeps what has been printed in memory (the last 20000 lines). The price: brash takes the mouse from the terminal, so the terminal's own scrollback does not scroll and text is selected by brash itself where the terminal takes the copy (`selection`), and with `Shift` held (or `Alt` in some terminals) elsewhere. Full-screen programs (`vim`, `less`, `emacs`) get the mouse back while they run. With `0` the mouse stays with the terminal: the wheel scrolls its scrollback (the bar with it) and text is selected as usual. |
+| `auto_upgrade` | `1` | `0` or `1`: at startup, look for a newer release and install it in the background, telling how it goes at the right of the command line. `0` leaves that to you: run `brash-update`. |
 | `select_hint` | `1` | `0` or `1`: with `fixed_bar`, when the mouse tries to select text in a terminal where brash does not do it, say under the bar that `Shift` is needed (at most every 30 seconds). |
 | `selection` | `auto` | With `fixed_bar`, who selects text with the mouse: `auto` (brash does, in the terminals known to take the copy: kitty, WezTerm, Alacritty, foot, Ghostty, Windows Terminal), `1` (brash does, in any terminal) or `0` (never: `Shift`+drag). Copying is done by the terminal through OSC 52, which iTerm2 and tmux only accept if told to. |
 | `scrollback_lines` | `20000` | With `fixed_bar`, how many lines of output brash keeps to scroll back to. It can only be raised: less than 20000 is refused with a warning; the most is 1000000 (each line takes memory). |
@@ -1249,7 +1264,9 @@ cargo build --release --target x86_64-unknown-linux-musl
 Releases are made by GitHub Actions ([`release.yml`](.github/workflows/release.yml)). To
 publish version `0.2.0`:
 
-1. set `version = "0.2.0"` in `Cargo.toml` and commit it;
+1. add a `## 0.2.0` section at the top of [`CHANGELOG.md`](CHANGELOG.md) (it is what `brash-update`
+   prints for those who are updating: keep the headings as version numbers) and set
+   `version = "0.2.0"` in `Cargo.toml`, and commit them;
 2. `git tag v0.2.0 && git push origin v0.2.0`.
 
 The workflow checks that the tag matches `Cargo.toml`, builds and tests static binaries for

@@ -8,12 +8,15 @@ pub struct Then {
     pub only_if_ok: bool,
 }
 
+/// The names of the commands brash runs itself: they are completed and suggested like any other.
+pub const NAMES: &[&str] = &["cd", "clear", "exit", "quit", "export", "unset", "brash-version", "brash-update"];
+
 pub enum BuiltinResult {
     Cwd { new_cwd: String, error: Option<String>, then: Option<Then> },
     Exit(i32),
     Clear,
-    /// `brash-upgrade`
-    Upgrade,
+    /// `brash-update`: look for a new version and offer to install it, in the real terminal
+    Update,
     /// `export` / `unset` / `NAME=value` applied to brash's own environment.
     Env { error: Option<String>, output: Vec<String> },
     None,
@@ -85,7 +88,11 @@ pub fn handle_builtin(command: &str, cwd: &str, oldpwd: Option<&str>) -> Builtin
             BuiltinResult::Exit(code)
         }
         "clear" => BuiltinResult::Clear,
-        "brash-upgrade" if parts.len() == 1 => BuiltinResult::Upgrade,
+        "brash-version" if parts.len() == 1 => {
+            BuiltinResult::Env { error: None, output: vec![format!("brash {}", env!("CARGO_PKG_VERSION"))] }
+        }
+        // `brash-upgrade` is the name it had before
+        "brash-update" | "brash-upgrade" if parts.len() == 1 => BuiltinResult::Update,
         _ => BuiltinResult::None,
     }
 }

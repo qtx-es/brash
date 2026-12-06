@@ -118,16 +118,25 @@ pub fn common_prefix(strings: &[String]) -> String {
 
 pub fn complete(chars: &[char], cursor: usize, cwd: &str) -> Vec<String> {
     let input: String = chars[..cursor].iter().collect();
+    let start = get_word_boundary(chars, cursor);
+    let is_first = input[..input.char_indices().nth(start).map_or(input.len(), |(i, _)| i)].trim().is_empty();
     // with fish as the configured shell, its own completions (subcommands, options, branches...)
     if is_fish(&crate::executor::shell()) {
-        if let Some(found) = fish_complete(&input, cwd) {
+        if let Some(mut found) = fish_complete(&input, cwd) {
             if !found.is_empty() {
+                // fish knows nothing of the commands brash runs itself
+                if is_first {
+                    for name in builtin_matches(&chars[start..cursor].iter().collect::<String>()) {
+                        if !found.contains(&name) {
+                            found.push(name);
+                        }
+                    }
+                    found.sort();
+                }
                 return found;
             }
         }
     }
-    let start = get_word_boundary(chars, cursor);
-    let is_first = input[..input.char_indices().nth(start).map_or(input.len(), |(i, _)| i)].trim().is_empty();
     let raw: String = chars[start..cursor].iter().collect();
     let (word, quote) = unquote(&raw);
 
@@ -140,6 +149,11 @@ pub fn complete(chars: &[char], cursor: usize, cwd: &str) -> Vec<String> {
             None => escape_path(&f),
         })
         .collect()
+}
+
+/// The commands brash runs itself (`cd`, `brash-update`...) that begin with `word`.
+fn builtin_matches(word: &str) -> Vec<String> {
+    crate::builtins::NAMES.iter().filter(|n| !word.is_empty() && n.starts_with(word)).map(|n| n.to_string()).collect()
 }
 
 /// A path written so the shell reads it back as the same path (a leading `~/` is kept: it is the
@@ -243,6 +257,7 @@ fn complete_first_token(word: &str, cwd: &str) -> Vec<String> {
     for p in complete_file_path(word, cwd, true) {
         matches.insert(p);
     }
+    matches.extend(builtin_matches(word));
 
     let mut v: Vec<String> = matches.into_iter().collect();
     v.sort();
