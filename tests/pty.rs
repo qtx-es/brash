@@ -310,3 +310,16 @@ fn the_history_is_private_and_keeps_secrets_out() {
     assert_eq!(text.matches("echo PUBLIC").count(), 1, "{text:?}");
     assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
 }
+
+#[test]
+fn a_program_killed_by_ctrl_c_reports_130() {
+    let s = Session::start("sigint", "command_result = \"RC=\\?\"\n", &[], &[]);
+    wait_ready(&s);
+    s.send(b"sleep 100\r");
+    std::thread::sleep(Duration::from_millis(800));
+    s.send(b"\x03");
+    assert!(s.wait_for("49m130", Duration::from_secs(10)), "the result line says: {:?}", s.text());
+    s.clear();
+    s.send(b"sh -c 'exit 7'\r");
+    assert!(s.wait_for("49m7\u{1b}", Duration::from_secs(10)));
+}

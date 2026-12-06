@@ -261,11 +261,31 @@ pub fn spawn_command(
                 }
             }
         }
-        let code = child.wait().map(|s| s.exit_code()).unwrap_or(1);
+        let code = child.wait().map(|s| pty_exit_code(&s)).unwrap_or(1);
         tx.send(BrashEvent::PtyExit(code)).ok();
     });
 
     Ok(PtyHandle { master: pair.master, writer })
+}
+
+/// The exit status of a command run in the pseudo-terminal, as a shell reports it: the code, or
+/// 128 + the number of the signal that killed it (130 for Ctrl+C). The pseudo-terminal library
+/// says 1 for any death by signal, and keeps only the name of the signal.
+fn pty_exit_code(status: &portable_pty::ExitStatus) -> u32 {
+    if status.success() {
+        return 0;
+    }
+    // "Terminated by Interrupt": the name that `strsignal` gave, so it is found by asking it back
+    let text = status.to_string();
+    if let Some(name) = text.strip_prefix("Terminated by ") {
+        for n in 1..=64 {
+            let known = unsafe { libc::strsignal(n) };
+            if !known.is_null() && unsafe { std::ffi::CStr::from_ptr(known) }.to_string_lossy() == name {
+                return 128 + n as u32;
+            }
+        }
+    }
+    status.exit_code()
 }
 
 pub fn run_passthrough(command: &str, cwd: &str) -> i32 {
@@ -287,7 +307,11 @@ pub fn run_passthrough(command: &str, cwd: &str) -> i32 {
         .stdout(Stdio::inherit())
         .stderr(Stdio::inherit())
         .status()
-        .map(|s| s.code().unwrap_or(0))
+        .map(|s| {
+            use std::os::unix::process::ExitStatusExt;
+            // a program killed by a signal did not succeed: 128 + its number, as a shell says
+            s.code().or_else(|| s.signal().map(|n| 128 + n)).unwrap_or(1)
+        })
         .unwrap_or(1);
 
     print!("\r\n");
@@ -557,5 +581,35 @@ mod tests {
                   "git add .", "git branch", "crontab -l", "npm install", "docker ps", "viewer"] {
             assert!(!p(c), "{c} should NOT be passthrough");
         }
+    }
+}
+
+#[cfg(test)]
+mod exit_tests {
+    use super::*;
+    use portable_pty::ExitStatus;
+
+    #[test]
+    fn a_signal_is_128_plus_its_number() {
+        assert_eq!(pty_exit_code(&ExitStatus::with_exit_code(0)), 0);
+        assert_eq!(pty_exit_code(&ExitStatus::with_exit_code(3)), 3);
+        assert_eq!(pty_exit_code(&ExitStatus::with_exit_code(127)), 127);
+        for sig in [libc::SIGINT, libc::SIGTERM, libc::SIGKILL, libc::SIGHUP, libc::SIGSEGV, libc::SIGPIPE] {
+            let name = unsafe { std::ffi::CStr::from_ptr(libc::strsignal(sig)) }.to_string_lossy().to_string();
+            assert_eq!(pty_exit_code(&ExitStatus::with_signal(&name)), 128 + sig as u32, "{name}");
+        }
+        // a name that is no signal of this system: what the library said
+        assert_eq!(pty_exit_code(&ExitStatus::with_signal("No such signal")), 1);
+    }
+
+    #[test]
+    fn what_the_shell_would_say_for_real_processes() {
+        use std::os::unix::process::ExitStatusExt;
+        // a child that killed itself with SIGTERM, through the library's own conversion
+        let status = Command::new("sh").args(["-c", "kill -TERM $$"]).status().unwrap();
+        assert_eq!(status.signal(), Some(libc::SIGTERM));
+        assert_eq!(pty_exit_code(&portable_pty::ExitStatus::from(status)), 128 + libc::SIGTERM as u32);
+        let status = Command::new("sh").args(["-c", "exit 42"]).status().unwrap();
+        assert_eq!(pty_exit_code(&portable_pty::ExitStatus::from(status)), 42);
     }
 }
