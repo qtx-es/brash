@@ -1,6 +1,6 @@
 [package]
 name = "brash"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 description = "A shell wrapper with an inline command bar, themes and configurable prompts"
 repository = "https://github.com/s-brue/brash"

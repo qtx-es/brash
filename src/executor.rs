@@ -85,21 +85,37 @@ pub fn detach_from_tty(c: &mut Command) -> &mut Command {
 /// banners, slow startup. `-c` alone never reads it, so aliases would be missing.)
 static ALIASES: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
-fn load_aliases() -> String {
-    let shell = shell();
-    let mut c = Command::new(&shell);
-    c.args(["-i", "-c", "alias"]).stdin(Stdio::null()).stderr(Stdio::null());
-    let out = detach_from_tty(&mut c).output();
-    let Ok(out) = out else { return String::new() };
-    let text = String::from_utf8_lossy(&out.stdout);
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum ShellKind {
+    Bash,
+    Zsh,
+    Fish,
+    Other,
+}
+
+fn shell_kind(shell: &str) -> ShellKind {
+    match std::path::Path::new(shell).file_name().and_then(|n| n.to_str()).unwrap_or("") {
+        "bash" => ShellKind::Bash,
+        "zsh" => ShellKind::Zsh,
+        "fish" => ShellKind::Fish,
+        _ => ShellKind::Other,
+    }
+}
+
+/// Turn the output of the shell's alias listing into definitions that `kind` can run.
+fn parse_aliases(text: &str, kind: ShellKind) -> String {
     let mut defs = String::new();
     for line in text.lines() {
-        // bash: `alias name='...'`   zsh: `name='...'`
         if line.starts_with("alias ") {
+            // bash: `alias name='...'`   zsh (`alias -L`): same   fish: `alias name 'value'`
             defs.push_str(line);
-        } else if line.split('=').next().is_some_and(|n| {
-            !n.is_empty() && n.chars().all(|c| c.is_alphanumeric() || "_.-".contains(c)) && line.contains('=')
-        }) {
+        } else if kind == ShellKind::Other
+            && line.contains('=')
+            && line.split('=').next().is_some_and(|n| {
+                !n.is_empty() && n.chars().all(|c| c.is_alphanumeric() || "_.-".contains(c))
+            })
+        {
+            // POSIX shells (sh, dash, ksh): `name='...'`
             defs.push_str("alias ");
             defs.push_str(line);
         } else {
@@ -110,6 +126,20 @@ fn load_aliases() -> String {
     defs
 }
 
+fn load_aliases() -> String {
+    let shell = shell();
+    let kind = shell_kind(&shell);
+    let mut c = Command::new(&shell);
+    // plain `alias` in zsh prints `name=value` (and global aliases as normal ones);
+    // `alias -L` prints re-runnable `alias ...` lines, `-g` ones included
+    c.args(["-i", "-c", if kind == ShellKind::Zsh { "alias -L" } else { "alias" }])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null());
+    let out = detach_from_tty(&mut c).output();
+    let Ok(out) = out else { return String::new() };
+    parse_aliases(&String::from_utf8_lossy(&out.stdout), kind)
+}
+
 /// Start loading aliases in the background (first command waits if still running).
 pub fn warm_aliases() {
     std::thread::spawn(|| {
@@ -117,13 +147,23 @@ pub fn warm_aliases() {
     });
 }
 
-fn with_aliases(command: &str) -> String {
-    let aliases = ALIASES.get_or_init(load_aliases);
+fn wrap_with_aliases(kind: ShellKind, aliases: &str, command: &str) -> String {
     if aliases.is_empty() {
         return command.to_string();
     }
-    // aliases are only expanded on lines after their definition
-    format!("shopt -s expand_aliases 2>/dev/null; {}\n{}", aliases, command)
+    match kind {
+        // zsh parses the whole `-c` string before running any of it, so an alias defined
+        // in it would not apply to the command: `eval` parses the command afterwards
+        ShellKind::Zsh => format!("{}\neval '{}'", aliases, command.replace('\'', "'\\''")),
+        // fish aliases are functions, found when the command runs; it has no `shopt`
+        ShellKind::Fish => format!("{}\n{}", aliases, command),
+        // aliases are only expanded on lines after their definition
+        _ => format!("shopt -s expand_aliases 2>/dev/null; {}\n{}", aliases, command),
+    }
+}
+
+fn with_aliases(command: &str) -> String {
+    wrap_with_aliases(shell_kind(&shell()), ALIASES.get_or_init(load_aliases), command)
 }
 
 pub struct PtyHandle {
@@ -365,6 +405,73 @@ mod shell_tests {
         std::fs::write(&p, "#!/bin/sh\nexec /bin/sh \"$@\"\n").unwrap();
         std::fs::set_permissions(&p, std::fs::Permissions::from_mode(mode)).unwrap();
         p.to_string_lossy().to_string()
+    }
+
+    /// Real round trip per installed shell: rc file -> alias listing -> wrapped command.
+    #[test]
+    fn aliases_work_in_every_installed_shell() {
+        let rc = [
+            ("bash", "alias hi='echo hello'\nalias ls='ls --color=always'\nalias q='echo \"it'\\''s\"'\n"),
+            ("zsh", "alias hi='echo hello'\nalias ls='ls --color=always'\nalias q='echo \"it'\\''s\"'\nalias -g G='| tr a-z A-Z'\necho NOISE=1\n"),
+            ("fish", "alias hi 'echo hello'\nalias ls 'ls --color=always'\nalias q 'echo \"it is\"'\n"),
+        ];
+        for (name, rcfile) in rc {
+            let Ok(shell) = find_shell(name, &std::env::var("PATH").unwrap_or_default()) else {
+                eprintln!("skipping {}: not installed", name);
+                continue;
+            };
+            let home = dir(name);
+            let (rcname, env_key, env_val) = match name {
+                "bash" => (".bashrc", "HOME", home.clone()),
+                "zsh" => (".zshrc", "ZDOTDIR", home.clone()),
+                _ => ("fish/config.fish", "XDG_CONFIG_HOME", home.clone()),
+            };
+            let rcpath = home.join(rcname);
+            std::fs::create_dir_all(rcpath.parent().unwrap()).unwrap();
+            std::fs::write(&rcpath, rcfile).unwrap();
+            let kind = shell_kind(&shell);
+            let list = Command::new(&shell)
+                .args(["-i", "-c", if kind == ShellKind::Zsh { "alias -L" } else { "alias" }])
+                .env(env_key, &env_val)
+                .env("HOME", &home)
+                .stdin(Stdio::null())
+                .stderr(Stdio::null())
+                .output()
+                .unwrap();
+            let aliases = parse_aliases(&String::from_utf8_lossy(&list.stdout), kind);
+            assert!(!aliases.contains("NOISE"), "{}: rc noise taken as alias: {}", name, aliases);
+            // (fish's own `alias` listing mangles an apostrophe inside double quotes, so it
+            // gets a different `q`)
+            let q_out = if kind == ShellKind::Fish { "it is" } else { "it's" };
+            let mut cmds = vec![("hi", "hello"), ("q", q_out), ("hi 'a b'", "hello a b")];
+            if kind == ShellKind::Zsh {
+                cmds.push(("echo abc G", "ABC"));
+            }
+            // an alias of an existing command fails silently when not expanded: the plain
+            // `ls` runs, just without colour (`ls='ls --color=tty'` in the bug report)
+            let out = Command::new(&shell)
+                .arg("-c")
+                .arg(wrap_with_aliases(kind, &aliases, "ls -d /"))
+                .output()
+                .unwrap();
+            assert!(String::from_utf8_lossy(&out.stdout).contains("\x1b["), "{}: ls alias not expanded", name);
+            for (cmd, want) in cmds {
+                let out = Command::new(&shell)
+                    .arg("-c")
+                    .arg(wrap_with_aliases(kind, &aliases, cmd))
+                    .env("HOME", &home)
+                    .output()
+                    .unwrap();
+                assert_eq!(
+                    String::from_utf8_lossy(&out.stdout).trim(),
+                    want,
+                    "{}: `{}` (stderr: {})",
+                    name,
+                    cmd,
+                    String::from_utf8_lossy(&out.stderr)
+                );
+            }
+        }
     }
 
     #[test]
