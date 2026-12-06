@@ -270,6 +270,8 @@ fn a_terminal_that_does_not_answer_gets_the_shell_not_a_dead_session() {
     assert!(t.contains("\x1b[?2004l"), "the terminal was not given back: {t:?}"); // bracketed paste off
 }
 
+// the panic hook that these two use exists in debug builds only
+#[cfg(debug_assertions)]
 #[test]
 fn an_internal_error_gives_the_terminal_back_and_starts_the_shell() {
     let d = scratch("panic");
@@ -281,6 +283,8 @@ fn an_internal_error_gives_the_terminal_back_and_starts_the_shell() {
     assert!(t.contains("\x1b[?2004l") && t.contains("\x1b[?25h"), "{t:?}");
 }
 
+// the panic hook that these two use exists in debug builds only
+#[cfg(debug_assertions)]
 #[test]
 fn without_any_shell_to_hand_over_to_it_ends_with_its_own_status() {
     let d = scratch("noshell");
