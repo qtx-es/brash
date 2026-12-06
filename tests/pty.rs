@@ -62,13 +62,28 @@ impl Session {
                 match reader.read(&mut buf) {
                     Ok(0) | Err(_) => break,
                     Ok(n) => {
-                        // the terminal's side: tell where the cursor is, once per question
+                        // the terminal's side: it answers what is asked of it, once per question
+                        // (where the cursor is; what it is: the two kinds of device attributes)
                         tail.extend_from_slice(&buf[..n]);
-                        let asked = if answer_cursor { tail.windows(4).filter(|w| *w == b"\x1b[6n").count() } else { 0 };
-                        for _ in 0..asked {
-                            let _ = w.lock().unwrap().write_all(b"\x1b[28;1R");
+                        if answer_cursor {
+                            const QA: [(&[u8], &[u8]); 3] = [
+                                (b"\x1b[6n", b"\x1b[28;1R"),
+                                (b"\x1b[>0c", b"\x1b[>41;388;0c"),
+                                (b"\x1b[c", b"\x1b[?62;4;22c"),
+                            ];
+                            let mut consumed = 0;
+                            for (q, a) in QA {
+                                let mut at = 0;
+                                while let Some(i) = tail[at..].windows(q.len()).position(|w| w == q) {
+                                    let _ = w.lock().unwrap().write_all(a);
+                                    at += i + q.len();
+                                    consumed = consumed.max(at);
+                                }
+                            }
+                            tail.drain(..consumed);
                         }
-                        let keep = tail.len().saturating_sub(3);
+                        // what may be the beginning of a question split between two reads
+                        let keep = tail.len().saturating_sub(4);
                         tail.drain(..keep);
                         let mut o = o.lock().unwrap();
                         o.extend_from_slice(&buf[..n]);
@@ -83,6 +98,11 @@ impl Session {
         });
         let pid = child.process_id();
         Session { out, writer, pid, home, child, _master: pair.master }
+    }
+
+    /// The user drags the window to another size.
+    pub fn resize(&self, cols: u16, rows: u16) {
+        self._master.resize(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 }).unwrap();
     }
 
     pub fn send(&self, bytes: &[u8]) {
@@ -374,4 +394,108 @@ fn the_history_goes_where_the_configuration_says_or_nowhere() {
     assert!(off.wait_for("NOWHERE2", Duration::from_secs(10)));
     std::thread::sleep(Duration::from_millis(300));
     assert!(!off.home.join(".brash_history").exists());
+}
+
+/// What a full-screen program reads when the terminal answers its questions (emacs asks for
+/// the terminal's version, colors and keyboard protocol on start): it must be exactly what the
+/// terminal sent, not typed text.
+#[test]
+fn a_terminals_answers_reach_a_full_screen_program_untouched() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = scratch("replies");
+    let out = d.join("got.hex");
+    let prog = d.join("fullscreen");
+    // enter the alternate screen, ask, and keep the bytes that come back (as hex)
+    std::fs::write(
+        &prog,
+        format!(
+            "#!/bin/sh\nprintf '\\033[?1049h'\nstty raw -echo\nprintf '\\033]11;?\\033\\\\READY'\n\
+             dd bs=1 count=@N@ 2>/dev/null | od -An -v -tx1 | tr -d ' \\n' > '{}'\nprintf '\\033[?1049l'\n",
+            out.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&prog, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // what a terminal answers: device attributes, the background color, the keyboard protocol
+    let reply: &[u8] = b"\x1b[?62;4;22c\x1b]11;rgb:1e1e/1e1e/2e2e\x1b\\\x1b[?0u";
+    let script = std::fs::read_to_string(&prog).unwrap().replace("@N@", &reply.len().to_string());
+    std::fs::write(&prog, script).unwrap();
+
+    let s = Session::start("replies", "", &[], &[]);
+    wait_ready(&s);
+    s.send(format!("{}\r", prog.display()).as_bytes());
+    assert!(s.wait_for("READY", Duration::from_secs(10)), "{:?}", s.text());
+    s.send(reply);
+    for _ in 0..100 {
+        if out.exists() && std::fs::metadata(&out).map(|m| m.len() > 0).unwrap_or(false) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let want: String = reply.iter().map(|b| format!("{b:02x}")).collect();
+    assert_eq!(std::fs::read_to_string(&out).unwrap_or_default(), want, "the program did not get what the terminal sent");
+}
+
+/// The report: with emacs in a terminal, characters appeared in the buffer.
+#[test]
+fn emacs_gets_no_text_from_the_terminals_answers() {
+    if std::process::Command::new("emacs").arg("--version").output().is_err() {
+        eprintln!("skipping: emacs is not installed");
+        return;
+    }
+    let d = scratch("emacs");
+    let out = d.join("buffer.txt");
+    let s = Session::start("emacs", "", &[], &[("TERM", "xterm-256color")]);
+    wait_ready(&s);
+    // after 4 s emacs writes down what its buffer holds, and ends
+    s.send(
+        format!(
+            "emacs -nw -Q --eval '(run-with-timer 4 nil (lambda () (write-region (buffer-string) nil \"{}\") (kill-emacs)))'\r",
+            out.display()
+        )
+        .as_bytes(),
+    );
+    // (the test terminal answers emacs's questions as a real one does, as soon as they come)
+    for _ in 0..100 {
+        if out.exists() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let buffer = std::fs::read_to_string(&out).unwrap_or_else(|_| format!("<no file> {:?}", s.text()));
+    // *scratch* holds its own greeting (a comment) and nothing that was not typed
+    for junk in ["62;4", "41;388", "388;0", "[?", "[>"] {
+        assert!(!buffer.contains(junk), "{junk:?} was typed into the buffer: {buffer:?}");
+    }
+    assert!(buffer.trim_end().ends_with("enter text in its buffer."), "something was typed after the greeting: {buffer:?}");
+}
+
+#[test]
+fn a_full_screen_program_is_told_when_the_window_changes_size() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = scratch("winch");
+    let out = d.join("size.txt");
+    let prog = d.join("fullscreen");
+    std::fs::write(
+        &prog,
+        format!(
+            "#!/bin/sh\nprintf '\\033[?1049h'\ntrap 'stty size > {0}; printf \"\\033[?1049l\"; exit' WINCH\nprintf READY\nwhile :; do sleep 0.1; done\n",
+            out.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&prog, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let s = Session::start("winch", "", &[], &[]);
+    wait_ready(&s);
+    s.send(format!("{}\r", prog.display()).as_bytes());
+    assert!(s.wait_for("READY", Duration::from_secs(10)), "{:?}", s.text());
+    std::thread::sleep(Duration::from_millis(300));
+    s.resize(120, 40);
+    for _ in 0..50 {
+        if out.exists() && std::fs::metadata(&out).map(|m| m.len() > 0).unwrap_or(false) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert_eq!(std::fs::read_to_string(&out).unwrap_or_default().trim(), "40 120");
 }

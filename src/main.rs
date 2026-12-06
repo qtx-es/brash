@@ -708,7 +708,9 @@ fn run_loop(
                 io::stdout(),
                 cursor::MoveTo(0, top),
                 crossterm::terminal::Clear(crossterm::terminal::ClearType::FromCursorDown),
-                cursor::Show
+                cursor::Show,
+                // pastes are the program's to ask for (it turns this on itself if it wants them)
+                event::DisableBracketedPaste
             )?;
         }
         if !app.relay.out.is_empty() {
@@ -746,7 +748,29 @@ fn run_loop(
         // Poll for crossterm events (timeout drives spinner refresh; short while relaying)
         // no waiting when there is more output to show: that is what slows a fast program down
         let poll_ms = if backlog { 0 } else if app.relay.active { 5 } else { 50 };
-        if event::poll(Duration::from_millis(poll_ms))? {
+        if app.relay.active && app.pty_handle.is_some() {
+            // A full-screen program talks to the terminal itself: it asks questions (what are
+            // you, what color is the background, which keyboard protocol) and the terminal
+            // answers on the input. Parsed as keys and typed again, those answers would end up
+            // as text in its buffer; so what arrives is passed on as it is.
+            let mut buf = [0u8; 4096];
+            if let Some(n) = read_stdin(&mut buf, poll_ms) {
+                if let Some(h) = app.pty_handle.as_mut() {
+                    h.write_input(&buf[..n]);
+                }
+            }
+            // (nobody reads the resize events now: look at the size)
+            if let Ok((new_cols, new_rows)) = crossterm::terminal::size() {
+                if (new_cols, new_rows) != (app.term_cols, app.term_rows) {
+                    app.term_cols = new_cols;
+                    app.term_rows = new_rows;
+                    if let Some(ref h) = app.pty_handle {
+                        h.resize(new_cols, new_rows);
+                    }
+                    relay_resized = true;
+                }
+            }
+        } else if event::poll(Duration::from_millis(poll_ms))? {
             match event::read()? {
                 Event::Key(k) => {
                     if app.handle_key(k) {
@@ -778,6 +802,17 @@ fn run_loop(
 
     leave(terminal, app, &mut fill_row)?;
     Ok(app.quit.unwrap_or(0))
+}
+
+/// Wait up to `ms` for the keyboard (the terminal) to have something, and read it as it comes.
+fn read_stdin(buf: &mut [u8], ms: u64) -> Option<usize> {
+    let mut fd = libc::pollfd { fd: 0, events: libc::POLLIN, revents: 0 };
+    let ready = unsafe { libc::poll(&mut fd, 1, ms as libc::c_int) };
+    if ready <= 0 || fd.revents & (libc::POLLIN | libc::POLLHUP) == 0 {
+        return None;
+    }
+    let n = unsafe { libc::read(0, buf.as_mut_ptr() as *mut libc::c_void, buf.len()) };
+    (n > 0).then_some(n as usize)
 }
 
 #[cfg(test)]
