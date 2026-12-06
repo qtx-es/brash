@@ -46,8 +46,16 @@ fn ansi_to_line(s: &str) -> Line<'static> {
     Line::from(ansi_spans(s, &mut style))
 }
 
+/// Longest escape sequence that is looked for the end of; past it, the ESC is dropped and what
+/// follows is text (an unterminated OSC must not swallow the rest of the output).
+const MAX_ESCAPE: usize = 4096;
+
 /// Spans of `s` with its ANSI colors applied, starting from `style` and leaving in it the
 /// style in force at the end (so a colored run can continue in the next piece of text).
+///
+/// Every escape sequence is consumed whole, and only the colors and text attributes (SGR) mean
+/// anything here: cursor movements, modes (`?25l`, `?2004h`), window titles, hyperlinks and the
+/// like are dropped without leaving a trace in the text.
 pub fn ansi_spans(s: &str, style: &mut Style) -> Vec<Span<'static>> {
     let mut spans: Vec<Span<'static>> = Vec::new();
     let mut text = String::new();
@@ -55,33 +63,13 @@ pub fn ansi_spans(s: &str, style: &mut Style) -> Vec<Span<'static>> {
     let mut col = 0usize; // display column, for the tab stops
 
     while let Some(ch) = chars.next() {
-        if ch == '\x1b' && chars.peek() == Some(&'[') {
-            chars.next();
-            let mut num_str = String::new();
-            let mut params: Vec<u16> = Vec::new();
-            loop {
-                match chars.next() {
-                    Some(c) if c.is_ascii_digit() => num_str.push(c),
-                    Some(';') => {
-                        params.push(num_str.parse().unwrap_or(0));
-                        num_str.clear();
-                    }
-                    Some('m') => {
-                        if !num_str.is_empty() || params.is_empty() {
-                            params.push(num_str.parse().unwrap_or(0));
-                        }
-                        if !text.is_empty() {
-                            spans.push(Span::styled(std::mem::take(&mut text), *style));
-                        }
-                        *style = apply_sgr(*style, &params);
-                        params.clear();
-                        break;
-                    }
-                    _ => break,
+        if ch == '\x1b' {
+            if let Some(sgr) = skip_escape(&mut chars) {
+                if !text.is_empty() {
+                    spans.push(Span::styled(std::mem::take(&mut text), *style));
                 }
+                *style = apply_sgr(*style, &sgr);
             }
-        } else if ch == '\x1b' {
-            chars.next();
         } else if ch == '\t' {
             // to the next tab stop (every 8 columns), as a terminal would
             let n = 8 - col % 8;
@@ -107,6 +95,86 @@ pub fn ansi_spans(s: &str, style: &mut Style) -> Vec<Span<'static>> {
     spans
 }
 
+/// Consume what follows an ESC. Returns the parameters of an SGR sequence (`ESC [ ... m`: the
+/// colors), each `;`-separated one with its `:`-separated parts; None for everything else.
+fn skip_escape(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) -> Option<Vec<Vec<u32>>> {
+    match chars.next()? {
+        // CSI: parameter bytes 0x30-0x3F, intermediate bytes 0x20-0x2F, one final byte 0x40-0x7E
+        '[' => {
+            let mut params = String::new();
+            let mut private = false;
+            while let Some(&c) = chars.peek() {
+                if ('\x30'..='\x3f').contains(&c) {
+                    private |= matches!(c, '<' | '=' | '>' | '?');
+                    if params.len() < MAX_ESCAPE {
+                        params.push(c);
+                    }
+                    chars.next();
+                } else {
+                    break;
+                }
+            }
+            while chars.next_if(|c| ('\x20'..='\x2f').contains(c)).is_some() {}
+            match chars.peek() {
+                Some(&f) if ('\x40'..='\x7e').contains(&f) => {
+                    chars.next();
+                    (f == 'm' && !private).then(|| parse_sgr(&params))
+                }
+                // not a sequence after all (a control character, the end): leave it be
+                _ => None,
+            }
+        }
+        // OSC (title, hyperlinks, clipboard...): up to BEL or ST (ESC \)
+        ']' => {
+            skip_string(chars, true);
+            None
+        }
+        // DCS, SOS, PM, APC: up to ST
+        'P' | 'X' | '^' | '_' => {
+            skip_string(chars, false);
+            None
+        }
+        // a character set or a mode with intermediates (`ESC ( B`, `ESC # 8`, `ESC % G`)
+        c if ('\x20'..='\x2f').contains(&c) => {
+            while chars.next_if(|c| ('\x20'..='\x2f').contains(c)).is_some() {}
+            chars.next_if(|c| ('\x30'..='\x7e').contains(c));
+            None
+        }
+        // anything else is one character (`ESC =`, `ESC >`, `ESC 7`, `ESC c`...)
+        _ => None,
+    }
+}
+
+/// Skip a control string to its end: ST (`ESC \`), and for OSC also BEL.
+fn skip_string(chars: &mut std::iter::Peekable<std::str::Chars<'_>>, bel_ends: bool) {
+    let mut seen = 0;
+    while let Some(c) = chars.next() {
+        seen += 1;
+        match c {
+            '\x07' if bel_ends => return,
+            '\x1b' => {
+                if chars.peek() == Some(&'\\') {
+                    chars.next();
+                }
+                return; // ST, or another escape that ends it anyway
+            }
+            _ if seen >= MAX_ESCAPE => return,
+            _ => {}
+        }
+    }
+}
+
+/// `1;38:2::10:20:30;4:3` -> [[1], [38, 2, 0, 10, 20, 30], [4, 3]] (an empty part is 0).
+fn parse_sgr(params: &str) -> Vec<Vec<u32>> {
+    if params.is_empty() {
+        return vec![vec![0]];
+    }
+    params
+        .split(';')
+        .map(|g| g.split(':').map(|n| n.parse::<u32>().unwrap_or(0)).collect())
+        .collect()
+}
+
 fn char_width(c: char) -> usize {
     if c.is_ascii() {
         1
@@ -115,20 +183,37 @@ fn char_width(c: char) -> usize {
     }
 }
 
-fn apply_sgr(mut style: Style, params: &[u16]) -> Style {
+/// The color of an extended `38`/`48` parameter: `[5, n]` or `[2, r, g, b]`, and for the `:`
+/// form also `[2, colorspace, r, g, b]`.
+fn extended_color(p: &[u32]) -> Option<Color> {
+    let byte = |v: u32| u8::try_from(v).ok();
+    match p {
+        [5, n, ..] => Some(Color::Indexed(byte(*n)?)),
+        [2, r, g, b] | [2, _, r, g, b, ..] => Some(Color::Rgb(byte(*r)?, byte(*g)?, byte(*b)?)),
+        _ => None,
+    }
+}
+
+fn apply_sgr(mut style: Style, groups: &[Vec<u32>]) -> Style {
     let mut i = 0;
-    while i < params.len() {
-        match params[i] {
+    while i < groups.len() {
+        let g = &groups[i];
+        let code = g[0];
+        match code {
             0 => style = Style::reset(),
             1 => style = style.add_modifier(Modifier::BOLD),
             2 => style = style.add_modifier(Modifier::DIM),
             3 => style = style.add_modifier(Modifier::ITALIC),
-            4 => style = style.add_modifier(Modifier::UNDERLINED),
+            // `4:0` is "no underline"; the other styles (`4:3` curly...) are all an underline here
+            4 if g.get(1) == Some(&0) => style = style.remove_modifier(Modifier::UNDERLINED),
+            4 | 21 => style = style.add_modifier(Modifier::UNDERLINED),
             7 => style = style.add_modifier(Modifier::REVERSED),
+            9 => style = style.add_modifier(Modifier::CROSSED_OUT),
             22 => style = style.remove_modifier(Modifier::BOLD | Modifier::DIM),
             23 => style = style.remove_modifier(Modifier::ITALIC),
             24 => style = style.remove_modifier(Modifier::UNDERLINED),
             27 => style = style.remove_modifier(Modifier::REVERSED),
+            29 => style = style.remove_modifier(Modifier::CROSSED_OUT),
             30 => style = style.fg(Color::Black),
             31 => style = style.fg(Color::Red),
             32 => style = style.fg(Color::Green),
@@ -137,13 +222,30 @@ fn apply_sgr(mut style: Style, params: &[u16]) -> Style {
             35 => style = style.fg(Color::Magenta),
             36 => style = style.fg(Color::Cyan),
             37 => style = style.fg(Color::White),
-            38 if i + 2 < params.len() && params[i + 1] == 5 => {
-                style = style.fg(Color::Indexed(params[i + 2] as u8));
-                i += 2;
-            }
-            38 if i + 4 < params.len() && params[i + 1] == 2 => {
-                style = style.fg(Color::Rgb(params[i+2] as u8, params[i+3] as u8, params[i+4] as u8));
-                i += 4;
+            38 | 48 | 58 => {
+                // `38:2::r:g:b` is in one group; `38;2;r;g;b` takes the groups that follow
+                let color = if g.len() > 1 {
+                    extended_color(&g[1..])
+                } else {
+                    let want = match groups.get(i + 1).map(|n| n[0]) {
+                        Some(5) => 2,
+                        Some(2) => 4,
+                        _ => 0,
+                    };
+                    let rest: Vec<u32> = groups[(i + 1).min(groups.len())..].iter().take(want).map(|n| n[0]).collect();
+                    if want > 0 && rest.len() == want {
+                        i += want;
+                        extended_color(&rest)
+                    } else {
+                        i = groups.len(); // cannot tell where it ends: ignore the rest
+                        None
+                    }
+                };
+                match (code, color) {
+                    (38, Some(c)) => style = style.fg(c),
+                    (48, Some(c)) => style = style.bg(c),
+                    _ => {} // 58 (underline color), or a color that does not exist
+                }
             }
             39 => style = style.fg(Color::Reset),
             40 => style = style.bg(Color::Black),
@@ -154,14 +256,6 @@ fn apply_sgr(mut style: Style, params: &[u16]) -> Style {
             45 => style = style.bg(Color::Magenta),
             46 => style = style.bg(Color::Cyan),
             47 => style = style.bg(Color::White),
-            48 if i + 2 < params.len() && params[i + 1] == 5 => {
-                style = style.bg(Color::Indexed(params[i + 2] as u8));
-                i += 2;
-            }
-            48 if i + 4 < params.len() && params[i + 1] == 2 => {
-                style = style.bg(Color::Rgb(params[i+2] as u8, params[i+3] as u8, params[i+4] as u8));
-                i += 4;
-            }
             49 => style = style.bg(Color::Reset),
             90 => style = style.fg(Color::DarkGray),
             91 => style = style.fg(Color::LightRed),
@@ -554,5 +648,77 @@ mod ansi_tests {
     fn controls_that_mean_nothing_here_are_dropped() {
         assert_eq!(plain("a\x07b\x00c\u{9b}d\u{9d}e\u{7f}f"), "abcdef");
         assert_eq!(plain("tab\tand\u{85}next"), "tab     andnext");
+    }
+
+    fn runs(s: &str) -> Vec<(String, Option<Color>, Option<Color>)> {
+        ansi_line(s).spans.iter().map(|sp| (sp.content.to_string(), sp.style.fg, sp.style.bg)).collect()
+    }
+
+    #[test]
+    fn sequences_that_are_not_colors_leave_no_trace() {
+        for (input, shown) in [
+            ("a\x1b[?25lb", "ab"),                            // hide the cursor
+            ("a\x1b[?2004hb\x1b[?2004l", "ab"),               // bracketed paste on and off
+            ("a\x1b[2K\x1b[1G\x1b[10;20Hb", "ab"),            // erase line, column, position
+            ("a\x1b[1;5Ab", "ab"),                            // cursor with parameters
+            ("a\x1b[?1049h\x1b[?1049lb", "ab"),
+            ("a\x1b]0;a title\x07b", "ab"),                  // OSC ended by BEL
+            ("a\x1b]0;a title\x1b\\b", "ab"),                // OSC ended by ST
+            ("a\x1b]8;;http://x.org\x1b\\link\x1b]8;;\x1b\\b", "alinkb"), // a hyperlink keeps its text
+            ("a\x1bP1$r0m\x1b\\b", "ab"),                    // DCS
+            ("a\x1b_Gf=24;AAAA\x1b\\b", "ab"),               // APC (kitty graphics)
+            ("a\x1b(Bb\x1b)0c", "abc"),                      // character sets
+            ("a\x1b=b\x1b>c\x1b7d\x1b8e", "abcde"),          // keypad, save/restore cursor
+            ("a\x1b[<1u b", "a b"),                           // private final byte
+            ("a\x1b[38;2;1;2m b", "a b"),                     // a color cut short
+        ] {
+            assert_eq!(plain(input), shown, "{input:?}");
+        }
+    }
+
+    #[test]
+    fn a_broken_sequence_does_not_eat_the_text() {
+        assert_eq!(plain("a\x1b"), "a");
+        assert_eq!(plain("a\x1b["), "a");
+        assert_eq!(plain("a\x1b[1"), "a");
+        assert_eq!(plain("a\x1b[\nb"), "ab"); // the line break is not shown either
+        // an OSC that never ends takes at most MAX_ESCAPE characters
+        let long = format!("x\x1b]0;{}tail", "y".repeat(MAX_ESCAPE + 10));
+        assert!(plain(&long).starts_with('x') && plain(&long).len() < 40, "{}", plain(&long).len());
+    }
+
+    #[test]
+    fn colors_in_every_notation() {
+        let red = Some(Color::Red);
+        assert_eq!(runs("\x1b[31mr\x1b[0mn"), vec![("r".into(), red, None), ("n".into(), Some(Color::Reset), Some(Color::Reset))]);
+        assert_eq!(runs("\x1b[41mx")[0].2, red);
+        // 256 colors, both notations
+        assert_eq!(runs("\x1b[38;5;208mx")[0].1, Some(Color::Indexed(208)));
+        assert_eq!(runs("\x1b[38:5:208mx")[0].1, Some(Color::Indexed(208)));
+        assert_eq!(runs("\x1b[48;5;17mx")[0].2, Some(Color::Indexed(17)));
+        // true color: `;`, `:` and `:` with the (empty) color space
+        let c = Some(Color::Rgb(10, 20, 30));
+        assert_eq!(runs("\x1b[38;2;10;20;30mx")[0].1, c);
+        assert_eq!(runs("\x1b[38:2:10:20:30mx")[0].1, c);
+        assert_eq!(runs("\x1b[38:2::10:20:30mx")[0].1, c);
+        assert_eq!(runs("\x1b[48:2::10:20:30mx")[0].2, c);
+        // what follows a color in the same sequence still applies
+        let both = ansi_line("\x1b[38;2;10;20;30;1;4mx").spans[0].style;
+        assert_eq!(both.fg, c);
+        assert!(both.add_modifier.contains(Modifier::BOLD | Modifier::UNDERLINED));
+        // a value that is no color is ignored, not wrapped around (256 used to become 0)
+        assert_eq!(runs("\x1b[38;5;256mx")[0].1, None);
+        assert_eq!(runs("\x1b[38;2;300;0;0mx")[0].1, None);
+    }
+
+    #[test]
+    fn attributes_come_and_go() {
+        let m = |s: &str| ansi_line(s).spans.last().unwrap().style.add_modifier;
+        assert!(m("\x1b[9mx").contains(Modifier::CROSSED_OUT));
+        assert!(!m("\x1b[9;29mx").contains(Modifier::CROSSED_OUT));
+        assert!(m("\x1b[4:3mx").contains(Modifier::UNDERLINED)); // curly underline
+        assert!(!m("\x1b[4;4:0mx").contains(Modifier::UNDERLINED)); // `4:0`: none
+        assert!(m("\x1b[21mx").contains(Modifier::UNDERLINED)); // double underline
+        assert!(m("\x1b[mx").is_empty()); // an empty sequence is a reset
     }
 }
