@@ -367,7 +367,7 @@ The bar is edited like bash's readline:
 | `Ctrl+R` / `Ctrl+S` | incremental history search, backwards / forwards (`Enter` accepts, `Esc` or `Ctrl+G` cancels) |
 | `Tab`, `Shift+Tab` | complete; with several matches they appear under the bar and `Tab` cycles through them (`Shift+Tab` backwards) |
 
-**Completion preview.** With `command_preview = 1` in `[style]`, brash shows, in a faint color after
+**Completion preview.** By default (`command_preview = 0` in `[style]` turns it off), brash shows, in a faint color after
 the cursor, what you are most likely to want next:
 
 1. what `Tab` would complete right now: the rest of the only match, or the start the several
@@ -515,7 +515,7 @@ is `\x{kube}`), `ttl` (seconds a result is reused) and `copy` (the segments a cl
 | `banner` | built-in logo | A file printed instead of the built-in logo ([section 8](#8-the-logo-and-the-banner)). |
 | `logo_fx` | `scroll` | Entrance animation of the logo: `none`, `scroll`, `scroll_right`, `reveal`, `lines`, `type`. |
 | `logo_fx_ms` | `700` | How long the animation lasts, 50-5000 ms. Any key skips it. |
-| `command_preview` | `0` | `1` shows, faintly after the cursor, a suggestion for the rest of the command: what `Tab` would complete, or the last similar command of your history ([section 3](#3-using-brash)). |
+| `command_preview` | `1` | `0` turns off the suggestion shown, faintly after the cursor, for the rest of the command: what `Tab` would complete, or the last similar command of your history ([section 3](#3-using-brash)). |
 | `bottom_margin` | `0` | Empty rows left under the bar (and under its `bar_under_*` row), 0 to 10. With `0` the bar ends on the last row of the terminal. Several completions need a row of their own: with `0` it appears under the bar while they are shown, and goes away after; with a margin of 1 or more they use the first of those rows. |
 | `theme` | `default` | A built-in theme name or a `NAME.theme` file ([section 9](#9-themes-and-colors)). |
 | `bar_command` | `$ ` (`# ` for root) | The prompt in front of what you type. |
@@ -1077,7 +1077,7 @@ The values shown are those of the `default` theme.
 | `variable` | `none` | $NAME ${NAME}  the value of an environment variable ("none": terminal color) |
 | `text` | `#ffffff` | the text of a prompt (and of the logo) that is not a token: labels, brackets, spaces ("none": terminal color) |
 | `input` | `#ffffff` | the command you type in the bar (follows text) |
-| `preview` | `#6a8ad1` | the faint rest of the command that Tab would complete, when `command_preview = 1` (follows line) |
+| `preview` | `#6a8ad1` | the faint rest of the command that Tab would complete, unless `command_preview = 0` (follows line) |
 | `sudo` | `bright-white` | the text of a command that starts with `sudo`, as you type it and in the line printed when it runs ("none": the usual color) |
 | `sudo_bg` | `red` | the background of a command that starts with `sudo`, same places ("none": no background) |
 | `command` | `none` | \c  the command in the line printed when it runs ("none": dim) |

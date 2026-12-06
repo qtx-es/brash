@@ -17,7 +17,7 @@
 //! banner = "/home/me/logo.txt"   # file printed at startup
 //! show_banner = 1                # 0 or 1 (default 1)
 //! mode = "full"                # full (default), simple (no bottom line or under row) or minimal (only the `above` row and the input line), empty (only the input line)
-//! command_preview = 0           # 1: show faintly, after the cursor, what Tab would complete
+//! command_preview = 1           # 0: do not show, faintly after the cursor, what Tab would complete
 //! logo_fx = "scroll"            # entrance effect (default scroll); brash --list-logo-fx shows them
 //! command_history = "\m \w\G \M \c"  # first line printed when a command runs (the default);
 //!                                # brash --list-history-tokens shows what it can contain
@@ -251,7 +251,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             mode: Mode::Full,
-            preview: false,
+            preview: true,
             banner: None,
             show_banner: true,
             shell: None,
@@ -885,11 +885,11 @@ mod mode_tests {
 
     #[test]
     fn preview_is_a_switch() {
-        assert!(!parse("").preview);
+        assert!(parse("").preview);
         assert!(parse("[style]\ncommand_preview = 1").preview);
         assert!(!parse("[style]\ncommand_preview = 0").preview);
         let (c, w) = parse_full("[style]\ncommand_preview = maybe");
-        assert!(!c.preview && w.len() == 1);
+        assert!(c.preview && w.len() == 1);
     }
 
     #[test]

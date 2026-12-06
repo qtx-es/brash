@@ -236,7 +236,7 @@ pub const KEYS: &[(&str, &str, &str)] = &[
     ("prompt", "variable", "$NAME ${NAME}  the value of an environment variable (\"none\": terminal color)"),
     ("prompt", "text", "the text of a prompt (and of the logo) that is not a token: labels, brackets, spaces (\"none\": terminal color)"),
     ("prompt", "input", "the command you type in the bar (follows text)"),
-    ("prompt", "preview", "the faint rest of the command that Tab would complete, when command_preview = 1 (follows line)"),
+    ("prompt", "preview", "the faint rest of the command that Tab would complete, unless command_preview = 0 (follows line)"),
     ("prompt", "sudo", "the text of a command that starts with `sudo`, as you type it and in the line printed when it runs (\"none\": the usual color)"),
     ("prompt", "sudo_bg", "the background of a command that starts with `sudo`, same places (\"none\": no background)"),
     ("prompt", "command", "\\c  the command in the line printed when it runs (\"none\": dim)"),

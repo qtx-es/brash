@@ -3,6 +3,10 @@
 `brash-update` prints the entries of the versions after yours before it offers to update.
 The headings are the version numbers (`## 0.1.5`); keep them that way.
 
+## 0.1.9
+- `command_preview` is on by default: the faint suggestion after the cursor (what `Tab` would
+  complete, or the last similar command of your history). `command_preview = 0` turns it off.
+
 ## 0.1.8
 - Clicking the output of a custom segment copies it only if the segment is named in the new `copy`
   key of `[segments]` (`copy = "kube load"`). None is copyable by default; 0.1.7 copied all of them.

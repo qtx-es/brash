@@ -1,6 +1,6 @@
 [package]
 name = "brash"
-version = "0.1.8"
+version = "0.1.9"
 edition = "2021"
 # the newest that a dependency asks for (checked: it builds and passes its tests on 1.88.0)
 rust-version = "1.88"
