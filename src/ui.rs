@@ -430,7 +430,23 @@ pub fn view_height(app: &App, cols: u16, rows: u16) -> u16 {
     (bar_rows(app, cols) + CHROME + extra).clamp(CHROME + 1, max)
 }
 
+/// What clicking a piece of a prompt copies, if it is one of those that can be copied: the branch
+/// (without its decoration), the remote, the directory (whole, not as `~/..` or its last name).
+fn copy_value(app: &App, seg: &crate::prompt::Seg) -> Option<String> {
+    use crate::prompt::Role;
+    if seg.text.trim().is_empty() {
+        return None;
+    }
+    match seg.role {
+        Role::Git(_) => app.git_branch.clone().filter(|b| !b.is_empty()),
+        Role::Remote => Some(seg.text.trim().to_string()),
+        Role::Cwd | Role::Dir => Some(app.cwd.clone()).filter(|c| !c.is_empty()),
+        _ => None,
+    }
+}
+
 pub fn render(frame: &mut Frame, app: &App) {
+    app.copyable.borrow_mut().clear();
     let area = frame.area();
     // rows, top to bottom: output/prompt head, [above], the bar, [under], completions
     let (has_above, has_under) = (app.has_above_row(), app.has_under_row());
@@ -458,10 +474,10 @@ pub fn render(frame: &mut Frame, app: &App) {
 
     let [al, ac, ar, ul, uc, ur] = app.bar_around();
     if let Some(row) = above {
-        draw_prompts(frame, row, &[(al, 0, row.y), (ac, 1, row.y), (ar, 2, row.y)]);
+        draw_prompts(frame, app, row, &[(al, 0, row.y), (ac, 1, row.y), (ar, 2, row.y)]);
     }
     if let Some(row) = under {
-        draw_prompts(frame, row, &[(ul, 0, row.y), (uc, 1, row.y), (ur, 2, row.y)]);
+        draw_prompts(frame, app, row, &[(ul, 0, row.y), (uc, 1, row.y), (ur, 2, row.y)]);
     }
 
     if app.is_running() {
@@ -492,12 +508,12 @@ fn draw_titles(frame: &mut Frame, app: &App, area: Rect) {
     if line_bottom {
         items.extend([(bl, 0, bottom), (bc, 1, bottom), (br, 2, bottom)]);
     }
-    draw_prompts(frame, area, &items);
+    draw_prompts(frame, app, area, &items);
 }
 
 /// Draw prompts aligned (0 left, 1 center, 2 right) inside `area`, each on its row `y`.
 /// Plain spaces are transparent (what is already there shows through); U+00A0 is a real space.
-fn draw_prompts(frame: &mut Frame, area: Rect, items: &[(Option<crate::prompt::Prompt>, u8, u16)]) {
+fn draw_prompts(frame: &mut Frame, app: &App, area: Rect, items: &[(Option<crate::prompt::Prompt>, u8, u16)]) {
     use ratatui::widgets::Widget;
     if area.width == 0 {
         return;
@@ -515,6 +531,18 @@ fn draw_prompts(frame: &mut Frame, area: Rect, items: &[(Option<crate::prompt::P
             1 => area.x + (area.width - w) / 2,
             _ => area.x + area.width - w,
         };
+        // what a click on this prompt copies: the branch, the remote, the directory
+        let mut at = x;
+        for seg in text {
+            let sw = Line::from(seg.text.clone()).width() as u16;
+            if let Some(value) = copy_value(app, seg) {
+                let visible = sw.min((x + w).saturating_sub(at));
+                if visible > 0 {
+                    app.copyable.borrow_mut().push((Rect::new(at, y, visible, 1), value));
+                }
+            }
+            at = at.saturating_add(sw);
+        }
         let tmp = Rect::new(x, y, w, 1);
         let mut buf = ratatui::buffer::Buffer::empty(tmp);
         line.render(tmp, &mut buf);
@@ -577,7 +605,7 @@ fn draw_command_right(frame: &mut Frame, app: &App, area: Rect, line_top: bool, 
         frame.render_widget(Paragraph::new(Span::styled(label, style)), at);
         return;
     }
-    draw_prompts(frame, room, &[(prompt, 2, y)]);
+    draw_prompts(frame, app, room, &[(prompt, 2, y)]);
 }
 
 fn render_bar_body(frame: &mut Frame, app: &App, area: Rect, comp_area: Rect) {

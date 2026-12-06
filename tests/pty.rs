@@ -880,3 +880,24 @@ fn holding_the_drag_under_the_output_scrolls_down() {
     let got = copied(&s).expect("nothing was copied");
     assert!(got.lines().last().unwrap().starts_with("L12") || got.contains("L120"), "{:?}", got.lines().last());
 }
+
+#[test]
+fn a_click_on_the_directory_in_the_bar_copies_it_and_the_middle_button_pastes_it() {
+    let s = Session::start("sel-token", "bar_above_left = \"DIR:\\w\"\n[system]\nselection = 1\n", &[], &[]);
+    wait_ready(&s);
+    std::thread::sleep(Duration::from_millis(500));
+    // the row above the bar, at the left (it is not repainted: nothing in it changes)
+    let (row, col) = (25, 1);
+    s.clear();
+    // the directory (shown as ~) comes after "DIR:"
+    s.send(&press(col + 4, row));
+    s.send(&release(col + 4, row));
+    assert!(s.wait_for("Copied", Duration::from_secs(10)), "{:?}", s.text());
+    let got = copied(&s).expect("nothing was copied");
+    assert!(got.starts_with('/'), "{got:?}");
+    // the middle button puts it on the line
+    s.clear();
+    s.send(b"\x1b[<1;10;5M\x1b[<1;10;5m");
+    std::thread::sleep(Duration::from_millis(600));
+    assert!(s.text().contains(&got), "{:?}", s.text());
+}

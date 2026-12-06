@@ -201,14 +201,20 @@ pub fn copy_sequence(text: &str) -> Option<Vec<u8>> {
 
 /// Does this terminal take a copy through OSC 52 without being asked to? Only the ones known to
 /// by default are named: others either ignore it (so the user would think the text was copied) or
-/// need a setting (tmux's `set-clipboard on`, iTerm2's "applications may access the clipboard").
+/// need a setting (iTerm2's "applications may access the clipboard"). Inside tmux it depends on
+/// its `set-clipboard` option (asked as "@tmux set-clipboard"): `on` passes the copy on.
 /// `selection = 1` in the configuration says they do.
 pub fn osc52_supported(env: &dyn Fn(&str) -> Option<String>) -> bool {
     let has = |k: &str| env(k).is_some_and(|v| !v.is_empty());
     let term = env("TERM").unwrap_or_default();
     let program = env("TERM_PROGRAM").unwrap_or_default();
-    // a multiplexer in between decides for itself
-    if has("TMUX") || has("STY") || term.starts_with("screen") || term.starts_with("tmux") {
+    // tmux takes the copy and passes it on to the terminal around it only when told to
+    // (`set -g set-clipboard on`; its default, `external`, ignores what programs ask for)
+    if has("TMUX") {
+        return env("@tmux set-clipboard").is_some_and(|v| v.trim() == "on");
+    }
+    // other multiplexers in between decide for themselves
+    if has("STY") || term.starts_with("screen") || term.starts_with("tmux") {
         return false;
     }
     term.contains("kitty")
@@ -359,7 +365,10 @@ mod tests {
         assert!(!osc52_supported(&env(&[("TERM", "xterm-256color")])));
         assert!(!osc52_supported(&env(&[("TERM", "xterm-256color"), ("TERM_PROGRAM", "iTerm.app")])));
         assert!(!osc52_supported(&env(&[("TERM", "xterm-256color"), ("VTE_VERSION", "7600")])));
+        // inside tmux: when it is told to pass the copy on, else not
         assert!(!osc52_supported(&env(&[("TERM", "xterm-kitty"), ("TMUX", "/tmp/tmux-1000/default,1,0")])));
+        assert!(!osc52_supported(&env(&[("TERM", "tmux-256color"), ("TMUX", "/tmp/tmux-1000/default,1,0"), ("@tmux set-clipboard", "external")])));
+        assert!(osc52_supported(&env(&[("TERM", "tmux-256color"), ("TMUX", "/tmp/tmux-1000/default,1,0"), ("@tmux set-clipboard", "on")])));
         assert!(!osc52_supported(&env(&[("TERM", "tmux-256color")])));
         assert!(!osc52_supported(&env(&[])));
     }

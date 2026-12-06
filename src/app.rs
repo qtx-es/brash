@@ -112,6 +112,11 @@ pub struct App {
     /// What the region last painted (only the rows that change are sent again), and the output
     /// row its top row showed. `None` when something else may have drawn there since.
     pub painted: Option<ratatui::buffer::Buffer>,
+    /// Where the bar's prompts show something that a click copies (branch, remote, directory):
+    /// the cells, and the text. Filled when the bar is drawn.
+    pub copyable: std::cell::RefCell<Vec<(ratatui::layout::Rect, String)>>,
+    /// The last text brash copied: what the middle button pastes inside brash.
+    pub last_copied: Option<String>,
     pub top_end: i64,
     /// While dragging: where the mouse is, since when it has been at the edge (which scrolls the
     /// output by itself), and when it last did.
@@ -324,11 +329,21 @@ impl App {
                 && match cfg.selection {
                     crate::config::SelectionMode::On => true,
                     crate::config::SelectionMode::Off => false,
-                    crate::config::SelectionMode::Auto => crate::selection::osc52_supported(&|k| std::env::var(k).ok()),
+                    crate::config::SelectionMode::Auto => crate::selection::osc52_supported(&|k| match k {
+                        // (only asked inside tmux: what it is told to do with a copy)
+                        "@tmux set-clipboard" => std::process::Command::new("tmux")
+                            .args(["show-options", "-gv", "set-clipboard"])
+                            .output()
+                            .ok()
+                            .and_then(|o| String::from_utf8(o.stdout).ok()),
+                        _ => std::env::var(k).ok(),
+                    }),
                 },
             selection: None,
             selecting: false,
             painted: None,
+            copyable: Default::default(),
+            last_copied: None,
             top_end: 0,
             drag_at: None,
             edge_since: None,

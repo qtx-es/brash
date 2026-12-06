@@ -486,8 +486,22 @@ fn handle_mouse(terminal: &mut Term, app: &mut App, m: crossterm::event::MouseEv
     let hint = "Hold Shift to select text";
     match m.kind {
         MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => scroll_output(terminal, app, wheel_delta(&m).unwrap_or(0))?,
+        MouseEventKind::Down(MouseButton::Middle) if app.own_selection && app.last_copied.is_some() && !app.is_running() => {
+            // what brash copied last (the terminal's primary selection is not readable from here)
+            snap_to_live(terminal, app)?;
+            if let Some(text) = app.last_copied.clone() {
+                app.handle_paste(&text);
+            }
+        }
         MouseEventKind::Down(MouseButton::Middle | MouseButton::Right) => {
             app.show_select_hint("Hold Shift for the terminal's mouse");
+        }
+        MouseEventKind::Down(MouseButton::Left) if m.row >= avail && app.own_selection => {
+            let hit = app.copyable.borrow().iter().find(|(r, _)| m.column >= r.x && m.column < r.x + r.width && m.row == r.y).map(|(_, t)| t.clone());
+            if let Some(text) = hit {
+                let what = text.clone();
+                copy_text(app, text, &format!("Copied {what}"));
+            }
         }
         MouseEventKind::Down(MouseButton::Left) if m.row < avail => {
             let count = app.clicks.press(std::time::Instant::now(), m.column, m.row);
@@ -645,19 +659,26 @@ fn snap_selection(terminal: &mut Term, app: &mut App) -> io::Result<()> {
 
 /// Put what is selected in the clipboard (through the terminal), and say so.
 fn copy_selection(app: &mut App, cols: u16) {
-    use std::io::Write;
     let Some(sel) = app.selection else { return };
     let text = selection::extract(&app.history, cols, &sel);
     if text.trim().is_empty() {
         return;
     }
+    let n = text.chars().count();
+    copy_text(app, text, &format!("Copied {n} character{}", if n == 1 { "" } else { "s" }));
+}
+
+/// Send `text` to the clipboard (and the primary selection) through the terminal, keep it for the
+/// middle button inside brash, and say `done`.
+fn copy_text(app: &mut App, text: String, done: &str) {
+    use std::io::Write;
     match selection::copy_sequence(&text) {
         Some(seq) => {
             let mut out = io::stdout();
             let _ = out.write_all(&seq);
             let _ = out.flush();
-            let n = text.chars().count();
-            app.show_toast(format!("Copied {n} character{}", if n == 1 { "" } else { "s" }));
+            app.last_copied = Some(text);
+            app.show_toast(done.to_string());
         }
         None => app.show_toast(format!("Too much to copy ({} KB)", text.len() / 1000)),
     }
