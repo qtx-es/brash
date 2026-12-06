@@ -1,0 +1,30 @@
+name: Audit
+
+# Known vulnerabilities in the dependencies (RustSec), when they change and once a week: an
+# advisory can appear for a version that has not changed.
+
+on:
+  push:
+    branches: [main]
+    paths: [Cargo.toml, Cargo.lock]
+  pull_request:
+    paths: [Cargo.toml, Cargo.lock]
+  schedule:
+    - cron: "17 5 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    name: cargo audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      - name: Audit Cargo.lock
+        run: |
+          cargo install cargo-audit --locked
+          cargo audit
