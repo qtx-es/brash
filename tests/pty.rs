@@ -1,0 +1,153 @@
+//! brash on a real pseudo-terminal: what is typed, what the programs print, what stays alive.
+//! The terminal side answers the cursor-position query (`ESC [ 6 n`) that brash makes at start.
+
+use portable_pty::{native_pty_system, CommandBuilder, PtySize};
+use std::io::{Read, Write};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+pub struct Session {
+    out: Arc<Mutex<Vec<u8>>>,
+    writer: Arc<Mutex<Box<dyn Write + Send>>>,
+    pub pid: Option<u32>,
+    pub home: PathBuf,
+    child: Box<dyn portable_pty::Child + Send + Sync>,
+    _master: Box<dyn portable_pty::MasterPty + Send>,
+}
+
+fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
+    hay.windows(needle.len()).position(|w| w == needle)
+}
+
+impl Session {
+    /// brash with a configuration of its own (no banner), a home of its own, and `args`.
+    pub fn start(tag: &str, conf: &str, args: &[&str], envs: &[(&str, &str)]) -> Session {
+        let home = std::env::temp_dir().join(format!("brash-pty-{}-{}", tag, std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(home.join("cfg/brash")).unwrap();
+        std::fs::write(home.join("cfg/brash/brash.conf"), format!("[style]\nshow_banner = 0\n{}", conf)).unwrap();
+
+        let pair = native_pty_system()
+            .openpty(PtySize { rows: 30, cols: 100, pixel_width: 0, pixel_height: 0 })
+            .unwrap();
+        let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_brash"));
+        cmd.args(args);
+        cmd.env_clear();
+        cmd.env("PATH", std::env::var("PATH").unwrap());
+        cmd.env("HOME", &home);
+        cmd.env("XDG_CONFIG_HOME", home.join("cfg"));
+        cmd.env("SHELL", "/bin/sh");
+        cmd.env("TERM", "xterm-256color");
+        for (k, v) in envs {
+            cmd.env(k, v);
+        }
+        cmd.cwd(&home);
+        let child = pair.slave.spawn_command(cmd).unwrap();
+        drop(pair.slave);
+        let mut reader = pair.master.try_clone_reader().unwrap();
+        let writer: Arc<Mutex<Box<dyn Write + Send>>> = Arc::new(Mutex::new(pair.master.take_writer().unwrap()));
+        let out = Arc::new(Mutex::new(Vec::new()));
+        let (o, w) = (out.clone(), writer.clone());
+        std::thread::spawn(move || {
+            let mut buf = [0u8; 65536];
+            let mut answered = 0;
+            loop {
+                match reader.read(&mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => {
+                        let mut o = o.lock().unwrap();
+                        o.extend_from_slice(&buf[..n]);
+                        // the terminal's side: tell where the cursor is, once per question
+                        let asked = o.windows(4).filter(|w| *w == b"\x1b[6n").count();
+                        while answered < asked {
+                            let _ = w.lock().unwrap().write_all(b"\x1b[28;1R");
+                            answered += 1;
+                        }
+                        // keep the tail only: tests look at what arrived lately
+                        if o.len() > 1 << 20 {
+                            let cut = o.len() - (1 << 19);
+                            o.drain(..cut);
+                            answered = o.windows(4).filter(|w| *w == b"\x1b[6n").count();
+                        }
+                    }
+                }
+            }
+        });
+        let pid = child.process_id();
+        Session { out, writer, pid, home, child, _master: pair.master }
+    }
+
+    pub fn send(&self, bytes: &[u8]) {
+        let mut w = self.writer.lock().unwrap();
+        w.write_all(bytes).unwrap();
+        w.flush().unwrap();
+    }
+
+    /// Wait until `needle` has been printed (after the first `skip` bytes seen so far).
+    pub fn wait_for(&self, needle: &str, timeout: Duration) -> bool {
+        let start = Instant::now();
+        loop {
+            if find(&self.out.lock().unwrap(), needle.as_bytes()).is_some() {
+                return true;
+            }
+            if start.elapsed() > timeout {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    pub fn clear(&self) {
+        self.out.lock().unwrap().clear();
+    }
+
+    pub fn alive(&mut self) -> bool {
+        matches!(self.child.try_wait(), Ok(None))
+    }
+
+    /// Resident memory of brash, in KiB (Linux only).
+    pub fn rss_kib(&self) -> Option<u64> {
+        let status = std::fs::read_to_string(format!("/proc/{}/status", self.pid?)).ok()?;
+        status.lines().find_map(|l| l.strip_prefix("VmRSS:"))?.split_whitespace().next()?.parse().ok()
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = std::fs::remove_dir_all(&self.home);
+    }
+}
+
+fn wait_ready(s: &Session) {
+    // the first command also tells the bar is up: it prints what the shell computes
+    s.send(b"echo READY$((20+22))\r");
+    assert!(s.wait_for("READY42", Duration::from_secs(20)), "brash did not start");
+    s.clear();
+}
+
+#[test]
+fn a_flood_of_output_does_not_eat_the_memory_and_ctrl_c_is_heard() {
+    let mut s = Session::start("flood", "", &[], &[]);
+    wait_ready(&s);
+    s.send(b"yes\r");
+    std::thread::sleep(Duration::from_secs(4));
+    if let Some(kib) = s.rss_kib() {
+        // it was over 10 GiB after 25 s with an unbounded queue
+        assert!(kib < 1_000_000, "brash holds {} MiB after 4 s of `yes`", kib / 1024);
+    }
+    s.send(b"\x03"); // Ctrl+C
+    s.clear();
+    // the bar answers again: a command typed now runs
+    let mut ok = false;
+    for _ in 0..40 {
+        s.send(b"echo ALIVE$((1+1))\r");
+        if s.wait_for("ALIVE2", Duration::from_millis(500)) {
+            ok = true;
+            break;
+        }
+    }
+    assert!(ok, "brash did not come back after Ctrl+C");
+    assert!(s.alive());
+}

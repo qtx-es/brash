@@ -1,7 +1,7 @@
 use portable_pty::{native_pty_system, CommandBuilder, PtySize};
 use std::io::Read;
 use std::process::{Command, Stdio};
-use std::sync::mpsc::Sender;
+use std::sync::mpsc::SyncSender;
 
 use crate::app::BrashEvent;
 
@@ -213,7 +213,7 @@ pub fn spawn_command(
     cwd: &str,
     cols: u16,
     rows: u16,
-    tx: Sender<BrashEvent>,
+    tx: SyncSender<BrashEvent>,
 ) -> Result<PtyHandle, Box<dyn std::error::Error>> {
     let pty_system = native_pty_system();
     let pair = pty_system.openpty(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 })?;

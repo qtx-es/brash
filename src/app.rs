@@ -1,4 +1,4 @@
-use std::sync::mpsc::Sender;
+use std::sync::mpsc::SyncSender;
 use std::time::Instant;
 
 use ratatui::text::Line;
@@ -148,7 +148,7 @@ pub struct App {
     pub spinner_frame: usize,
     pub last_spinner_tick: Instant,
 
-    event_tx: Sender<BrashEvent>,
+    event_tx: SyncSender<BrashEvent>,
 }
 
 const SPINNER_FRAMES: &[&str] = &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
@@ -252,7 +252,7 @@ impl App {
         }
     }
 
-    pub fn new(term_cols: u16, term_rows: u16, tx: Sender<BrashEvent>) -> Self {
+    pub fn new(term_cols: u16, term_rows: u16, tx: SyncSender<BrashEvent>) -> Self {
         let cwd = std::env::current_dir()
             .map(|p| p.to_string_lossy().to_string())
             .unwrap_or_else(|_| ".".to_string());

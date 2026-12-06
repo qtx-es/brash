@@ -90,6 +90,13 @@ fn resize_view(terminal: &mut Term, want: u16, fill_row: &mut Option<u16>) -> io
 
 const MAX_HISTORY: usize = 20_000;
 
+/// Chunks (up to 4 KiB each) that may wait between the thread reading a program's output and
+/// the main loop.
+const PTY_QUEUE: usize = 16;
+/// The most the main loop works on a program's output before looking at the keyboard again, so
+/// Ctrl+C is heard however fast the output comes.
+const PTY_SLICE: Duration = Duration::from_millis(8);
+
 /// Write queued lines above the live viewport (they become real scrollback).
 ///
 /// `fill_row` is `Some(row)` while the area above the bar is still empty (after a
@@ -489,7 +496,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let (cols, rows) = crossterm::terminal::size()?;
 
-    let (pty_tx, pty_rx) = mpsc::channel::<BrashEvent>();
+    // Bounded: when the screen cannot keep up with a program (`yes`, `cat big.log`) the reader
+    // thread waits, the pseudo-terminal fills and the program is slowed down. An unbounded
+    // queue grew by gigabytes in seconds.
+    let (pty_tx, pty_rx) = mpsc::sync_channel::<BrashEvent>(PTY_QUEUE);
     let mut app = App::new(cols, rows, pty_tx);
     let mut terminal = make_terminal()?;
 
@@ -525,6 +535,21 @@ fn leave(terminal: &mut Term, app: &mut App, fill_row: &mut Option<u16>) -> io::
     // the last row of the live area is the (empty) completions row
     execute!(io::stdout(), cursor::MoveTo(0, area.y + area.height - 1), cursor::Show)?;
     Ok(())
+}
+
+/// Hand the queued events to `f`, for at most `budget`. True if some were left (then the caller
+/// should look at the keyboard and come back, not wait).
+fn drain_events<T>(rx: &mpsc::Receiver<T>, budget: Duration, mut f: impl FnMut(T)) -> bool {
+    let start = std::time::Instant::now();
+    loop {
+        match rx.try_recv() {
+            Ok(ev) => f(ev),
+            Err(_) => return false,
+        }
+        if start.elapsed() >= budget {
+            return true;
+        }
+    }
 }
 
 fn run_loop(
@@ -615,14 +640,11 @@ fn run_loop(
             last_sig = None; // force a redraw once the program is done
         }
 
-        // Drain PTY events (non-blocking)
-        loop {
-            match pty_rx.try_recv() {
-                Ok(BrashEvent::PtyOutput(data)) => app.on_pty_output(data),
-                Ok(BrashEvent::PtyExit(code)) => app.on_pty_exit(code),
-                _ => break,
-            }
-        }
+        // Drain PTY events (non-blocking, and for a limited time: see PTY_SLICE)
+        let backlog = drain_events(pty_rx, PTY_SLICE, |ev| match ev {
+            BrashEvent::PtyOutput(data) => app.on_pty_output(data),
+            BrashEvent::PtyExit(code) => app.on_pty_exit(code),
+        });
 
         // Full-screen program detected: hand the terminal over, relay its raw output
         if app.relay.starting {
@@ -671,7 +693,8 @@ fn run_loop(
         }
 
         // Poll for crossterm events (timeout drives spinner refresh; short while relaying)
-        let poll_ms = if app.relay.active { 5 } else { 50 };
+        // no waiting when there is more output to show: that is what slows a fast program down
+        let poll_ms = if backlog { 0 } else if app.relay.active { 5 } else { 50 };
         if event::poll(Duration::from_millis(poll_ms))? {
             match event::read()? {
                 Event::Key(k) => {
@@ -703,4 +726,35 @@ fn run_loop(
 
     leave(terminal, app, &mut fill_row)?;
     Ok(app.quit.unwrap_or(0))
+}
+
+#[cfg(test)]
+mod drain_tests {
+    use super::*;
+
+    #[test]
+    fn a_flood_is_taken_in_slices() {
+        let (tx, rx) = mpsc::channel();
+        for i in 0..100_000 {
+            tx.send(i).unwrap();
+        }
+        let mut seen = 0usize;
+        // each event takes a little time, so the budget runs out long before the queue does
+        let more = drain_events(&rx, Duration::from_millis(5), |_| {
+            seen += 1;
+            std::thread::sleep(Duration::from_micros(50));
+        });
+        assert!(more, "the queue was not empty");
+        assert!(seen > 0 && seen < 100_000, "{seen}");
+        // and the rest is still there for the next turn
+        let mut rest = 0usize;
+        while drain_events(&rx, Duration::from_secs(5), |_| rest += 1) {}
+        assert_eq!(seen + rest, 100_000);
+    }
+
+    #[test]
+    fn an_idle_queue_says_so() {
+        let (_tx, rx) = mpsc::channel::<u8>();
+        assert!(!drain_events(&rx, Duration::from_millis(5), |_| panic!("nothing was sent")));
+    }
 }
