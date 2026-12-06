@@ -103,3 +103,7 @@ put them in any prompt and use a Nerd Font in your terminal.
 tokens, the `command_history` / `command_result` lines, the logo and its animations, themes
 (including writing your own), custom segments, key bindings, command-line options and
 troubleshooting.
+
+## License
+
+[MIT](LICENSE).
