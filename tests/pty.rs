@@ -799,19 +799,13 @@ fn oldest_line_shown(conf: &str, lines: u32) -> u32 {
     s.clear();
     // every notch is 3 rows: far more than there are lines
     // (in small batches: a long burst of input stalls this test terminal, not brash's use)
-    for _ in 0..(lines as usize / 3 / 300 + 1) {
+    for _ in 0..(lines as usize / 2 / 300 + 1) {
         s.send(&WHEEL_UP.repeat(300));
         std::thread::sleep(Duration::from_millis(30));
     }
     std::thread::sleep(Duration::from_secs(4));
-    // one more full paint of the top: down a notch and up again
-    s.clear();
-    s.send(WHEEL_DOWN);
-    std::thread::sleep(Duration::from_millis(300));
-    s.clear();
-    s.send(WHEEL_UP);
-    std::thread::sleep(Duration::from_millis(500));
     let text = s.text();
+
     let numbers = regex::Regex::new(r"Z(\d+)").unwrap();
     // every line the region showed while going up: the smallest is the oldest there is
     numbers.captures_iter(&text).filter_map(|c| c[1].parse::<u32>().ok()).min().expect("no output line shown")
@@ -843,4 +837,46 @@ fn what_is_copied_is_what_was_under_the_drag_without_scrolling_first() {
     assert!(s.wait_for("Copied", Duration::from_secs(10)), "{:?}", s.text());
     let got = copied(&s).expect("nothing was copied");
     assert_eq!(got, "BRA", "{got:?}");
+}
+
+#[test]
+fn holding_the_drag_at_the_edge_scrolls_by_itself_and_the_selection_follows() {
+    let s = Session::start("sel-auto", "[system]\nselection = 1\n", &[], &[]);
+    wait_ready(&s);
+    s.send(b"seq -f 'L%g' 1 120\r");
+    assert!(s.wait_for("L120", Duration::from_secs(10)));
+    std::thread::sleep(Duration::from_millis(600));
+    redraw_region(&s);
+    let (row, col) = where_is(&s, "L118").expect("L118 was not drawn");
+    s.clear();
+    s.send(&press(col, row));
+    s.send(&drag(col, row - 3));
+    // up to the top row, and the mouse stays there, without a single movement
+    s.send(&drag(col, 1));
+    std::thread::sleep(Duration::from_millis(2500));
+    s.send(&release(col, 1));
+    assert!(s.wait_for("Copied", Duration::from_secs(10)), "{:?}", s.text());
+    let got = copied(&s).expect("nothing was copied");
+    assert!(got.contains("L1\nL2\nL3\n"), "it did not go up to the start: {got:?}");
+    assert!(got.contains("L117\n"), "{got:?}");
+}
+
+#[test]
+fn holding_the_drag_under_the_output_scrolls_down() {
+    let s = Session::start("sel-auto-down", "[system]\nselection = 1\n", &[], &[]);
+    wait_ready(&s);
+    s.send(b"seq -f 'L%g' 1 120\r");
+    assert!(s.wait_for("L120", Duration::from_secs(10)));
+    std::thread::sleep(Duration::from_millis(600));
+    s.send(&WHEEL_UP.repeat(10)); // 30 rows up
+    std::thread::sleep(Duration::from_millis(500));
+    let (row, col) = where_is(&s, "L9").or_else(|| where_is(&s, "L8")).expect("nothing drawn");
+    s.clear();
+    s.send(&press(col, row));
+    s.send(&drag(col, 29)); // into the bar
+    std::thread::sleep(Duration::from_millis(2500));
+    s.send(&release(col, 29));
+    assert!(s.wait_for("Copied", Duration::from_secs(10)), "{:?}", s.text());
+    let got = copied(&s).expect("nothing was copied");
+    assert!(got.lines().last().unwrap().starts_with("L12") || got.contains("L120"), "{:?}", got.lines().last());
 }

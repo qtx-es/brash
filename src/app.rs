@@ -109,6 +109,15 @@ pub struct App {
     /// What is selected now (in output rows, see `selection`), and whether the button is down.
     pub selection: Option<crate::selection::Selection>,
     pub selecting: bool,
+    /// What the region last painted (only the rows that change are sent again), and the output
+    /// row its top row showed. `None` when something else may have drawn there since.
+    pub painted: Option<ratatui::buffer::Buffer>,
+    pub top_end: i64,
+    /// While dragging: where the mouse is, since when it has been at the edge (which scrolls the
+    /// output by itself), and when it last did.
+    pub drag_at: Option<(u16, u16)>,
+    pub edge_since: Option<Instant>,
+    pub edge_last: Instant,
     pub clicks: crate::selection::Clicks,
     /// A short message for the row under the bar, until the time it carries.
     toast: Option<(String, Instant)>,
@@ -319,6 +328,11 @@ impl App {
                 },
             selection: None,
             selecting: false,
+            painted: None,
+            top_end: 0,
+            drag_at: None,
+            edge_since: None,
+            edge_last: Instant::now(),
             clicks: Default::default(),
             toast: None,
             last_hint: None,

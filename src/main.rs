@@ -242,6 +242,7 @@ fn write_scrollback(
         return Ok(());
     }
     let lines = std::mem::take(&mut app.scrollback);
+    app.painted = None; // the screen is written to here
     app.history.extend(lines.iter().cloned());
     if app.history.len() > app.config.scrollback_lines {
         let extra = app.history.len() - app.config.scrollback_lines;
@@ -400,20 +401,44 @@ fn region(app: &App, cols: u16, avail: u16, offset: usize) -> Region {
     Region { buf, offset, total, top_end }
 }
 
+/// Put a region on the screen: the rows above the bar, and only the cells that differ from what
+/// was painted last (a drag or the wheel changes a few of them; sending all is what made it slow).
+fn paint(terminal: &mut Term, app: &mut App, reg: Region) -> io::Result<usize> {
+    let Region { buf, offset, top_end, .. } = reg;
+    {
+        let changed: Vec<(u16, u16, &ratatui::buffer::Cell)> = match app.painted.as_ref() {
+            // (a row that differs is sent whole: a few rows, and the terminal gets the text as text)
+            Some(prev) if prev.area == buf.area => {
+                let rows: std::collections::HashSet<u16> = prev.diff(&buf).into_iter().map(|(_, y, _)| y).collect();
+                buf.content().iter().enumerate().filter_map(|(i, c)| {
+                    let (x, y) = buf.pos_of(i);
+                    rows.contains(&y).then_some((x, y, c))
+                }).collect()
+            }
+            _ => buf.content().iter().enumerate().map(|(i, c)| {
+                let (x, y) = buf.pos_of(i);
+                (x, y, c)
+            }).collect(),
+        };
+        if !changed.is_empty() {
+            execute!(io::stdout(), crossterm::terminal::BeginSynchronizedUpdate)?;
+            terminal.backend_mut().draw(changed.into_iter())?;
+            Backend::flush(terminal.backend_mut())?;
+            execute!(io::stdout(), crossterm::terminal::EndSynchronizedUpdate)?;
+        }
+    }
+    app.top_end = top_end;
+    app.painted = Some(buf);
+    Ok(offset)
+}
+
 /// Show the output `offset` rows up (`fixed_bar`): only the rows above the bar are painted, the
 /// bar and the rows around it stay as they are. Returns the offset that could be shown.
-fn draw_region(terminal: &mut Term, app: &App, offset: usize) -> io::Result<usize> {
+fn draw_region(terminal: &mut Term, app: &mut App, offset: usize) -> io::Result<usize> {
     let cols = terminal.size()?.width.max(1);
     let avail = terminal.get_frame().area().y;
-    let Region { buf, offset: shown, .. } = region(app, cols, avail, offset);
-    execute!(io::stdout(), crossterm::terminal::BeginSynchronizedUpdate)?;
-    terminal.backend_mut().draw(buf.content().iter().enumerate().map(|(i, c)| {
-        let (x, y) = buf.pos_of(i);
-        (x, y, c)
-    }))?;
-    Backend::flush(terminal.backend_mut())?;
-    execute!(io::stdout(), crossterm::terminal::EndSynchronizedUpdate)?;
-    Ok(shown)
+    let reg = region(app, cols, avail, offset);
+    paint(terminal, app, reg)
 }
 
 /// Scroll the output by `delta` rows (positive: towards older lines).
@@ -432,8 +457,10 @@ fn snap_to_live(terminal: &mut Term, app: &mut App) -> io::Result<()> {
     // (what was selected goes with it: typing, or a new command, is the end of that)
     let had_selection = app.selection.take().is_some();
     app.selecting = false;
+    app.drag_at = None;
     if app.scroll_off > 0 || had_selection {
         app.scroll_off = 0;
+        app.painted = None; // (what is on screen may be the live output, not a painted region)
         draw_region(terminal, app, 0)?;
     }
     Ok(())
@@ -471,6 +498,7 @@ fn handle_mouse(terminal: &mut Term, app: &mut App, m: crossterm::event::MouseEv
                 return Ok(());
             }
             let reg = region(app, cols, avail, app.scroll_off);
+            app.top_end = reg.top_end;
             let row = reg.top_end - m.row as i64;
             if row < 0 {
                 // below the last line of a short output: nothing there
@@ -485,7 +513,7 @@ fn handle_mouse(terminal: &mut Term, app: &mut App, m: crossterm::event::MouseEv
                     app.selecting = true;
                     app.selection = Some(Selection { anchor: Pos { row, col: col as u16 }, head: Pos { row, col: col as u16 } });
                     if had {
-                        draw_region(terminal, app, app.scroll_off)?;
+                        { let off = app.scroll_off; draw_region(terminal, app, off)?; };
                     }
                 }
                 _ => {
@@ -497,7 +525,7 @@ fn handle_mouse(terminal: &mut Term, app: &mut App, m: crossterm::event::MouseEv
                     };
                     app.selecting = false;
                     app.selection = Some(Selection { anchor: Pos { row, col: a as u16 }, head: Pos { row, col: b as u16 } });
-                    draw_region(terminal, app, app.scroll_off)?;
+                    { let off = app.scroll_off; draw_region(terminal, app, off)?; };
                     copy_selection(app, cols);
                 }
             }
@@ -510,21 +538,16 @@ fn handle_mouse(terminal: &mut Term, app: &mut App, m: crossterm::event::MouseEv
             if !app.selecting || avail == 0 {
                 return Ok(());
             }
-            // the mouse may leave the region: the nearest row of it
-            let y = m.row.min(avail - 1);
-            let reg = region(app, cols, avail, app.scroll_off);
-            let row = (reg.top_end - y as i64).max(0);
-            let col = if m.row >= avail { cols - 1 } else { m.column.min(cols - 1) };
-            if let Some(sel) = app.selection.as_mut() {
-                let head = Pos { row, col };
-                if sel.head != head {
-                    sel.head = head;
-                    draw_region(terminal, app, app.scroll_off)?;
-                }
+            app.drag_at = Some((m.column, m.row));
+            if edge_distance(m.row, avail) == 0 {
+                app.edge_since = None;
             }
+            move_head(terminal, app, m.column, m.row)?;
         }
         MouseEventKind::Up(MouseButton::Left) if app.selecting => {
             app.selecting = false;
+            app.drag_at = None;
+            app.edge_since = None;
             match app.selection {
                 Some(sel) if sel.anchor != sel.head => copy_selection(app, cols),
                 // a click that went nowhere: nothing is selected
@@ -536,11 +559,86 @@ fn handle_mouse(terminal: &mut Term, app: &mut App, m: crossterm::event::MouseEv
     Ok(())
 }
 
+/// How far past the edge of the output the mouse is while dragging: positive above it (row 0, the
+/// way up), negative under it (in the bar or below: the way down), 0 inside.
+fn edge_distance(row: u16, avail: u16) -> i64 {
+    if avail == 0 {
+        0
+    } else if row == 0 {
+        1
+    } else if row >= avail {
+        -((row - avail) as i64 + 1)
+    } else {
+        0
+    }
+}
+
+/// The selection's moving end goes to where the mouse is (the nearest cell of the output) and the
+/// change is painted.
+fn move_head(terminal: &mut Term, app: &mut App, col: u16, row: u16) -> io::Result<()> {
+    let (cols, avail) = (terminal.size()?.width.max(1), terminal.get_frame().area().y);
+    if avail == 0 {
+        return Ok(());
+    }
+    let y = row.min(avail - 1);
+    let head = selection::Pos {
+        row: (app.top_end - y as i64).max(0),
+        col: if row >= avail { cols - 1 } else { col.min(cols - 1) },
+    };
+    let Some(sel) = app.selection.as_mut() else { return Ok(()) };
+    if sel.head != head {
+        sel.head = head;
+        let reg = region(app, cols, avail, app.scroll_off);
+        paint(terminal, app, reg)?;
+    }
+    Ok(())
+}
+
+/// While the button is down with the mouse at the edge of the output, the output scrolls by itself
+/// (faster the longer it stays, and the farther down it is), the selection following. The terminal
+/// reports nothing while the mouse is still, so this runs from the main loop. True while it applies.
+fn autoscroll(terminal: &mut Term, app: &mut App) -> io::Result<bool> {
+    const EVERY: Duration = Duration::from_millis(35);
+    let Some((col, row)) = app.drag_at.filter(|_| app.selecting) else { return Ok(false) };
+    let (cols, avail) = (terminal.size()?.width.max(1), terminal.get_frame().area().y);
+    let dist = edge_distance(row, avail);
+    if dist == 0 {
+        app.edge_since = None;
+        return Ok(false);
+    }
+    let now = std::time::Instant::now();
+    let since = *app.edge_since.get_or_insert(now);
+    if now.duration_since(app.edge_last) < EVERY {
+        return Ok(true);
+    }
+    app.edge_last = now;
+    let ramp = (now.duration_since(since).as_millis() / 300).min(5) as i64;
+    let step = if dist > 0 { 1 + ramp } else { dist.abs().min(6) + ramp };
+    let want = (app.scroll_off as i64 + if dist > 0 { step } else { -step }).max(0) as usize;
+    if want == app.scroll_off {
+        return Ok(true);
+    }
+    let next = region(app, cols, avail, want);
+    if next.offset == app.scroll_off {
+        return Ok(true); // as far as the output goes
+    }
+    app.scroll_off = next.offset;
+    let y = row.min(avail - 1);
+    let head = selection::Pos { row: (next.top_end - y as i64).max(0), col: if row >= avail { cols - 1 } else { col.min(cols - 1) } };
+    if let Some(sel) = app.selection.as_mut() {
+        sel.head = head;
+    }
+    let reg = region(app, cols, avail, app.scroll_off);
+    paint(terminal, app, reg)?;
+    Ok(true)
+}
+
 /// Forget the selection (and repaint without it).
 fn snap_selection(terminal: &mut Term, app: &mut App) -> io::Result<()> {
     app.selecting = false;
+    app.drag_at = None;
     if app.selection.take().is_some() {
-        draw_region(terminal, app, app.scroll_off)?;
+        { let off = app.scroll_off; draw_region(terminal, app, off)?; };
     }
     Ok(())
 }
@@ -1021,7 +1119,10 @@ fn run_loop(
 
         // Poll for crossterm events (timeout drives spinner refresh; short while relaying)
         // no waiting when there is more output to show: that is what slows a fast program down
-        let poll_ms = if backlog { 0 } else if app.relay.active { 5 } else { 50 };
+        let mut poll_ms = if backlog { 0 } else if app.relay.active { 5 } else { 50 };
+        if !app.relay.active && app.config.fixed_bar && autoscroll(terminal, app)? {
+            poll_ms = poll_ms.min(10);
+        }
         if app.relay.active && app.pty_handle.is_some() {
             // A full-screen program talks to the terminal itself: it asks questions (what are
             // you, what color is the background, which keyboard protocol) and the terminal
@@ -1048,7 +1149,22 @@ fn run_loop(
             // (a burst of wheel events is one scroll: the screen is painted once, not once each)
             let mut next = Some(event::read()?);
             while let Some(event) = next.take() {
+            let is_mouse = matches!(event, Event::Mouse(_));
             match event {
+                Event::Mouse(m) if app.config.fixed_bar && !app.relay.active && app.selecting && matches!(m.kind, crossterm::event::MouseEventKind::Drag(crossterm::event::MouseButton::Left)) => {
+                    // (a drag reports every cell the mouse crosses: only where it got to counts)
+                    let mut last = m;
+                    while event::poll(Duration::ZERO)? {
+                        match event::read()? {
+                            Event::Mouse(m2) if matches!(m2.kind, crossterm::event::MouseEventKind::Drag(crossterm::event::MouseButton::Left)) => last = m2,
+                            other => {
+                                next = Some(other);
+                                break;
+                            }
+                        }
+                    }
+                    handle_mouse(terminal, app, last)?;
+                }
                 Event::Mouse(m) if app.config.fixed_bar && !app.relay.active && wheel_delta(&m).is_some() => {
                     let mut delta = wheel_delta(&m).unwrap_or(0);
                     while event::poll(Duration::ZERO)? {
@@ -1094,6 +1210,9 @@ fn run_loop(
                     pending_resize = Some(std::time::Instant::now());
                 }
                 _ => {}
+            }
+            if !is_mouse {
+                app.painted = None; // something else may have drawn on the screen
             }
             }
         }
