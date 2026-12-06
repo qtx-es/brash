@@ -189,13 +189,14 @@ pub fn base64(data: &[u8]) -> String {
     out
 }
 
-/// What to write to the terminal for it to put `text` in the clipboard (OSC 52); `None` if it is too
+/// What to write to the terminal for it to put `text` in the clipboard (Ctrl+V) and in the primary
+/// selection (middle click) too (OSC 52, `cp`); `None` if it is too
 /// long to be sent.
 pub fn copy_sequence(text: &str) -> Option<Vec<u8>> {
     if text.len() > MAX_COPY {
         return None;
     }
-    Some(format!("\x1b]52;c;{}\x07", base64(text.as_bytes())).into_bytes())
+    Some(format!("\x1b]52;cp;{}\x07", base64(text.as_bytes())).into_bytes())
 }
 
 /// Does this terminal take a copy through OSC 52 without being asked to? Only the ones known to
@@ -250,7 +251,7 @@ mod tests {
 
     #[test]
     fn the_copy_is_one_osc_52() {
-        assert_eq!(copy_sequence("hi").unwrap(), b"\x1b]52;c;aGk=\x07");
+        assert_eq!(copy_sequence("hi").unwrap(), b"\x1b]52;cp;aGk=\x07");
         assert!(copy_sequence(&"x".repeat(MAX_COPY + 1)).is_none());
         assert!(copy_sequence(&"x".repeat(MAX_COPY)).is_some());
     }

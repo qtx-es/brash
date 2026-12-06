@@ -602,7 +602,7 @@ fn shift_page_up_and_down_scroll_like_the_wheel() {
 fn copied(s: &Session) -> Option<String> {
     use std::io::Write;
     let text = s.text();
-    let start = text.rfind("\x1b]52;c;")? + "\x1b]52;c;".len();
+    let start = text.rfind("\x1b]52;cp;")? + "\x1b]52;cp;".len();
     let end = start + text[start..].find('\x07')?;
     let mut child = std::process::Command::new("base64")
         .arg("-d")

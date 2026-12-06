@@ -419,7 +419,7 @@ shrinks again when you delete text.
 
   | You do | What happens |
   |---|---|
-  | Drag | the text is marked and, on release, **copied to the clipboard** (`Copied N characters` appears under the bar) |
+  | Drag | the text is marked and, on release, **copied to the clipboard** (and to the primary selection, for the middle click) (`Copied N characters` appears under the bar) |
   | Double click | the word under the pointer is copied |
   | Triple click | the row is copied |
   | Drag, with the wheel turned meanwhile | the selection goes on through what is off screen |
