@@ -144,7 +144,7 @@ fn complete_first_token(word: &str, cwd: &str) -> Vec<String> {
     let mut matches: HashSet<String> = HashSet::new();
 
     {
-        let guard = cache().lock().unwrap();
+        let guard = cache().lock().unwrap_or_else(|e| e.into_inner());
         if let Some(cmds) = guard.as_ref() {
             for cmd in cmds {
                 if cmd.starts_with(word) {

@@ -47,7 +47,7 @@ static PRIVATE: Mutex<Option<(Instant, String)>> = Mutex::new(None);
 /// Private IP, or "" if there is none. Cached for a few seconds (prompts are redrawn
 /// all the time).
 pub fn private_ip() -> String {
-    let mut g = PRIVATE.lock().unwrap();
+    let mut g = PRIVATE.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((t, v)) = g.as_ref() {
         if t.elapsed() < Duration::from_secs(5) {
             return v.clone();
@@ -108,7 +108,7 @@ static PUBLIC: Mutex<Public> = Mutex::new(Public { value: None, at: None, fetchi
 /// in the background the first time it is asked for, and again after 10 minutes (1 minute
 /// after a failure); nothing is contacted unless a prompt or banner uses it.
 pub fn public_ip() -> String {
-    let mut g = PUBLIC.lock().unwrap();
+    let mut g = PUBLIC.lock().unwrap_or_else(|e| e.into_inner());
     let max_age = if g.value.is_some() { FRESH } else { RETRY };
     let stale = g.at.is_none_or(|t| t.elapsed() > max_age);
     // `cargo test` must never reach the internet
@@ -116,7 +116,7 @@ pub fn public_ip() -> String {
         g.fetching = true;
         std::thread::spawn(|| {
             let found = fetch_public_ip();
-            let mut g = PUBLIC.lock().unwrap();
+            let mut g = PUBLIC.lock().unwrap_or_else(|e| e.into_inner());
             if found.is_some() {
                 g.value = found;
             } // on failure keep the old value
@@ -133,7 +133,7 @@ pub fn wait_public_ip(max: Duration) -> String {
     loop {
         let v = public_ip();
         let done = {
-            let g = PUBLIC.lock().unwrap();
+            let g = PUBLIC.lock().unwrap_or_else(|e| e.into_inner());
             g.value.is_some() || (!g.fetching && g.at.is_some())
         };
         if done || start.elapsed() >= max {

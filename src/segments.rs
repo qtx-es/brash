@@ -41,7 +41,7 @@ static REGISTRY: Mutex<Registry> = Mutex::new(Registry { entries: Vec::new(), tt
 
 /// Define the segments (name, command) from `[segments]`. Call once at startup.
 pub fn init(defs: &[(String, String)], ttl_secs: Option<u64>) {
-    let mut r = REGISTRY.lock().unwrap();
+    let mut r = REGISTRY.lock().unwrap_or_else(|e| e.into_inner());
     r.ttl = Duration::from_secs(ttl_secs.unwrap_or(DEFAULT_TTL).clamp(1, 3600));
     r.entries = defs
         .iter()
@@ -92,13 +92,13 @@ pub fn run(command: &str, cwd: &str, timeout: Duration) -> Option<String> {
 
 /// Names of the defined segments.
 pub fn names() -> Vec<String> {
-    REGISTRY.lock().unwrap().entries.iter().map(|e| e.name.clone()).collect()
+    REGISTRY.lock().unwrap_or_else(|e| e.into_inner()).entries.iter().map(|e| e.name.clone()).collect()
 }
 
 /// The last result of segment `name` (empty if unknown, failed, or not computed yet). Starts
 /// a refresh in the background when the result is old or was computed in another directory.
 pub fn value(name: &str, cwd: &str) -> String {
-    let mut r = REGISTRY.lock().unwrap();
+    let mut r = REGISTRY.lock().unwrap_or_else(|e| e.into_inner());
     let ttl = r.ttl;
     let Some(e) = r.entries.iter_mut().find(|e| e.name == name) else { return String::new() };
     let stale = e.at.is_none_or(|t| t.elapsed() > ttl) || e.cwd != cwd;
@@ -108,7 +108,7 @@ pub fn value(name: &str, cwd: &str) -> String {
         let (name, command, cwd) = (e.name.clone(), e.command.clone(), cwd.to_string());
         std::thread::spawn(move || {
             let found = run(&command, &cwd, TIMEOUT);
-            let mut r = REGISTRY.lock().unwrap();
+            let mut r = REGISTRY.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(e) = r.entries.iter_mut().find(|e| e.name == name) {
                 e.value = found.unwrap_or_default();
                 e.cwd = cwd;
@@ -128,7 +128,7 @@ pub fn wait_all(max: Duration, cwd: &str) {
         value(&n, cwd);
     }
     while start.elapsed() < max {
-        let pending = REGISTRY.lock().unwrap().entries.iter().any(|e| e.at.is_none());
+        let pending = REGISTRY.lock().unwrap_or_else(|e| e.into_inner()).entries.iter().any(|e| e.at.is_none());
         if !pending {
             return;
         }

@@ -202,7 +202,7 @@ impl App {
             return;
         }
         let line: String = self.input_chars.iter().collect();
-        let mut st = self.preview.lock().unwrap();
+        let mut st = self.preview.lock().unwrap_or_else(|e| e.into_inner());
         if st.busy || (st.line == line && st.cwd == self.cwd) {
             return;
         }
@@ -212,7 +212,7 @@ impl App {
         let history: Vec<String> = self.cmd_history.iter().rev().take(1000).rev().cloned().collect();
         std::thread::spawn(move || {
             let rest = preview_rest(&chars, chars.len(), &cwd, &history);
-            let mut st = slot.lock().unwrap();
+            let mut st = slot.lock().unwrap_or_else(|e| e.into_inner());
             *st = PreviewState { line: chars.iter().collect(), cwd, rest, busy: false };
         });
     }
@@ -244,7 +244,7 @@ impl App {
             return String::new();
         }
         let line: String = self.input_chars.iter().collect();
-        let st = self.preview.lock().unwrap();
+        let st = self.preview.lock().unwrap_or_else(|e| e.into_inner());
         if st.cwd != self.cwd {
             return String::new();
         }
@@ -337,12 +337,12 @@ impl App {
     }
 
     pub fn git_state(&self) -> GitState {
-        self.git_info.lock().unwrap().state
+        self.git_info.lock().unwrap_or_else(|e| e.into_inner()).state
     }
 
     /// What is known about the repository (a snapshot; it is refreshed in the background).
     pub fn git_info(&self) -> GitInfo {
-        self.git_info.lock().unwrap().clone()
+        self.git_info.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     /// Recompute the repository information in the background (the latest request wins);
@@ -353,7 +353,7 @@ impl App {
         std::thread::spawn(move || {
             let info = crate::git::gather(&cwd);
             if gens.load(Ordering::SeqCst) == gen {
-                *slot.lock().unwrap() = info;
+                *slot.lock().unwrap_or_else(|e| e.into_inner()) = info;
             }
         });
     }
@@ -442,7 +442,7 @@ impl App {
             self.prev_cwd = Some(std::mem::take(&mut self.cwd));
         }
         self.git_branch = get_git_branch(&new_cwd);
-        *self.git_info.lock().unwrap() = GitInfo::default();
+        *self.git_info.lock().unwrap_or_else(|e| e.into_inner()) = GitInfo::default();
         self.cwd = new_cwd;
         self.refresh_git_state();
     }

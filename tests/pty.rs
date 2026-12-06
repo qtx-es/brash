@@ -23,6 +23,11 @@ fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
 impl Session {
     /// brash with a configuration of its own (no banner), a home of its own, and `args`.
     pub fn start(tag: &str, conf: &str, args: &[&str], envs: &[(&str, &str)]) -> Session {
+        Session::start_with(tag, conf, args, envs, true)
+    }
+
+    /// `answer_cursor`: whether this terminal tells where the cursor is when asked.
+    pub fn start_with(tag: &str, conf: &str, args: &[&str], envs: &[(&str, &str)], answer_cursor: bool) -> Session {
         let home = std::env::temp_dir().join(format!("brash-pty-{}-{}", tag, std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
         std::fs::create_dir_all(home.join("cfg/brash")).unwrap();
@@ -59,7 +64,7 @@ impl Session {
                     Ok(n) => {
                         // the terminal's side: tell where the cursor is, once per question
                         tail.extend_from_slice(&buf[..n]);
-                        let asked = tail.windows(4).filter(|w| *w == b"\x1b[6n").count();
+                        let asked = if answer_cursor { tail.windows(4).filter(|w| *w == b"\x1b[6n").count() } else { 0 };
                         for _ in 0..asked {
                             let _ = w.lock().unwrap().write_all(b"\x1b[28;1R");
                         }
@@ -115,6 +120,20 @@ impl Session {
 
     pub fn clear(&self) {
         self.out.lock().unwrap().clear();
+    }
+
+    /// Wait for brash to end and give its exit status.
+    pub fn exit_code(&mut self, timeout: Duration) -> Option<u32> {
+        let start = Instant::now();
+        loop {
+            if let Ok(Some(status)) = self.child.try_wait() {
+                return Some(status.exit_code());
+            }
+            if start.elapsed() > timeout {
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
     }
 
     pub fn alive(&mut self) -> bool {
@@ -222,4 +241,51 @@ fn control_characters_in_the_output_never_reach_the_terminal() {
         assert!(!shown.contains(c), "{c:?} reached the terminal: {shown:?}");
     }
     assert!(shown.contains("P2Q2") && shown.contains("P3Q3"), "{shown:?}");
+}
+
+/// A "shell" that says it ran, to see that brash handed over to it.
+fn marker_shell(dir: &std::path::Path) -> String {
+    use std::os::unix::fs::PermissionsExt;
+    let p = dir.join("fallback-shell");
+    std::fs::write(&p, "#!/bin/sh\necho FALLBACK_SHELL_RAN BRASH=$BRASH\n").unwrap();
+    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+    p.to_string_lossy().to_string()
+}
+
+fn scratch(tag: &str) -> std::path::PathBuf {
+    let d = std::env::temp_dir().join(format!("brash-pty-fb-{}-{}", tag, std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+#[test]
+fn a_terminal_that_does_not_answer_gets_the_shell_not_a_dead_session() {
+    let d = scratch("cpr");
+    let shell = marker_shell(&d);
+    let s = Session::start_with("cpr", "", &[], &[("SHELL", &shell)], false);
+    assert!(s.wait_for("FALLBACK_SHELL_RAN BRASH=1", Duration::from_secs(30)), "{:?}", s.text());
+    let t = s.text();
+    assert!(t.contains("brash: the terminal does not answer"), "{t:?}");
+    assert!(t.contains("\x1b[?2004l"), "the terminal was not given back: {t:?}"); // bracketed paste off
+}
+
+#[test]
+fn an_internal_error_gives_the_terminal_back_and_starts_the_shell() {
+    let d = scratch("panic");
+    let shell = marker_shell(&d);
+    let s = Session::start("panic", "", &[], &[("SHELL", &shell), ("BRASH_TEST_PANIC", "1")]);
+    assert!(s.wait_for("FALLBACK_SHELL_RAN BRASH=1", Duration::from_secs(30)), "{:?}", s.text());
+    let t = s.text();
+    assert!(t.contains("brash: internal error") && t.contains("BRASH_TEST_PANIC"), "{t:?}");
+    assert!(t.contains("\x1b[?2004l") && t.contains("\x1b[?25h"), "{t:?}");
+}
+
+#[test]
+fn without_any_shell_to_hand_over_to_it_ends_with_its_own_status() {
+    let d = scratch("noshell");
+    let mut s = Session::start("noshell", "", &[], &[("SHELL", "/no/such/shell"), ("BRASH_TEST_PANIC", "1")]);
+    assert_eq!(s.exit_code(Duration::from_secs(30)), Some(70), "{:?}", s.text());
+    assert!(s.text().contains("cannot run /no/such/shell"));
+    drop(d);
 }

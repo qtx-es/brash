@@ -492,20 +492,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         cli::import_login_environment();
     }
     // everything brash starts (the shell, the programs, other shells) can tell it is inside brash
+    // (and a shell it hands over to will not start brash again from its startup file)
     std::env::set_var("BRASH", "1");
-    enable_raw_mode()?;
+    install_panic_hook();
+    if let Err(e) = enable_raw_mode() {
+        fallback_to_shell(&format!("this terminal cannot be used: {e}"));
+    }
     // pasted text arrives as one event (`Event::Paste`), never as keys: a pasted newline must not
     // run what came before it
     execute!(io::stdout(), event::EnableBracketedPaste).ok();
 
-    let (cols, rows) = crossterm::terminal::size()?;
+    let (cols, rows) = crossterm::terminal::size().unwrap_or_else(|e| fallback_to_shell(&format!("the size of the terminal is unknown: {e}")));
 
     // Bounded: when the screen cannot keep up with a program (`yes`, `cat big.log`) the reader
     // thread waits, the pseudo-terminal fills and the program is slowed down. An unbounded
     // queue grew by gigabytes in seconds.
     let (pty_tx, pty_rx) = mpsc::sync_channel::<BrashEvent>(PTY_QUEUE);
     let mut app = App::new(cols, rows, pty_tx);
-    let mut terminal = make_terminal()?;
+    // asks the terminal where the cursor is: one that does not answer (some multiplexers and
+    // consoles) makes this fail after a couple of seconds
+    let mut terminal = make_terminal().unwrap_or_else(|e| fallback_to_shell(&format!("the terminal does not answer where the cursor is: {e}")));
 
     let result = run_loop(&mut terminal, &mut app, &pty_rx);
 
@@ -521,11 +527,47 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             Ok(())
         }
-        Err(e) => {
-            println!();
-            Err(e)
-        }
+        Err(e) => fallback_to_shell(&format!("{e}")),
     }
+}
+
+/// Exit status when brash itself could not go on (and could not hand over to a shell either).
+const EXIT_INTERNAL: i32 = 70;
+
+/// Give the terminal back as it was before brash: out of raw mode, modes switched off, cursor shown.
+fn restore_terminal() {
+    use std::io::Write;
+    let mut out = io::stdout();
+    let _ = out.write_all(b"\x1b[0m\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?2004l\x1b[?1l\x1b>\x1b[?25h");
+    let _ = out.flush();
+    disable_raw_mode().ok();
+}
+
+/// brash cannot go on (the terminal does not work with it, or it hit an internal error): put
+/// the terminal back and become the user's shell, so a session started by brash, as by the line
+/// the installer adds to a startup file, is not lost. Does not return.
+fn fallback_to_shell(why: &str) -> ! {
+    use std::os::unix::process::CommandExt;
+    restore_terminal();
+    let shell = executor::shell();
+    eprintln!("\nbrash: {why}\nbrash: starting {shell} instead");
+    let err = std::process::Command::new(&shell).exec();
+    eprintln!("brash: cannot run {shell}: {err}");
+    std::process::exit(EXIT_INTERNAL);
+}
+
+/// A panic in brash's own thread hands over to the shell (see `fallback_to_shell`). One in a helper
+/// thread (git, the preview, a segment) only loses what that thread was doing: it must not paint
+/// over the screen, so it is silent unless `BRASH_DEBUG` is set.
+fn install_panic_hook() {
+    std::panic::set_hook(Box::new(|info| {
+        if std::thread::current().name() == Some("main") {
+            fallback_to_shell(&format!("internal error: {info}"));
+        }
+        if std::env::var_os("BRASH_DEBUG").is_some() {
+            eprintln!("brash: a helper thread failed: {info}");
+        }
+    }));
 }
 
 /// Leave the bar on screen as it is and put the cursor on the row right below it (under
@@ -567,6 +609,10 @@ fn run_loop(
     let mut pending_resize: Option<std::time::Instant> = None;
     let mut relay_top: u16 = 0; // where the bar was when a full-screen program took over
     let mut relay_resized = false;
+    // (debug builds only) lets the tests see what happens when brash fails
+    if cfg!(debug_assertions) && std::env::var_os("BRASH_TEST_PANIC").is_some() {
+        panic!("BRASH_TEST_PANIC");
+    }
     loop {
         // Handle pending passthrough before drawing
         if let Some(p) = app.pending_passthrough.take() {

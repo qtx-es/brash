@@ -144,6 +144,14 @@ you run inside it) can tell it is inside brash.
 
 ### Start brash automatically and leave with it
 
+The lines the installer adds run `exec brash`, so brash takes the place of your shell. To make
+sure that never costs you the session, **if brash cannot go on it starts your shell instead**: when
+the terminal does not tell where the cursor is (some multiplexers and consoles), when it cannot be
+used in raw mode, or after an internal error (a panic). It gives the terminal back as it was,
+says why on the screen, and runs `$SHELL` (that shell does not start brash again: `BRASH=1` is
+set). Only if that shell cannot run either does brash end, with exit status 70. Nothing needs to be
+added to the startup file for this.
+
 The installer offers to do this for you, for the shells it finds:
 
 | Shell | File it edits |

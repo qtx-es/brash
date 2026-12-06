@@ -96,7 +96,7 @@ static BATTERY: Mutex<Option<(Instant, Option<Battery>)>> = Mutex::new(None);
 
 /// The battery, cached for a few seconds (the prompt is drawn all the time).
 pub fn battery() -> Option<Battery> {
-    let mut g = BATTERY.lock().unwrap();
+    let mut g = BATTERY.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((t, b)) = g.as_ref() {
         if t.elapsed() < Duration::from_secs(5) {
             return b.clone();
@@ -194,7 +194,7 @@ static CPU: Mutex<CpuState> = Mutex::new(CpuState { prev: None, percent: None })
 pub fn cpu_usage() -> String {
     let Ok(text) = std::fs::read_to_string("/proc/stat") else { return String::new() };
     let Some(now) = parse_cpu_stat(&text) else { return String::new() };
-    let mut st = CPU.lock().unwrap();
+    let mut st = CPU.lock().unwrap_or_else(|e| e.into_inner());
     match st.prev {
         None => {
             st.prev = Some((now, Instant::now()));
