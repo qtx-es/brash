@@ -42,12 +42,62 @@ fn collect_path_commands() -> Vec<String> {
     v
 }
 
+/// Where the word under the cursor starts: after the last space that is not escaped (`a\ b`) and
+/// not inside quotes (`"a b`).
 pub fn get_word_boundary(chars: &[char], cursor: usize) -> usize {
-    let mut i = cursor;
-    while i > 0 && chars[i - 1] != ' ' {
-        i -= 1;
+    let mut start = 0;
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    for (i, &c) in chars[..cursor.min(chars.len())].iter().enumerate() {
+        if escaped {
+            escaped = false;
+        } else if c == '\\' && quote != Some('\'') {
+            escaped = true;
+        } else if let Some(q) = quote {
+            if c == q {
+                quote = None;
+            }
+        } else if c == '\'' || c == '"' {
+            quote = Some(c);
+        } else if c == ' ' || c == '\t' {
+            start = i + 1;
+        }
     }
-    i
+    start
+}
+
+/// The word as the program will see it (quotes and backslashes taken out), and the quote it is
+/// still inside, if any.
+fn unquote(raw: &str) -> (String, Option<char>) {
+    let (mut out, mut quote, mut escaped) = (String::new(), None::<char>, false);
+    for c in raw.chars() {
+        if escaped {
+            out.push(c);
+            escaped = false;
+        } else if c == '\\' && quote != Some('\'') {
+            escaped = true;
+        } else if let Some(q) = quote {
+            if c == q { quote = None } else { out.push(c) }
+        } else if c == '\'' || c == '"' {
+            quote = Some(c);
+        } else {
+            out.push(c);
+        }
+    }
+    (out, quote)
+}
+
+/// A file name written so the shell reads it back as the same name.
+fn escape_name(name: &str) -> String {
+    let mut out = String::new();
+    for (i, c) in name.chars().enumerate() {
+        let special = " \t\n\\'\"`$&;|<>()*?[]{}!".contains(c) || (i == 0 && (c == '#' || c == '~'));
+        if special {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
 }
 
 pub fn common_prefix(strings: &[String]) -> String {
@@ -76,19 +126,38 @@ pub fn complete(chars: &[char], cursor: usize, cwd: &str) -> Vec<String> {
             }
         }
     }
-    let tokens: Vec<&str> = input.split_whitespace().collect();
-    let is_first = tokens.len() <= 1 && !input.ends_with(' ');
-    let word = if input.ends_with(' ') {
-        "".to_string()
-    } else {
-        tokens.last().copied().unwrap_or("").to_string()
-    };
+    let start = get_word_boundary(chars, cursor);
+    let is_first = input[..input.char_indices().nth(start).map_or(input.len(), |(i, _)| i)].trim().is_empty();
+    let raw: String = chars[start..cursor].iter().collect();
+    let (word, quote) = unquote(&raw);
 
-    if is_first {
-        complete_first_token(&word, cwd)
-    } else {
-        complete_file_path(&word, cwd, false)
+    let found = if is_first { complete_first_token(&word, cwd) } else { complete_file_path(&word, cwd, false) };
+    // each candidate replaces the word as typed: quoted the way it was begun, or with backslashes
+    found
+        .into_iter()
+        .map(|f| match quote {
+            Some(q) => format!("{q}{f}"),
+            None => escape_path(&f),
+        })
+        .collect()
+}
+
+/// A path written so the shell reads it back as the same path (a leading `~/` is kept: it is the
+/// shell that turns it into the home directory).
+fn escape_path(path: &str) -> String {
+    let (head, rest) = match path.strip_prefix("~/") {
+        Some(r) => ("~/", r),
+        None => ("", path),
+    };
+    let mut out = head.to_string();
+    // the name of each part: a `#` or `~` is only special at the start of a word
+    let mut first = head.is_empty();
+    for part in rest.split_inclusive('/') {
+        let escaped = escape_name(part);
+        out.push_str(&if first { escaped } else { escaped.replacen("\\#", "#", 1).replacen("\\~", "~", 1) });
+        first = false;
     }
+    out
 }
 
 fn is_fish(shell: &str) -> bool {
@@ -181,68 +250,55 @@ fn complete_first_token(word: &str, cwd: &str) -> Vec<String> {
 }
 
 fn complete_file_path(word: &str, cwd: &str, executable_only: bool) -> Vec<String> {
-    let home = dirs::home_dir()
-        .map(|p| p.to_string_lossy().to_string())
-        .unwrap_or_default();
+    let home = dirs::home_dir().map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
 
-    let expanded = if word == "~" {
-        home.clone()
-    } else if let Some(rest) = word.strip_prefix("~/") {
+    // what is typed up to the last `/` stays as it is in what is offered (`~/`, `./`, `../`)
+    let (typed_dir, base_part) = match word.rfind('/') {
+        Some(i) => (&word[..=i], &word[i + 1..]),
+        None => ("", word),
+    };
+    let dir_part = if word == "~" {
+        format!("{}/", home)
+    } else if let Some(rest) = typed_dir.strip_prefix("~/") {
         format!("{}/{}", home, rest)
     } else {
-        word.to_string()
+        typed_dir.to_string()
     };
+    // `~` alone is a directory to complete into
+    if word == "~" {
+        return vec!["~/".to_string()];
+    }
 
-    let has_slash = expanded.contains('/');
-
-    let (dir_part, base_part) = if has_slash {
-        let p = Path::new(&expanded);
-        let dir = p.parent().map(|d| d.to_string_lossy().to_string()).unwrap_or_else(|| ".".to_string());
-        let base = p.file_name().map(|b| b.to_string_lossy().to_string()).unwrap_or_default();
-        (dir, base)
-    } else {
-        (".".to_string(), expanded.clone())
-    };
-
-    let resolved_dir: PathBuf = if Path::new(&dir_part).is_absolute() {
+    let resolved_dir: PathBuf = if dir_part.is_empty() {
+        PathBuf::from(cwd)
+    } else if Path::new(&dir_part).is_absolute() {
         PathBuf::from(&dir_part)
     } else {
         Path::new(cwd).join(&dir_part)
     };
 
-    let entries = match fs::read_dir(&resolved_dir) {
-        Ok(e) => e,
-        Err(_) => return vec![],
-    };
+    let Ok(entries) = fs::read_dir(&resolved_dir) else { return vec![] };
 
     let mut matches = Vec::new();
-
     for entry in entries.flatten() {
         let name = entry.file_name();
         let name_s = name.to_string_lossy();
 
-        if !name_s.starts_with(base_part.as_str()) {
+        if !name_s.starts_with(base_part) {
             continue;
         }
-
-        if let Ok(meta) = entry.metadata() {
-            let is_dir = meta.is_dir();
-            if executable_only && !is_dir && meta.permissions().mode() & 0o111 == 0 {
-                continue;
-            }
-
-            let prefix = if has_slash {
-                let p = Path::new(&expanded);
-                match p.parent() {
-                    Some(parent) => format!("{}/", parent.display()),
-                    None => String::new(),
-                }
-            } else {
-                String::new()
-            };
-
-            matches.push(format!("{}{}{}", prefix, name_s, if is_dir { "/" } else { "" }));
+        // hidden files are offered only to whoever started typing a dot
+        if name_s.starts_with('.') && !base_part.starts_with('.') {
+            continue;
         }
+        // metadata follows links: a link to a directory is a directory; a broken one is a file
+        let meta = entry.metadata().ok().and_then(|m| if m.file_type().is_symlink() { fs::metadata(entry.path()).ok().or(Some(m)) } else { Some(m) });
+        let Some(meta) = meta else { continue };
+        let is_dir = meta.is_dir();
+        if executable_only && !is_dir && meta.permissions().mode() & 0o111 == 0 {
+            continue;
+        }
+        matches.push(format!("{}{}{}", typed_dir, name_s, if is_dir { "/" } else { "" }));
     }
 
     matches.sort();
@@ -266,5 +322,105 @@ mod fish_tests {
         assert!(is_fish("fish"));
         assert!(!is_fish("/bin/bash"));
         assert!(!is_fish("/opt/fisher/zsh"));
+    }
+}
+
+#[cfg(test)]
+mod path_tests {
+    use super::*;
+
+    fn tree(tag: &str) -> (PathBuf, String) {
+        let d = std::env::temp_dir().join(format!("brash-compl-{}-{}", tag, std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(d.join("dir with space")).unwrap();
+        fs::create_dir_all(d.join("src")).unwrap();
+        for f in ["my file.txt", "my other.txt", "plain.txt", ".hidden", ".hid2", "it's.txt", "a$b", "#hash", "src/main.rs"] {
+            fs::write(d.join(f), "x").unwrap();
+        }
+        let cwd = d.to_string_lossy().to_string();
+        (d, cwd)
+    }
+    fn at(line: &str, cwd: &str) -> Vec<String> {
+        let chars: Vec<char> = line.chars().collect();
+        complete(&chars, chars.len(), cwd)
+    }
+
+    #[test]
+    fn the_word_starts_after_an_unescaped_unquoted_space() {
+        let b = |s: &str| get_word_boundary(&s.chars().collect::<Vec<_>>(), s.chars().count());
+        assert_eq!(b("ls fo"), 3);
+        assert_eq!(b("ls "), 3);
+        assert_eq!(b("ls my\\ fi"), 3);
+        assert_eq!(b("ls \"my fi"), 3);
+        assert_eq!(b("ls 'my fi"), 3);
+        assert_eq!(b("ls \"a b\" c"), 9);
+        assert_eq!(b("é ñ"), 2);
+    }
+
+    #[test]
+    fn names_with_spaces_and_symbols_come_back_escaped() {
+        let (d, cwd) = tree("t1");
+        assert_eq!(at("cat my", &cwd), vec!["my\\ file.txt", "my\\ other.txt"]);
+        assert_eq!(at("cat my\\ f", &cwd), vec!["my\\ file.txt"]);
+        assert_eq!(at("cat it", &cwd), vec!["it\\'s.txt"]);
+        assert_eq!(at("cat a", &cwd), vec!["a\\$b"]);
+        assert_eq!(at("cat #", &cwd), vec!["\\#hash"]);
+        assert_eq!(at("cat dir", &cwd), vec!["dir\\ with\\ space/"]);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn inside_quotes_nothing_is_escaped() {
+        let (d, cwd) = tree("t2");
+        assert_eq!(at("cat \"my f", &cwd), vec!["\"my file.txt"]);
+        assert_eq!(at("cat 'dir w", &cwd), vec!["'dir with space/"]);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn hidden_files_only_for_whoever_types_a_dot() {
+        let (d, cwd) = tree("t3");
+        let all = at("ls ", &cwd);
+        assert!(all.iter().all(|f| !f.starts_with('.')), "{all:?}");
+        assert!(all.contains(&"plain.txt".to_string()));
+        assert_eq!(at("ls .h", &cwd), vec![".hid2", ".hidden"]);
+        assert!(at("ls .", &cwd).contains(&".hidden".to_string()));
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_directory_that_was_typed_is_kept() {
+        let (d, cwd) = tree("t4");
+        assert_eq!(at("cat src/m", &cwd), vec!["src/main.rs"]);
+        assert_eq!(at("cat ./pl", &cwd), vec!["./plain.txt"]);
+        assert!(at("cat ../", &format!("{}/src", cwd)).len() > 3);
+        // an absolute path is not given a second slash
+        assert_eq!(at(&format!("cat {}/sr", cwd), &cwd), vec![format!("{}/src/", cwd)]);
+        assert_eq!(at("cat /us", "/").iter().filter(|f| f.starts_with("//")).count(), 0);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_tilde_stays_a_tilde() {
+        let home = dirs::home_dir().unwrap();
+        let name = fs::read_dir(&home).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string())
+            .find(|n| !n.starts_with('.') && !n.contains([' ', '\'', '"', '$', '#']));
+        let Some(name) = name else { return };
+        let got = at(&format!("ls ~/{}", &name[..1]), "/");
+        assert!(got.iter().all(|g| g.starts_with("~/")), "{got:?}");
+        assert!(got.iter().any(|g| g.trim_end_matches('/') == format!("~/{}", name)), "{got:?}");
+        assert_eq!(at("ls ~", "/"), vec!["~/"]);
+    }
+
+    #[test]
+    fn what_comes_back_is_read_back_by_the_shell_as_the_same_file() {
+        let (d, cwd) = tree("t5");
+        // the proof: ask a real shell to print what each candidate stands for
+        for f in at("cat ", &cwd) {
+            let out = std::process::Command::new("sh").args(["-c", &format!("ls -d {}", f)]).current_dir(&d).output().unwrap();
+            assert!(out.status.success(), "the shell does not find {f:?}");
+            assert_eq!(String::from_utf8_lossy(&out.stdout).trim_end_matches('\n').trim_end_matches('/'), unquote(&f).0.trim_end_matches('/'));
+        }
+        let _ = fs::remove_dir_all(&d);
     }
 }
