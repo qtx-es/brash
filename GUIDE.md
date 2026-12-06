@@ -969,6 +969,25 @@ input = "bright-cyan"     # what you type
 
 A color in the wrong section, an unknown key or an invalid value is reported with its line.
 
+### Commands run with `sudo`
+
+A command that starts with `sudo` stands out: as soon as you type `sudo ` the whole line is
+painted **bright white on a red background**, and the same colors are used for the command in the
+line printed when it runs (`command_history`, the `\c` token). It is the same in every theme.
+Only the word `sudo` at the start counts: `sudoedit x` and `echo sudo ls` are not painted.
+
+Two keys of the `[prompt]` section change it, in a theme file or in `brash.conf`:
+
+```ini
+[prompt]
+sudo    = "#ffffff"        # the text
+sudo_bg = "#b00020"        # the background
+```
+
+* `sudo_bg = "none"` leaves the background alone, so only the text color changes;
+* `sudo = "none"` keeps the usual text color (the `input` / `command` one) and only paints the background;
+* with both set to `"none"` a `sudo` command looks like any other.
+
 ### Key reference
 
 The values shown are those of the `default` theme.
@@ -1035,6 +1054,8 @@ The values shown are those of the `default` theme.
 | `text` | `#ffffff` | the text of a prompt (and of the logo) that is not a token: labels, brackets, spaces ("none": terminal color) |
 | `input` | `#ffffff` | the command you type in the bar (follows text) |
 | `preview` | `#6a8ad1` | the faint rest of the command that Tab would complete, when `command_preview = 1` (follows line) |
+| `sudo` | `bright-white` | the text of a command that starts with `sudo`, as you type it and in the line printed when it runs ("none": the usual color) |
+| `sudo_bg` | `red` | the background of a command that starts with `sudo`, same places ("none": no background) |
 | `command` | `none` | \c  the command in the line printed when it runs ("none": dim) |
 | `mark` | `#7aa2f7` | \m  the ◆ mark (follows accent) |
 | `arrow` | `#7aa2f7` | \M  the ❯ arrow (follows accent) |

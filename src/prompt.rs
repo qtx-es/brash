@@ -175,6 +175,9 @@ pub enum Role {
     Input,
     /// the faint rest of the command that Tab would complete (`preview = 1`)
     Preview,
+    /// a command that starts with `sudo`: its text, and its background (not tokens)
+    Sudo,
+    SudoBg,
     /// `\K`: ✓, or ✗ exit N (true = it worked)
     Result(bool),
     /// `\R` inside `command_result`: how long the command that just ended took
@@ -236,6 +239,8 @@ impl Role {
             Role::CpuUsage => "cpu",
             Role::Input => "input",
             Role::Preview => "preview",
+            Role::Sudo => "sudo",
+            Role::SudoBg => "sudo_bg",
             Role::Result(true) => "result_ok",
             Role::Result(false) => "result_fail",
             Role::ResultTime => "result_time",

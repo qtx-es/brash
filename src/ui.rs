@@ -316,8 +316,36 @@ pub fn role_style(role: crate::prompt::Role) -> Style {
     }
 }
 
+/// Is this a command run with `sudo` (the word, then a space or the end of the line)?
+fn is_sudo(cmd: &str) -> bool {
+    let t = cmd.trim_start();
+    t.strip_prefix("sudo").is_some_and(|r| r.starts_with(char::is_whitespace))
+}
+
+/// `base` with the theme's `sudo` colors (text and background) put on top of it.
+fn sudo_style(base: Style) -> Style {
+    let c = crate::theme::colors();
+    let mut st = base;
+    if let Some(fg) = c.by_key("sudo") {
+        st = st.fg(fg).remove_modifier(Modifier::DIM);
+    }
+    if let Some(bg) = c.by_key("sudo_bg") {
+        st = st.bg(bg);
+    }
+    st
+}
+
 fn prompt_spans(p: &[crate::prompt::Seg]) -> Vec<Span<'static>> {
-    p.iter().map(|s| Span::styled(s.text.clone(), role_style(s.role))).collect()
+    p.iter()
+        .map(|s| {
+            let style = if s.role == crate::prompt::Role::Command && is_sudo(&s.text) {
+                sudo_style(role_style(s.role))
+            } else {
+                role_style(s.role)
+            };
+            Span::styled(s.text.clone(), style)
+        })
+        .collect()
 }
 
 /// The line printed when a command ends (`command_result`). `ctx.last` is that command's result.
@@ -385,6 +413,11 @@ pub fn input_line(app: &App, with_preview: bool) -> Line<'static> {
     let typed = match crate::theme::colors().by_key("input") {
         Some(c) => Style::default().fg(c),
         None => Style::default(),
+    };
+    let typed = if app.search_view().is_none() && is_sudo(&chars.iter().collect::<String>()) {
+        sudo_style(typed)
+    } else {
+        typed
     };
     spans.push(Span::styled(before, typed));
     // the faint rest of the command: it starts under the cursor, which sits on its first letter
@@ -786,5 +819,20 @@ mod ansi_tests {
         assert!(!m("\x1b[4;4:0mx").contains(Modifier::UNDERLINED)); // `4:0`: none
         assert!(m("\x1b[21mx").contains(Modifier::UNDERLINED)); // double underline
         assert!(m("\x1b[mx").is_empty()); // an empty sequence is a reset
+    }
+}
+
+#[cfg(test)]
+mod sudo_tests {
+    use super::is_sudo;
+
+    #[test]
+    fn only_the_sudo_word_counts() {
+        assert!(is_sudo("sudo ls"));
+        assert!(is_sudo("  sudo\tapt update"));
+        assert!(is_sudo("sudo "));
+        assert!(!is_sudo("sudo"));
+        assert!(!is_sudo("sudoedit x"));
+        assert!(!is_sudo("echo sudo ls"));
     }
 }

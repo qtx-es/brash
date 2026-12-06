@@ -237,6 +237,8 @@ pub const KEYS: &[(&str, &str, &str)] = &[
     ("prompt", "text", "the text of a prompt (and of the logo) that is not a token: labels, brackets, spaces (\"none\": terminal color)"),
     ("prompt", "input", "the command you type in the bar (follows text)"),
     ("prompt", "preview", "the faint rest of the command that Tab would complete, when command_preview = 1 (follows line)"),
+    ("prompt", "sudo", "the text of a command that starts with `sudo`, as you type it and in the line printed when it runs (\"none\": the usual color)"),
+    ("prompt", "sudo_bg", "the background of a command that starts with `sudo`, same places (\"none\": no background)"),
     ("prompt", "command", "\\c  the command in the line printed when it runs (\"none\": dim)"),
     ("prompt", "mark", "\\m  the ◆ mark (follows accent)"),
     ("prompt", "arrow", "\\M  the ❯ arrow (follows accent)"),
@@ -261,7 +263,7 @@ pub const KEYS: &[(&str, &str, &str)] = &[
 /// Keys that have their own color only if you set one: otherwise they follow the color of
 /// their group (the second field; "" = no color, the terminal's own). In a theme file
 /// `"none"` or `"inherit"` goes back to that.
-pub const EXT_KEYS: [(&str, &str); 40] = [
+pub const EXT_KEYS: [(&str, &str); 42] = [
     ("host_full", "host"),
     ("version_full", "version"),
     ("history", "number"),
@@ -302,6 +304,8 @@ pub const EXT_KEYS: [(&str, &str); 40] = [
     ("cpu", "warn"),
     ("input", "text"),
     ("preview", "line"),
+    ("sudo", ""),
+    ("sudo_bg", ""),
 ];
 
 /// The `[prompt]` keys: one color per prompt token, in this order.
@@ -409,6 +413,8 @@ fn terminal_def() -> Def {
         ext: [None; EXT_KEYS.len()],
     };
     d.set("text", Spec::Ansi(Color::White)); // bright white
+    d.set("sudo", Spec::Ansi(Color::White)); // bright white on red
+    d.set("sudo_bg", Spec::Ansi(Color::Red));
     d
 }
 
@@ -622,6 +628,9 @@ fn def_from_palette(p: &Palette) -> Def {
     };
     // the literal text of prompts, and what you type, in the theme's own text color
     d.set("text", Spec::Rgb(p[7]));
+    // a command run with sudo: bright white on red, in every theme
+    d.set("sudo", Spec::Ansi(Color::White));
+    d.set("sudo_bg", Spec::Ansi(Color::Red));
     d
 }
 
@@ -1018,12 +1027,41 @@ fn sgr_fg(c: Color) -> String {
     }
 }
 
+/// SGR parameters for a background color.
+fn sgr_bg(c: Color) -> String {
+    let fg = sgr_fg(c);
+    match c {
+        Color::Rgb(..) | Color::Indexed(_) => fg.replacen("38", "48", 1),
+        _ => match fg.parse::<u32>() {
+            Ok(n) if (30..=37).contains(&n) => (n + 10).to_string(),
+            Ok(n) if (90..=97).contains(&n) => (n + 10).to_string(),
+            _ => "49".into(),
+        },
+    }
+}
+
 /// Text in a color (or dim / bold), or as it is when colors are off.
 struct Paint {
     on: bool,
 }
 
 impl Paint {
+    /// Text on a background (and in a foreground color), or as it is when colors are off.
+    fn on_bg(&self, text: &str, fg: Option<Color>, bg: Option<Color>) -> String {
+        let mut codes = Vec::new();
+        if let Some(c) = fg {
+            codes.push(sgr_fg(c));
+        }
+        if let Some(c) = bg {
+            codes.push(sgr_bg(c));
+        }
+        if self.on && !codes.is_empty() {
+            format!("\x1b[{}m{}\x1b[0m", codes.join(";"), text)
+        } else {
+            text.to_string()
+        }
+    }
+
     fn fg(&self, text: &str, c: Option<Color>) -> String {
         match (self.on, c) {
             (true, Some(c)) => format!("\x1b[{}m{}\x1b[0m", sgr_fg(c), text),
@@ -1070,6 +1108,8 @@ const SAMPLES: &[(&str, crate::prompt::Role, &str)] = {
         ("text", Plain, "literal text"),
         ("input", Input, "ls -la"),
         ("preview", Preview, "README.md"),
+        ("sudo", Sudo, "sudo ls"),
+        ("sudo_bg", SudoBg, "sudo ls"),
         ("command", Command, "ls -la"),
         ("mark", Mark, "◆"),
         ("arrow", Arrow, "❯"),
@@ -1173,7 +1213,12 @@ fn render_preview(def: &Def, name: &str, color: bool, true_color: bool, width: u
     let items: Vec<(String, usize)> = SAMPLES
         .iter()
         .map(|(key, role, sample)| {
-            let text = format!("{} {}", p.dim(key), p.fg(sample, c.role(*role)));
+            let shown = match role {
+                Role::Sudo => p.on_bg(sample, c.role(*role), c.by_key("sudo_bg")),
+                Role::SudoBg => p.on_bg(sample, c.by_key("sudo"), c.role(*role)),
+                _ => p.fg(sample, c.role(*role)),
+            };
+            let text = format!("{} {}", p.dim(key), shown);
             (text, key.chars().count() + 1 + sample.chars().count())
         })
         .collect();
@@ -1503,6 +1548,9 @@ mod tests {
         }
         assert!(all.len() >= 27, "{} colors", all.len());
         for (key, rgb) in &all {
+            if matches!(key.as_str(), "sudo" | "sudo_bg") {
+                continue; // bright white on red, outside the night palette on purpose
+            }
             if matches!(key.as_str(), "text" | "input") {
                 assert_eq!(*rgb, 0xffffff, "{key} is bright white in the default theme");
                 continue;
@@ -1590,6 +1638,11 @@ mod tests {
     fn extra_keys_follow_their_group_until_set() {
         let mut d = builtin_def("dracula").unwrap();
         for (key, group) in EXT_KEYS {
+            if matches!(key, "sudo" | "sudo_bg") {
+                // bright white on red in every theme
+                assert_eq!(d.explicit(key), Some(Spec::Ansi(if key == "sudo" { Color::White } else { Color::Red })), "{key}");
+                continue;
+            }
             if key == "text" {
                 // every theme has its own text color
                 assert_eq!(d.explicit(key), Some(Spec::Rgb(0xf8f8f2)), "dracula's text");
