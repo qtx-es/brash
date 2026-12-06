@@ -169,6 +169,9 @@ pub struct Config {
     pub show_banner: bool,
     /// `[system] shell`: the shell every command is handed to (default: `$SHELL`).
     pub shell: Option<String>,
+    /// `[system] fixed_bar = 1`: brash scrolls the output with the mouse wheel itself, and the
+    /// bar (with the rows above and under it) stays where it is.
+    pub fixed_bar: bool,
     /// `[system] history_file`: where the history is kept (default `~/.brash_history`); `Some("")`
     /// keeps none.
     pub history_file: Option<String>,
@@ -221,6 +224,7 @@ impl Default for Config {
             show_banner: true,
             shell: None,
             startup_cmd: None,
+            fixed_bar: false,
             history_file: None,
             history_size: None,
             segments: Vec::new(),
@@ -428,6 +432,10 @@ pub fn parse_full(text: &str) -> (Config, Vec<String>) {
                         cfg.shell = Some(expand_home(&value));
                     }
                 }
+                "fixed_bar" => match parse_bool_opt(&value) {
+                    Some(b) => cfg.fixed_bar = b,
+                    None => warn(format!("fixed_bar must be 0 or 1, not \"{}\"", value)),
+                },
                 "history_file" => {
                     // empty: no history at all
                     cfg.history_file = Some(expand_home(value.trim()));
@@ -444,7 +452,7 @@ pub fn parse_full(text: &str) -> (Config, Vec<String>) {
                 "banner" | "show_banner" | "mode" | "command_preview" | "theme" | "logo_fx" | "logo_fx_ms" | "command_history" => {
                     warn(format!("\"{}\" belongs in [style], not in [system]", key))
                 }
-                _ => warn(format!("unknown key \"{}\" in [system] (the keys are shell, history_file, history_size and cmd)", key)),
+                _ => warn(format!("unknown key \"{}\" in [system] (the keys are shell, fixed_bar, history_file, history_size and cmd)", key)),
             }
             continue;
         }
@@ -787,6 +795,12 @@ mod mode_tests {
         assert_eq!(parse("[system]\ncmd = \"fastfetch --logo none\"").startup_cmd.as_deref(), Some("fastfetch --logo none"));
         assert_eq!(parse("[system]\ncmd = \"\"").startup_cmd, None);
         assert_eq!(parse("").startup_cmd, None);
+        // the bar that stays
+        assert!(parse("[system]\nfixed_bar = 1").fixed_bar);
+        assert!(!parse("[system]\nfixed_bar = 0").fixed_bar);
+        assert!(!parse("").fixed_bar);
+        let (c, w) = parse_full("[system]\nfixed_bar = maybe");
+        assert_eq!((c.fixed_bar, w.len()), (false, 1));
         // the history
         let c = parse("[system]\nhistory_file = \"~/.local/share/brash/history\"\nhistory_size = 500");
         assert_eq!(c.history_size, Some(500));

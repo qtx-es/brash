@@ -318,6 +318,82 @@ fn view_signature(app: &App) -> u64 {
     h.finish()
 }
 
+/// The rows above the bar (`avail` of them, `cols` wide) as the history shows them when the output
+/// is scrolled `offset` rows up from the end. Returns them, the offset actually shown (the first
+/// line of the history is as far as it goes) and how many rows the lines used amount to.
+fn region(app: &App, cols: u16, avail: u16, offset: usize) -> (Buffer, usize, usize) {
+    let height = |l: &ratatui::text::Line<'static>| {
+        Paragraph::new(l.clone()).wrap(Wrap { trim: false }).line_count(cols).max(1)
+    };
+    let want = offset + avail as usize;
+    let (mut total, mut start) = (0usize, app.history.len());
+    while start > 0 && total < want {
+        start -= 1;
+        total += height(&app.history[start]);
+    }
+    // the history ran out before the window was full: it cannot be scrolled that far
+    let offset = if total < want { total.saturating_sub(avail as usize).min(offset) } else { offset };
+    let skip = total.saturating_sub(offset + avail as usize) as u16; // rows of the first line to cut
+    let area = Rect::new(0, 0, cols, avail);
+    let mut buf = Buffer::empty(area);
+    if avail > 0 {
+        Paragraph::new(app.history[start..].to_vec()).wrap(Wrap { trim: false }).scroll((skip, 0)).render(area, &mut buf);
+        if offset > 0 {
+            // where we are, in the corner where it gets in the way least
+            let label = format!(" ↓ {offset} ");
+            let w = label.chars().count() as u16;
+            if w < cols {
+                let style = ratatui::style::Style::default().add_modifier(ratatui::style::Modifier::REVERSED | ratatui::style::Modifier::DIM);
+                buf.set_string(cols - w, avail - 1, label, style);
+            }
+        }
+    }
+    (buf, offset, total)
+}
+
+/// Show the output `offset` rows up (`fixed_bar`): only the rows above the bar are painted, the
+/// bar and the rows around it stay as they are. Returns the offset that could be shown.
+fn draw_region(terminal: &mut Term, app: &App, offset: usize) -> io::Result<usize> {
+    let cols = terminal.size()?.width.max(1);
+    let avail = terminal.get_frame().area().y;
+    let (buf, shown, _) = region(app, cols, avail, offset);
+    execute!(io::stdout(), crossterm::terminal::BeginSynchronizedUpdate)?;
+    terminal.backend_mut().draw(buf.content().iter().enumerate().map(|(i, c)| {
+        let (x, y) = buf.pos_of(i);
+        (x, y, c)
+    }))?;
+    Backend::flush(terminal.backend_mut())?;
+    execute!(io::stdout(), crossterm::terminal::EndSynchronizedUpdate)?;
+    Ok(shown)
+}
+
+/// Scroll the output by `delta` rows (positive: towards older lines).
+fn scroll_output(terminal: &mut Term, app: &mut App, delta: i64) -> io::Result<()> {
+    let want = (app.scroll_off as i64 + delta).max(0) as usize;
+    if want == app.scroll_off {
+        return Ok(());
+    }
+    app.scroll_off = draw_region(terminal, app, want)?;
+    Ok(())
+}
+
+/// Back to the end of the output (what a key press, a new command or a full-screen program needs).
+fn snap_to_live(terminal: &mut Term, app: &mut App) -> io::Result<()> {
+    if app.scroll_off > 0 {
+        app.scroll_off = 0;
+        draw_region(terminal, app, 0)?;
+    }
+    Ok(())
+}
+
+/// The terminal sends the wheel (and clicks) to brash, or leaves them to itself.
+fn mouse_reporting(on: bool) {
+    use std::io::Write;
+    let mut out = io::stdout();
+    let _ = out.write_all(if on { b"\x1b[?1000h\x1b[?1006h" } else { b"\x1b[?1000l\x1b[?1006l" });
+    let _ = out.flush();
+}
+
 /// Repaint the whole visible screen after a resize, from `app.history`.
 ///
 /// The terminal may re-wrap or shift what was on screen in ways we cannot know (the
@@ -331,26 +407,10 @@ fn repaint(terminal: &mut Term, app: &App, fill_row: &mut Option<u16>) -> io::Re
     let want = ui::view_height(app, cols, rows);
     let avail = rows.saturating_sub(want); // rows above the bar
 
-    // take lines from the end of the history until the area above the bar is full
-    let height = |l: &ratatui::text::Line<'static>| {
-        Paragraph::new(l.clone()).wrap(Wrap { trim: false }).line_count(cols) as u16
-    };
-    let mut total: u32 = 0;
-    let mut start = app.history.len();
-    while start > 0 && total < avail as u32 {
-        start -= 1;
-        total += height(&app.history[start]).max(1) as u32;
-    }
-    let skip = total.saturating_sub(avail as u32) as u16; // rows of the first line to cut
+    let (buf, _, total) = region(app, cols, avail, 0);
 
     let mut out = io::stdout();
     if avail > 0 {
-        let area = Rect::new(0, 0, cols, avail);
-        let mut buf = Buffer::empty(area);
-        Paragraph::new(app.history[start..].to_vec())
-            .wrap(Wrap { trim: false })
-            .scroll((skip, 0))
-            .render(area, &mut buf);
         terminal.backend_mut().draw(
             buf.content().iter().enumerate().map(|(i, c)| {
                 let (x, y) = buf.pos_of(i);
@@ -367,7 +427,7 @@ fn repaint(terminal: &mut Term, app: &App, fill_row: &mut Option<u16>) -> io::Re
     )?;
     VIEW_H_NOW.store(want, Ordering::Relaxed);
     *terminal = make_terminal()?;
-    *fill_row = if total < avail as u32 { Some(total as u16) } else { None };
+    *fill_row = if total < avail as usize { Some(total as u16) } else { None };
     Ok(())
 }
 
@@ -509,6 +569,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // queue grew by gigabytes in seconds.
     let (pty_tx, pty_rx) = mpsc::sync_channel::<BrashEvent>(PTY_QUEUE);
     let mut app = App::new(cols, rows, pty_tx);
+    // `fixed_bar`: the wheel is brash's, to scroll the output while the bar stays
+    if app.config.fixed_bar {
+        mouse_reporting(true);
+    }
     // asks the terminal where the cursor is: one that does not answer (some multiplexers and
     // consoles) makes this fail after a couple of seconds
     let mut terminal = make_terminal().unwrap_or_else(|e| fallback_to_shell(&format!("the terminal does not answer where the cursor is: {e}")));
@@ -516,6 +580,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let result = run_loop(&mut terminal, &mut app, &pty_rx);
 
     // Cleanup
+    mouse_reporting(false);
     execute!(io::stdout(), event::DisableBracketedPaste).ok();
     disable_raw_mode().ok();
     execute!(io::stdout(), cursor::Show).ok();
@@ -576,6 +641,7 @@ fn install_panic_hook() {
 fn leave(terminal: &mut Term, app: &mut App, fill_row: &mut Option<u16>) -> io::Result<()> {
     app.completions.clear();
     app.exiting = true;
+    snap_to_live(terminal, app)?;
     flush_scrollback(terminal, app, fill_row)?;
     terminal.draw(|f| ui::render(f, app))?;
     let area = terminal.get_frame().area();
@@ -618,9 +684,14 @@ fn run_loop(
         if let Some(p) = app.pending_passthrough.take() {
             let top = terminal.get_frame().area().y;
             // Wipe the live bar so the program starts on a clean line
+            snap_to_live(terminal, app)?;
             terminal.clear()?;
+            mouse_reporting(false);
             let start = std::time::Instant::now();
             let exit_code = run_passthrough(&p.exec, &p.run_cwd);
+            if app.config.fixed_bar {
+                mouse_reporting(true);
+            }
             let duration_ms = start.elapsed().as_millis();
             // A full-screen program (vim, less...) prints nothing on the main screen: the cursor
             // is where it started (`top`), plus the line break before it and the one after.
@@ -658,12 +729,21 @@ fn run_loop(
             // the bar grows (upwards, at the bottom of the screen) when the command wraps
             let want = ui::view_height(app, app.term_cols, app.term_rows);
             if want != terminal.get_frame().area().height {
+                snap_to_live(terminal, app)?;
                 resize_view(terminal, want, &mut fill_row)?;
                 last_sig = None;
             }
 
-            let had_output = !app.scrollback.is_empty() || app.pending_clear;
-            flush_scrollback(terminal, app, &mut fill_row)?;
+            // `clear` empties the screen: there is nothing to be scrolled back to
+            if app.pending_clear {
+                app.scroll_off = 0;
+            }
+            // while the output is scrolled back, what is new waits (the screen would jump)
+            let scrolled = app.scroll_off > 0;
+            let had_output = !scrolled && (!app.scrollback.is_empty() || app.pending_clear);
+            if !scrolled {
+                flush_scrollback(terminal, app, &mut fill_row)?;
+            }
             // `[system] cmd`: once, right after the logo has been printed
             if let Some(cmd) = app.startup_cmd.take() {
                 app.run_startup_command(cmd);
@@ -700,6 +780,8 @@ fn run_loop(
         // Full-screen program detected: hand the terminal over, relay its raw output
         if app.relay.starting {
             app.relay.starting = false;
+            snap_to_live(terminal, app)?;
+            mouse_reporting(false);
             flush_scrollback(terminal, app, &mut fill_row)?;
             let top = terminal.get_frame().area().y;
             relay_top = top;
@@ -728,6 +810,9 @@ fn run_loop(
             // reset modes a full-screen program may have left on
             out.write_all(b"\x1b[0m\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?2004h\x1b[?1l\x1b>\x1b[?25h")?;
             out.flush()?;
+            if app.config.fixed_bar {
+                mouse_reporting(true);
+            }
             app.relay.in_alt = false;
             app.relay.app_cursor = false;
             // The program lived on the alternate screen, so the main screen is as we left it:
@@ -773,12 +858,32 @@ fn run_loop(
         } else if event::poll(Duration::from_millis(poll_ms))? {
             match event::read()? {
                 Event::Key(k) => {
+                    use crossterm::event::{KeyCode, KeyModifiers};
+                    let page = (terminal.get_frame().area().y as i64 - 1).max(1);
+                    if app.config.fixed_bar && k.modifiers.contains(KeyModifiers::SHIFT) && matches!(k.code, KeyCode::PageUp | KeyCode::PageDown) {
+                        // the keyboard's way to the same scrolling
+                        scroll_output(terminal, app, if k.code == KeyCode::PageUp { page } else { -page })?;
+                        continue;
+                    }
+                    snap_to_live(terminal, app)?;
                     if app.handle_key(k) {
                         app.quit = Some(0); // Ctrl+D on an empty line
                     }
                 }
-                Event::Paste(text) => app.handle_paste(&text),
+                Event::Paste(text) => {
+                    snap_to_live(terminal, app)?;
+                    app.handle_paste(&text)
+                }
+                Event::Mouse(m) if app.config.fixed_bar && !app.relay.active => {
+                    use crossterm::event::MouseEventKind;
+                    match m.kind {
+                        MouseEventKind::ScrollUp => scroll_output(terminal, app, 3)?,
+                        MouseEventKind::ScrollDown => scroll_output(terminal, app, -3)?,
+                        _ => {}
+                    }
+                }
                 Event::Resize(new_cols, new_rows) => {
+                    app.scroll_off = 0; // the repaint below shows the end
                     app.term_cols = new_cols;
                     app.term_rows = new_rows;
                     if let Some(ref h) = app.pty_handle {

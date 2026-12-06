@@ -499,3 +499,98 @@ fn a_full_screen_program_is_told_when_the_window_changes_size() {
     }
     assert_eq!(std::fs::read_to_string(&out).unwrap_or_default().trim(), "40 120");
 }
+
+const WHEEL_UP: &[u8] = b"\x1b[<64;10;5M";
+const WHEEL_DOWN: &[u8] = b"\x1b[<65;10;5M";
+
+#[test]
+fn the_wheel_belongs_to_brash_only_when_the_bar_is_fixed() {
+    let off = Session::start("wheel-off", "", &[], &[]);
+    wait_ready(&off);
+    assert!(!off.text().contains("\x1b[?1000h"), "the mouse was taken without being asked");
+
+    let on = Session::start("wheel-on", "[system]\nfixed_bar = 1\n", &[], &[]);
+    on.wait_for("\x1b[?1000h", Duration::from_secs(20));
+    assert!(on.text().contains("\x1b[?1000h") && on.text().contains("\x1b[?1006h"), "{:?}", on.text());
+}
+
+#[test]
+fn the_wheel_scrolls_the_output_and_a_key_brings_it_back() {
+    let s = Session::start("wheel", "[system]\nfixed_bar = 1\n", &[], &[]);
+    wait_ready(&s);
+    s.send(b"seq -f 'LINE%g' 1 100\r");
+    assert!(s.wait_for("LINE100", Duration::from_secs(10)));
+    std::thread::sleep(Duration::from_millis(800));
+
+    // up: older lines appear, and the newest ones are not painted again
+    s.clear();
+    for _ in 0..15 {
+        s.send(WHEEL_UP);
+    }
+    assert!(s.wait_for("LINE45", Duration::from_secs(10)), "the older lines did not appear: {:?}", s.text());
+    std::thread::sleep(Duration::from_millis(300));
+    let t = s.text();
+    assert!(!t.contains("LINE99") && !t.contains("LINE100"), "the end of the output was painted while scrolled up");
+    assert!(t.contains("\u{2193}"), "no mark that the output is scrolled: {t:?}");
+    // the bar is not repainted by scrolling: nothing moved it, and no full-screen reset was sent
+    assert!(!t.contains("\x1b[2J") && !t.contains("\x1b[3J") && !t.contains("\x1b[?1049"), "{t:?}");
+
+    // down again: the end comes back
+    s.clear();
+    for _ in 0..15 {
+        s.send(WHEEL_DOWN);
+    }
+    assert!(s.wait_for("LINE100", Duration::from_secs(10)), "{:?}", s.text());
+
+    // up, then a key: it goes back to the end by itself (and the key is typed)
+    for _ in 0..15 {
+        s.send(WHEEL_UP);
+    }
+    assert!(s.wait_for("LINE45", Duration::from_secs(10)));
+    s.clear();
+    s.send(b"echo BACK$((1+1))");
+    assert!(s.wait_for("LINE100", Duration::from_secs(10)), "{:?}", s.text());
+    s.send(b"\r");
+    assert!(s.wait_for("BACK2", Duration::from_secs(10)));
+}
+
+#[test]
+fn output_that_comes_while_scrolled_waits_and_nothing_is_lost() {
+    let s = Session::start("wheel-wait", "[system]\nfixed_bar = 1\n", &[], &[]);
+    wait_ready(&s);
+    s.send(b"seq -f 'OLD%g' 1 100\r");
+    assert!(s.wait_for("OLD100", Duration::from_secs(10)));
+    std::thread::sleep(Duration::from_millis(500));
+    // a command that prints later, while we look at old lines
+    s.send(b"sleep 1; echo NEWSTUFF$((1+1))\r");
+    std::thread::sleep(Duration::from_millis(300));
+    s.clear();
+    for _ in 0..10 {
+        s.send(WHEEL_UP);
+    }
+    assert!(s.wait_for("OLD", Duration::from_secs(10)));
+    std::thread::sleep(Duration::from_millis(2500));
+    assert!(!s.text().contains("NEWSTUFF2"), "new output moved the screen under the reader: {:?}", s.text());
+    // back at the end it is there
+    s.clear();
+    for _ in 0..10 {
+        s.send(WHEEL_DOWN);
+    }
+    assert!(s.wait_for("NEWSTUFF2", Duration::from_secs(10)), "{:?}", s.text());
+}
+
+#[test]
+fn shift_page_up_and_down_scroll_like_the_wheel() {
+    let s = Session::start("wheel-keys", "[system]\nfixed_bar = 1\n", &[], &[]);
+    wait_ready(&s);
+    s.send(b"seq -f 'ROW%g' 1 100\r");
+    assert!(s.wait_for("ROW100", Duration::from_secs(10)));
+    std::thread::sleep(Duration::from_millis(800));
+    s.clear();
+    s.send(b"\x1b[5;2~\x1b[5;2~"); // Shift+PageUp twice
+    assert!(s.wait_for("ROW6", Duration::from_secs(10)) || s.wait_for("ROW5", Duration::from_secs(1)), "{:?}", s.text());
+    assert!(!s.text().contains("ROW100"));
+    s.clear();
+    s.send(b"\x1b[6;2~\x1b[6;2~\x1b[6;2~"); // and down
+    assert!(s.wait_for("ROW100", Duration::from_secs(10)), "{:?}", s.text());
+}

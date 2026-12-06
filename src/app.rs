@@ -102,6 +102,8 @@ pub struct App {
     pub scrollback: Vec<Line<'static>>,
     /// Everything already written to the screen (capped); used to repaint after a resize.
     pub history: Vec<Line<'static>>,
+    /// `fixed_bar`: how many rows up from the end of the history the output is scrolled (0: live).
+    pub scroll_off: usize,
     pub pending_clear: bool,
     /// The logo, until it is printed (it can be played as an animation).
     pub banner: Option<Vec<Line<'static>>>,
@@ -299,6 +301,7 @@ impl App {
             scrollback: Vec::new(),
             startup_notes,
             history: Vec::new(),
+            scroll_off: 0,
             pending_clear: true,
             banner: if banner_lines.is_empty() { None } else { Some(banner_lines) },
             logo_fx,
