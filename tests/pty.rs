@@ -156,6 +156,10 @@ impl Session {
         }
     }
 
+    pub fn alive_now(&self) -> String {
+        format!("pid {:?}", self.pid)
+    }
+
     pub fn alive(&mut self) -> bool {
         matches!(self.child.try_wait(), Ok(None))
     }
@@ -177,7 +181,7 @@ impl Drop for Session {
 fn wait_ready(s: &Session) {
     // the first command also tells the bar is up: it prints what the shell computes
     s.send(b"echo READY$((20+22))\r");
-    assert!(s.wait_for("READY42", Duration::from_secs(20)), "brash did not start");
+    assert!(s.wait_for("READY42", Duration::from_secs(20)), "brash did not start; alive: {}; screen: {:?}", s.alive_now(), s.text());
     s.clear();
 }
 
