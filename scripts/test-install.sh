@@ -52,12 +52,15 @@ chmod 755 "$T/pkg/brash"
 tar -czf "$T/rel/$asset" -C "$T/pkg" brash
 printf '%s  %s\n' "$(sum "$T/rel/$asset")" "$asset" > "$T/rel/$asset.sha256"
 
+# the startup file the installer writes bash's lines to (macOS reads .bash_profile)
+if [ "$(uname -s)" = Darwin ]; then BASHRC=.bash_profile; else BASHRC=.bashrc; fi
+
 # a fresh home, with startup files that already have content of their own
 newhome() {
     H="$T/home$1"
     rm -rf "$H"
     mkdir -p "$H/bin" "$H/xdg"
-    printf 'export BEFORE=1\n' > "$H/.bashrc"
+    printf 'export BEFORE=1\n' > "$H/$BASHRC"
     printf 'export BEFORE=1\n' > "$H/.zshrc"
 }
 install() { # install HOME-N args...
@@ -96,15 +99,15 @@ mv "$T/rel/$asset.sha256.good" "$T/rel/$asset.sha256"
 echo "autostart and uninstall"
 newhome 3
 check "adds the lines to the startup files" install 3 --autostart
-check "bash startup file has the block" grep -qxF "# >>> brash >>>" "$T/home3/.bashrc"
-check "and its own content is kept" grep -qxF "export BEFORE=1" "$T/home3/.bashrc"
+check "bash startup file has the block" grep -qxF "# >>> brash >>>" "$T/home3/$BASHRC"
+check "and its own content is kept" grep -qxF "export BEFORE=1" "$T/home3/$BASHRC"
 install 3 --autostart >/dev/null 2>&1
-check "twice is the same as once" sh -c "[ \"\$(grep -cxF '# >>> brash >>>' '$T/home3/.bashrc')\" = 1 ]"
-printf 'export AFTER=1\n' >> "$T/home3/.bashrc"
+check "twice is the same as once" sh -c "[ \"\$(grep -cxF '# >>> brash >>>' '$T/home3/$BASHRC')\" = 1 ]"
+printf 'export AFTER=1\n' >> "$T/home3/$BASHRC"
 check "uninstalls" uninstall 3
 check "the binary is gone" sh -c "[ ! -e '$T/home3/bin/brash' ]"
-check "the block is gone" sh -c "! grep -qF 'brash' '$T/home3/.bashrc'"
-check "what was before and after it stays" sh -c "[ \"\$(cat '$T/home3/.bashrc')\" = \"\$(printf 'export BEFORE=1\nexport AFTER=1')\" ]"
+check "the block is gone" sh -c "! grep -qF 'brash' '$T/home3/$BASHRC'"
+check "what was before and after it stays" sh -c "[ \"\$(cat '$T/home3/$BASHRC')\" = \"\$(printf 'export BEFORE=1\nexport AFTER=1')\" ]"
 check "the settings stay without --purge" sh -c "[ -f '$T/home3/xdg/brash/brash.conf' ]"
 uninstall 3 --purge >/dev/null 2>&1
 check "--purge takes them" sh -c "[ ! -e '$T/home3/xdg/brash' ]"
