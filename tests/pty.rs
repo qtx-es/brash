@@ -936,14 +936,14 @@ fn brash_version_prints_the_version_and_the_internal_commands_are_completed() {
 
 #[test]
 fn nothing_is_left_empty_under_the_bar_unless_bottom_margin_says_so() {
-    // the under row has the cpu use at its right (the default of the full mode): the row it is
+    // a mark in the under row (cpu and memory, its default, do not exist on macOS): the row it is
     // drawn on says how many rows are free below it
     let row_of = |conf: &str, tag: &str| -> usize {
-        let s = Session::start(tag, conf, &[], &[]);
-        assert!(s.wait_for("cpu:", Duration::from_secs(10)), "{:?}", s.text());
+        let s = Session::start(tag, &format!("bar_under_right = \"UNDER-MARK\"\n{conf}"), &[], &[]);
+        assert!(s.wait_for("UNDER-MARK", Duration::from_secs(10)), "{:?}", s.text());
         let text = s.text();
         // the cursor move before the text is the row it is drawn on: `ESC [ row ; col H`
-        let before = &text[..text.find("cpu:").unwrap()];
+        let before = &text[..text.find("UNDER-MARK").unwrap()];
         let h = before.rfind('H').unwrap();
         let start = before[..h].rfind('[').unwrap();
         before[start + 1..h].split(';').next().unwrap().parse().unwrap()
