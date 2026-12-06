@@ -826,3 +826,21 @@ fn how_many_lines_are_kept_is_configurable_but_never_less_than_20000() {
     let kept_more = oldest_line_shown("[system]\nscrollback_lines = 40000\n", 30_000);
     assert!(kept_more <= 5, "the oldest line shown is Z{kept_more}");
 }
+
+#[test]
+fn what_is_copied_is_what_was_under_the_drag_without_scrolling_first() {
+    let s = Session::start("sel-plain", "[system]\nselection = 1\n", &[], &[]);
+    wait_ready(&s);
+    s.send(b"echo one two three four; seq 1 5; echo ALPHA BRAVO CHARLIE; echo tail line\r");
+    assert!(s.wait_for("tail line", Duration::from_secs(10)));
+    std::thread::sleep(Duration::from_millis(600));
+    // the screen as the terminal has it: nothing was scrolled, the region was never repainted
+    let (row, col) = where_is(&s, "BRAVO").expect("BRAVO was not drawn");
+    s.clear();
+    s.send(&press(col, row));
+    s.send(&drag(col + 2, row));
+    s.send(&release(col + 2, row));
+    assert!(s.wait_for("Copied", Duration::from_secs(10)), "{:?}", s.text());
+    let got = copied(&s).expect("nothing was copied");
+    assert_eq!(got, "BRA", "{got:?}");
+}

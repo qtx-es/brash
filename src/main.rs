@@ -255,6 +255,9 @@ fn write_scrollback(
         // don't waste the very first row on a blank margin
         if row == 0 && lines.first().is_some_and(|l| l.width() == 0) {
             start = 1;
+            // not on screen, so not in the history either: the rows of the one are those of the other
+            let at = app.history.len() - lines.len();
+            app.history.remove(at);
         }
         while start < lines.len() && row < region_h {
             let para = Paragraph::new(lines[start].clone()).wrap(Wrap { trim: false });
