@@ -192,11 +192,20 @@ pub fn base64(data: &[u8]) -> String {
 /// What to write to the terminal for it to put `text` in the clipboard (Ctrl+V) and in the primary
 /// selection (middle click) too (OSC 52, `cp`); `None` if it is too
 /// long to be sent.
-pub fn copy_sequence(text: &str) -> Option<Vec<u8>> {
+pub fn copy_sequence(text: &str, in_tmux: bool) -> Option<Vec<u8>> {
     if text.len() > MAX_COPY {
         return None;
     }
-    Some(format!("\x1b]52;cp;{}\x07", base64(text.as_bytes())).into_bytes())
+    let b64 = base64(text.as_bytes());
+    let mut out = format!("\x1b]52;cp;{b64}\x07").into_bytes();
+    if in_tmux {
+        // tmux keeps the copy for itself and, when it passes it on, may drop which selections it
+        // was for (the middle button reads the primary one). The same copy for the primary
+        // selection, wrapped so that tmux hands it to the terminal as it is (`allow-passthrough
+        // on`; if that is off, tmux throws it away).
+        out.extend(format!("\x1bPtmux;\x1b\x1b]52;p;{b64}\x07\x1b\\").into_bytes());
+    }
+    Some(out)
 }
 
 /// Does this terminal take a copy through OSC 52 without being asked to? Only the ones known to
@@ -257,9 +266,10 @@ mod tests {
 
     #[test]
     fn the_copy_is_one_osc_52() {
-        assert_eq!(copy_sequence("hi").unwrap(), b"\x1b]52;cp;aGk=\x07");
-        assert!(copy_sequence(&"x".repeat(MAX_COPY + 1)).is_none());
-        assert!(copy_sequence(&"x".repeat(MAX_COPY)).is_some());
+        assert_eq!(copy_sequence("hi", false).unwrap(), b"\x1b]52;cp;aGk=\x07");
+        assert_eq!(copy_sequence("hi", true).unwrap(), b"\x1b]52;cp;aGk=\x07\x1bPtmux;\x1b\x1b]52;p;aGk=\x07\x1b\\");
+        assert!(copy_sequence(&"x".repeat(MAX_COPY + 1), false).is_none());
+        assert!(copy_sequence(&"x".repeat(MAX_COPY), false).is_some());
     }
 
     #[test]

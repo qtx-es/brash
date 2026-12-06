@@ -672,7 +672,7 @@ fn copy_selection(app: &mut App, cols: u16) {
 /// middle button inside brash, and say `done`.
 fn copy_text(app: &mut App, text: String, done: &str) {
     use std::io::Write;
-    match selection::copy_sequence(&text) {
+    match selection::copy_sequence(&text, std::env::var_os("TMUX").is_some_and(|v| !v.is_empty())) {
         Some(seq) => {
             let mut out = io::stdout();
             let _ = out.write_all(&seq);

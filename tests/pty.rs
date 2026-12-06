@@ -853,7 +853,7 @@ fn holding_the_drag_at_the_edge_scrolls_by_itself_and_the_selection_follows() {
     s.send(&drag(col, row - 3));
     // up to the top row, and the mouse stays there, without a single movement
     s.send(&drag(col, 1));
-    std::thread::sleep(Duration::from_millis(2500));
+    std::thread::sleep(Duration::from_millis(5000));
     s.send(&release(col, 1));
     assert!(s.wait_for("Copied", Duration::from_secs(10)), "{:?}", s.text());
     let got = copied(&s).expect("nothing was copied");

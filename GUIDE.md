@@ -428,7 +428,7 @@ shrinks again when you delete text.
 | Any key, a new command, new output | the mark goes away |
 
   A line that the screen wrapped is copied as one line. The copy travels as an OSC 52
-  sequence, so it also works over `ssh`. Inside tmux, brash selects when `tmux show -gv set-clipboard` says `on` (tmux's default, `external`, does not pass a program's copy on); `selection = 1` skips that check. In other terminals (GNOME Terminal, Konsole, Apple's
+  sequence, so it also works over `ssh`. Inside tmux, brash selects when `tmux show -gv set-clipboard` says `on` (tmux's default, `external`, does not pass a program's copy on); `selection = 1` skips that check. For the middle button (the primary selection) tmux needs `set -g allow-passthrough on` (tmux 3.3 or later), because brash sends that part wrapped for tmux to hand it over as it is. In other terminals (GNOME Terminal, Konsole, Apple's
   Terminal, xterm...) brash does not select: the mouse tries to drag, and brash says `Hold Shift
   to select text` under the bar (not more than once every 30 seconds; `select_hint = 0` turns
   that off), and `Shift`+drag is the terminal's own selection. `selection = 1` makes brash
