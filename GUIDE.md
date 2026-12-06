@@ -1145,7 +1145,7 @@ under the logo. Fix those lines, or start from a fresh `brash --dump-config`.
 
 ### From source
 
-You need a recent Rust toolchain ([rustup.rs](https://rustup.rs)).
+You need Rust 1.88 or newer ([rustup.rs](https://rustup.rs)); CI builds with exactly 1.88 to keep that true.
 
 ```sh
 git clone https://github.com/s-brue/brash

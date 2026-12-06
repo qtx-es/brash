@@ -48,6 +48,17 @@ jobs:
       - name: Clippy
         run: cargo clippy --locked -- -D warnings
 
+  msrv:
+    name: oldest supported Rust
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: "1.88.0" # Cargo.toml: rust-version
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo build --locked
+
   scripts:
     name: install scripts (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
