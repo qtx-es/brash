@@ -15,6 +15,7 @@
 #   --version vX.Y.Z   install that release instead of the latest
 #   --dir DIR          install the binary in DIR (default: $BRASH_INSTALL_DIR or ~/.local/bin)
 #   --no-config        do not create brash.conf
+#   --skip-checksum    install without checking the download against its .sha256 (not advised)
 #   --autostart        add the lines to the startup file of every shell found, without asking
 #   --no-autostart     do not offer to touch any startup file
 #   -h, --help         this text
@@ -25,18 +26,20 @@ REPO="${BRASH_REPO:-s-brue/brash}"
 DIR="${BRASH_INSTALL_DIR:-$HOME/.local/bin}"
 VERSION="${BRASH_VERSION:-latest}"
 WANT_CONFIG=1
+VERIFY=1
 AUTOSTART=ask   # ask | yes | no
 
 say() { printf '%s\n' "$*"; }
 die() { printf 'install.sh: %s\n' "$*" >&2; exit 1; }
 
-usage() { sed -n '2,21p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,22p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//'; }
 
 while [ $# -gt 0 ]; do
     case "$1" in
         --version) [ $# -ge 2 ] || die "--version needs a value"; VERSION="$2"; shift 2 ;;
         --dir) [ $# -ge 2 ] || die "--dir needs a value"; DIR="$2"; shift 2 ;;
         --no-config) WANT_CONFIG=0; shift ;;
+        --skip-checksum) VERIFY=0; shift ;;
         --autostart) AUTOSTART=yes; shift ;;
         --no-autostart) AUTOSTART=no; shift ;;
         -h|--help) usage; exit 0 ;;
@@ -69,7 +72,8 @@ fi
 
 # ── tools ───────────────────────────────────────────────────────────────────
 if command -v curl >/dev/null 2>&1; then
-    fetch() { curl -fsSL "$1" -o "$2"; }
+    # redirects may only go to https: nothing a server answers can send the download to plain http
+    fetch() { curl -fsSL --proto-redir '=https' "$1" -o "$2"; }
 elif command -v wget >/dev/null 2>&1; then
     fetch() { wget -q "$1" -O "$2"; }
 else
@@ -92,15 +96,23 @@ trap 'rm -rf "$tmp"' EXIT INT TERM
 say "Downloading brash ($VERSION, $target)..."
 fetch "$base/$asset" "$tmp/$asset" || die "could not download $base/$asset (is there a release for $target?)"
 
-if fetch "$base/$asset.sha256" "$tmp/$asset.sha256" 2>/dev/null; then
-    expected="$(cut -d' ' -f1 < "$tmp/$asset.sha256")"
+# The checksum is not optional: a download that cannot be checked is not installed. (It guards
+# against a corrupt or truncated download, and against a mirror that serves something else than
+# the release; the checksum itself comes from the same place as the binary.)
+if [ "$VERIFY" = 1 ]; then
+    fetch "$base/$asset.sha256" "$tmp/$asset.sha256" ||
+        die "could not download the checksum $base/$asset.sha256: nothing was installed (--skip-checksum installs without checking)"
+    expected="$(cut -d' ' -f1 < "$tmp/$asset.sha256" | tr 'A-F' 'a-f')"
+    case "$expected" in
+        *[!0-9a-f]*|"") die "the checksum file is not a sha256 sum: nothing was installed" ;;
+    esac
+    [ "${#expected}" -eq 64 ] || die "the checksum file is not a sha256 sum: nothing was installed"
     actual="$(sha256 "$tmp/$asset" || true)"
-    if [ -n "$actual" ]; then
-        [ "$expected" = "$actual" ] || die "checksum mismatch: the download is corrupt, nothing was installed"
-        say "Checksum ok."
-    else
-        say "No sha256 tool found: skipping the checksum."
-    fi
+    [ -n "$actual" ] || die "no sha256sum or shasum to check the download with: nothing was installed (--skip-checksum installs without checking)"
+    [ "$expected" = "$actual" ] || die "checksum mismatch: the download is corrupt, nothing was installed"
+    say "Checksum ok."
+else
+    say "Checksum skipped (--skip-checksum)."
 fi
 
 tar -xzf "$tmp/$asset" -C "$tmp" || die "could not unpack $asset"

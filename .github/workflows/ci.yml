@@ -45,11 +45,18 @@ jobs:
         run: cargo clippy --locked -- -D warnings
 
   scripts:
-    name: install scripts
-    runs-on: ubuntu-latest
+    name: install scripts (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
     steps:
       - uses: actions/checkout@v4
       - name: Syntax of the installers
         run: |
           sh -n install.sh
           sh -n uninstall.sh
+          sh -n scripts/test-install.sh
+      - name: Install and uninstall, for real, against a local release
+        run: sh scripts/test-install.sh

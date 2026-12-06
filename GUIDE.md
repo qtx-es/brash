@@ -86,6 +86,11 @@ curl -fsSL https://raw.githubusercontent.com/s-brue/brash/main/install.sh | sh -
 curl -fsSL https://raw.githubusercontent.com/s-brue/brash/main/install.sh | sh -s -- --no-autostart
 ```
 
+The installer **checks the download against its `.sha256`** (published with every release) and
+installs nothing if that file cannot be downloaded, is not a sum, or does not match, or if the
+system has no `sha256sum`/`shasum`. `--skip-checksum` installs without checking; it is only for
+a mirror that has no checksum files. Redirects are followed only to `https`.
+
 The same can be set with the variables `BRASH_VERSION`, `BRASH_INSTALL_DIR` and
 `BRASH_BASE_URL` (a mirror of the release files). Running the installer again upgrades the
 binary and keeps your configuration. To see the options your new version has that your
