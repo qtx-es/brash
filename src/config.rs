@@ -158,6 +158,20 @@ impl Mode {
     }
 }
 
+/// `[system] selection`: who selects text with the mouse when `fixed_bar` has taken it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum SelectionMode {
+    /// brash does, if the terminal is one known to take the copy (see `selection::osc52_supported`).
+    Auto,
+    On,
+    Off,
+}
+
+/// The fewest lines of output brash keeps for scrolling (and the default).
+pub const MIN_SCROLLBACK: usize = 20_000;
+/// The most: each line takes memory.
+pub const MAX_SCROLLBACK: usize = 1_000_000;
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Config {
     /// `mode` in `[style]`: how much of the bar is shown.
@@ -172,6 +186,13 @@ pub struct Config {
     /// `[system] fixed_bar` (default 1): brash scrolls the output with the mouse wheel itself, and the
     /// bar (with the rows above and under it) stays where it is.
     pub fixed_bar: bool,
+    /// `[system] select_hint` (default 1): tell, when the mouse tries to select text and brash does
+    /// not, that `Shift` is needed.
+    pub select_hint: bool,
+    /// `[system] selection` (default auto): brash selects and copies text itself.
+    pub selection: SelectionMode,
+    /// `[system] scrollback_lines` (default 20000, never fewer): lines of output kept to scroll.
+    pub scrollback_lines: usize,
     /// `[system] history_file`: where the history is kept (default `~/.brash_history`); `Some("")`
     /// keeps none.
     pub history_file: Option<String>,
@@ -225,6 +246,9 @@ impl Default for Config {
             shell: None,
             startup_cmd: None,
             fixed_bar: true,
+            select_hint: true,
+            selection: SelectionMode::Auto,
+            scrollback_lines: MIN_SCROLLBACK,
             history_file: None,
             history_size: None,
             segments: Vec::new(),
@@ -436,6 +460,29 @@ pub fn parse_full(text: &str) -> (Config, Vec<String>) {
                     Some(b) => cfg.fixed_bar = b,
                     None => warn(format!("fixed_bar must be 0 or 1, not \"{}\"", value)),
                 },
+                "select_hint" => match parse_bool_opt(&value) {
+                    Some(b) => cfg.select_hint = b,
+                    None => warn(format!("select_hint must be 0 or 1, not \"{}\"", value)),
+                },
+                "selection" => match value.trim().to_ascii_lowercase().as_str() {
+                    "auto" => cfg.selection = SelectionMode::Auto,
+                    other => match parse_bool_opt(other) {
+                        Some(true) => cfg.selection = SelectionMode::On,
+                        Some(false) => cfg.selection = SelectionMode::Off,
+                        None => warn(format!("selection must be auto, 1 or 0, not \"{}\"", value)),
+                    },
+                },
+                "scrollback_lines" => match value.trim().parse::<usize>() {
+                    Ok(n) if n < MIN_SCROLLBACK => {
+                        warn(format!("scrollback_lines cannot be less than {MIN_SCROLLBACK} (it can only be raised): keeping {MIN_SCROLLBACK}"))
+                    }
+                    Ok(n) if n > MAX_SCROLLBACK => {
+                        warn(format!("scrollback_lines cannot be more than {MAX_SCROLLBACK}: using {MAX_SCROLLBACK}"));
+                        cfg.scrollback_lines = MAX_SCROLLBACK;
+                    }
+                    Ok(n) => cfg.scrollback_lines = n,
+                    Err(_) => warn(format!("scrollback_lines must be a number, not \"{}\"", value)),
+                },
                 "history_file" => {
                     // empty: no history at all
                     cfg.history_file = Some(expand_home(value.trim()));
@@ -452,7 +499,7 @@ pub fn parse_full(text: &str) -> (Config, Vec<String>) {
                 "banner" | "show_banner" | "mode" | "command_preview" | "theme" | "logo_fx" | "logo_fx_ms" | "command_history" => {
                     warn(format!("\"{}\" belongs in [style], not in [system]", key))
                 }
-                _ => warn(format!("unknown key \"{}\" in [system] (the keys are shell, fixed_bar, history_file, history_size and cmd)", key)),
+                _ => warn(format!("unknown key \"{}\" in [system] (the keys are shell, fixed_bar, select_hint, selection, scrollback_lines, history_file, history_size and cmd)", key)),
             }
             continue;
         }
@@ -801,6 +848,23 @@ mod mode_tests {
         assert!(parse("").fixed_bar, "on unless it is turned off");
         let (c, w) = parse_full("[system]\nfixed_bar = maybe");
         assert_eq!((c.fixed_bar, w.len()), (true, 1)); // the default stays, and it is said
+        // the hint, the selection and how much is kept
+        assert!(parse("").select_hint && !parse("[system]\nselect_hint = 0").select_hint);
+        assert_eq!(parse("").selection, SelectionMode::Auto);
+        assert_eq!(parse("[system]\nselection = auto").selection, SelectionMode::Auto);
+        assert_eq!(parse("[system]\nselection = 1").selection, SelectionMode::On);
+        assert_eq!(parse("[system]\nselection = off").selection, SelectionMode::Off);
+        let (c, w) = parse_full("[system]\nselection = sometimes");
+        assert_eq!((c.selection, w.len()), (SelectionMode::Auto, 1));
+        assert_eq!(parse("").scrollback_lines, 20_000);
+        assert_eq!(parse("[system]\nscrollback_lines = 50000").scrollback_lines, 50_000);
+        assert_eq!(parse("[system]\nscrollback_lines = 20000").scrollback_lines, 20_000);
+        let (c, w) = parse_full("[system]\nscrollback_lines = 100");
+        assert_eq!((c.scrollback_lines, w.len()), (20_000, 1), "fewer than the default is refused");
+        let (c, w) = parse_full("[system]\nscrollback_lines = 99999999");
+        assert_eq!((c.scrollback_lines, w.len()), (1_000_000, 1));
+        let (c, w) = parse_full("[system]\nscrollback_lines = lots");
+        assert_eq!((c.scrollback_lines, w.len()), (20_000, 1));
         // the history
         let c = parse("[system]\nhistory_file = \"~/.local/share/brash/history\"\nhistory_size = 500");
         assert_eq!(c.history_size, Some(500));

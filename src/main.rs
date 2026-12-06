@@ -13,6 +13,7 @@ mod line_buffer;
 mod net;
 mod prompt;
 mod safe_backend;
+mod selection;
 mod segments;
 mod sysinfo;
 mod theme;
@@ -88,8 +89,6 @@ fn resize_view(terminal: &mut Term, want: u16, fill_row: &mut Option<u16>) -> io
     }
     Ok(())
 }
-
-const MAX_HISTORY: usize = 20_000;
 
 /// Chunks (up to 4 KiB each) that may wait between the thread reading a program's output and
 /// the main loop.
@@ -244,8 +243,8 @@ fn write_scrollback(
     }
     let lines = std::mem::take(&mut app.scrollback);
     app.history.extend(lines.iter().cloned());
-    if app.history.len() > MAX_HISTORY {
-        let extra = app.history.len() - MAX_HISTORY;
+    if app.history.len() > app.config.scrollback_lines {
+        let extra = app.history.len() - app.config.scrollback_lines;
         app.history.drain(..extra);
     }
     let width = terminal.size()?.width.max(1);
@@ -307,6 +306,7 @@ fn view_signature(app: &App) -> u64 {
     app.bar_around().hash(&mut h);
     app.bar_command_right().hash(&mut h);
     app.preview_text().hash(&mut h);
+    app.toast_text().hash(&mut h);
     app.term_cols.hash(&mut h);
     app.term_rows.hash(&mut h);
     app.is_running().hash(&mut h);
@@ -318,26 +318,72 @@ fn view_signature(app: &App) -> u64 {
     h.finish()
 }
 
-/// The rows above the bar (`avail` of them, `cols` wide) as the history shows them when the output
-/// is scrolled `offset` rows up from the end. Returns them, the offset actually shown (the first
-/// line of the history is as far as it goes) and how many rows the lines used amount to.
-fn region(app: &App, cols: u16, avail: u16, offset: usize) -> (Buffer, usize, usize) {
-    let height = |l: &ratatui::text::Line<'static>| {
-        Paragraph::new(l.clone()).wrap(Wrap { trim: false }).line_count(cols).max(1)
-    };
-    let want = offset + avail as usize;
-    let (mut total, mut start) = (0usize, app.history.len());
-    while start > 0 && total < want {
-        start -= 1;
-        total += height(&app.history[start]);
+/// How many rows a line takes at `cols` columns (most take one, and that is known without
+/// wrapping it: the history can be 20000 lines or more, and this runs for each of them).
+fn line_rows(l: &ratatui::text::Line<'static>, cols: u16) -> usize {
+    if l.width() <= cols as usize {
+        return 1;
     }
+    Paragraph::new(l.clone()).wrap(Wrap { trim: false }).line_count(cols).max(1)
+}
+
+/// What `region` paints, and what is needed to know what is where.
+struct Region {
+    buf: Buffer,
+    /// the offset actually shown (the first line of the history is as far as it goes)
+    offset: usize,
+    /// how many rows the lines used amount to
+    total: usize,
+    /// the output row (counted up from the last) that the top row of the screen shows
+    top_end: i64,
+}
+
+/// The rows above the bar (`avail` of them, `cols` wide) as the history shows them when the output
+/// is scrolled `offset` rows up from the end, with what is selected marked.
+fn region(app: &App, cols: u16, avail: u16, offset: usize) -> Region {
+    let height = |l: &ratatui::text::Line<'static>| line_rows(l, cols);
+    // Only the lines that touch the window are laid out (the history is 20000 lines or more, and
+    // this runs for every turn of the wheel): `below` rows of lines wholly under it are counted,
+    // not drawn.
+    let pass = |offset: usize| {
+        let want = offset + avail as usize;
+        let (mut below, mut end) = (0usize, app.history.len());
+        while end > 0 {
+            let h = height(&app.history[end - 1]);
+            if below + h > offset {
+                break;
+            }
+            below += h;
+            end -= 1;
+        }
+        let (mut rows, mut start) = (0usize, end);
+        while start > 0 && below + rows < want {
+            start -= 1;
+            rows += height(&app.history[start]);
+        }
+        (start, end, below, rows)
+    };
+    let (mut start, mut end, mut below, mut rows) = pass(offset);
+    let mut offset = offset;
     // the history ran out before the window was full: it cannot be scrolled that far
-    let offset = if total < want { total.saturating_sub(avail as usize).min(offset) } else { offset };
-    let skip = total.saturating_sub(offset + avail as usize) as u16; // rows of the first line to cut
+    if below + rows < offset + avail as usize {
+        offset = (below + rows).saturating_sub(avail as usize).min(offset);
+        (start, end, below, rows) = pass(offset);
+    }
+    let total = below + rows;
+    // rows of the first line to cut: the slice holds `offset - below` rows under the window
+    let skip = rows.saturating_sub(avail as usize + (offset - below.min(offset))) as u16;
+    // a short history is painted from the top: the first row shows the oldest output row
+    let top_end = if total < avail as usize { total as i64 - 1 } else { (offset + avail as usize) as i64 - 1 };
     let area = Rect::new(0, 0, cols, avail);
     let mut buf = Buffer::empty(area);
     if avail > 0 {
-        Paragraph::new(app.history[start..].to_vec()).wrap(Wrap { trim: false }).scroll((skip, 0)).render(area, &mut buf);
+        Paragraph::new(app.history[start..end].to_vec()).wrap(Wrap { trim: false }).scroll((skip, 0)).render(area, &mut buf);
+        if let Some(sel) = &app.selection {
+            for y in 0..avail {
+                sel.highlight(&mut buf, y, top_end - y as i64);
+            }
+        }
         if offset > 0 {
             // where we are, in the corner where it gets in the way least
             let label = format!(" ↓ {offset} ");
@@ -348,7 +394,7 @@ fn region(app: &App, cols: u16, avail: u16, offset: usize) -> (Buffer, usize, us
             }
         }
     }
-    (buf, offset, total)
+    Region { buf, offset, total, top_end }
 }
 
 /// Show the output `offset` rows up (`fixed_bar`): only the rows above the bar are painted, the
@@ -356,7 +402,7 @@ fn region(app: &App, cols: u16, avail: u16, offset: usize) -> (Buffer, usize, us
 fn draw_region(terminal: &mut Term, app: &App, offset: usize) -> io::Result<usize> {
     let cols = terminal.size()?.width.max(1);
     let avail = terminal.get_frame().area().y;
-    let (buf, shown, _) = region(app, cols, avail, offset);
+    let Region { buf, offset: shown, .. } = region(app, cols, avail, offset);
     execute!(io::stdout(), crossterm::terminal::BeginSynchronizedUpdate)?;
     terminal.backend_mut().draw(buf.content().iter().enumerate().map(|(i, c)| {
         let (x, y) = buf.pos_of(i);
@@ -377,20 +423,155 @@ fn scroll_output(terminal: &mut Term, app: &mut App, delta: i64) -> io::Result<(
     Ok(())
 }
 
-/// Back to the end of the output (what a key press, a new command or a full-screen program needs).
+/// Back to the end of the output, nothing selected (what a key press, a new command or a
+/// full-screen program needs).
 fn snap_to_live(terminal: &mut Term, app: &mut App) -> io::Result<()> {
-    if app.scroll_off > 0 {
+    // (what was selected goes with it: typing, or a new command, is the end of that)
+    let had_selection = app.selection.take().is_some();
+    app.selecting = false;
+    if app.scroll_off > 0 || had_selection {
         app.scroll_off = 0;
         draw_region(terminal, app, 0)?;
     }
     Ok(())
 }
 
+/// How far the wheel scrolls (rows; positive towards older lines), if the event is the wheel.
+fn wheel_delta(m: &crossterm::event::MouseEvent) -> Option<i64> {
+    use crossterm::event::MouseEventKind;
+    match m.kind {
+        MouseEventKind::ScrollUp => Some(3),
+        MouseEventKind::ScrollDown => Some(-3),
+        _ => None,
+    }
+}
+
+/// What the mouse does when brash has it: the wheel scrolls; a drag, a double click or a triple click
+/// select (if brash does that) and copy; otherwise they get a hint about `Shift`.
+fn handle_mouse(terminal: &mut Term, app: &mut App, m: crossterm::event::MouseEvent) -> io::Result<()> {
+    use crossterm::event::{MouseButton, MouseEventKind};
+    use selection::{Pos, Selection};
+    let area = terminal.get_frame().area();
+    let (cols, avail) = (terminal.size()?.width.max(1), area.y);
+    let hint = "Hold Shift to select text";
+    match m.kind {
+        MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => scroll_output(terminal, app, wheel_delta(&m).unwrap_or(0))?,
+        MouseEventKind::Down(MouseButton::Middle | MouseButton::Right) => {
+            app.show_select_hint("Hold Shift for the terminal's mouse");
+        }
+        MouseEventKind::Down(MouseButton::Left) if m.row < avail => {
+            let count = app.clicks.press(std::time::Instant::now(), m.column, m.row);
+            if !app.own_selection {
+                if count >= 2 {
+                    app.show_select_hint(hint);
+                }
+                return Ok(());
+            }
+            let reg = region(app, cols, avail, app.scroll_off);
+            let row = reg.top_end - m.row as i64;
+            if row < 0 {
+                // below the last line of a short output: nothing there
+                snap_selection(terminal, app)?;
+                return Ok(());
+            }
+            let cells = selection::buffer_row(&reg.buf, m.row);
+            let col = (m.column as usize).min(cells.len().saturating_sub(1));
+            match count {
+                1 => {
+                    let had = app.selection.take().is_some();
+                    app.selecting = true;
+                    app.selection = Some(Selection { anchor: Pos { row, col: col as u16 }, head: Pos { row, col: col as u16 } });
+                    if had {
+                        draw_region(terminal, app, app.scroll_off)?;
+                    }
+                }
+                _ => {
+                    // a word, then the row: copied at once
+                    let (a, b) = if count == 2 {
+                        selection::word_at(&cells, col)
+                    } else {
+                        selection::text_span(&cells).unwrap_or((col, col))
+                    };
+                    app.selecting = false;
+                    app.selection = Some(Selection { anchor: Pos { row, col: a as u16 }, head: Pos { row, col: b as u16 } });
+                    draw_region(terminal, app, app.scroll_off)?;
+                    copy_selection(app, cols);
+                }
+            }
+        }
+        MouseEventKind::Drag(MouseButton::Left) => {
+            if !app.own_selection {
+                app.show_select_hint(hint);
+                return Ok(());
+            }
+            if !app.selecting || avail == 0 {
+                return Ok(());
+            }
+            // the mouse may leave the region: the nearest row of it
+            let y = m.row.min(avail - 1);
+            let reg = region(app, cols, avail, app.scroll_off);
+            let row = (reg.top_end - y as i64).max(0);
+            let col = if m.row >= avail { cols - 1 } else { m.column.min(cols - 1) };
+            if let Some(sel) = app.selection.as_mut() {
+                let head = Pos { row, col };
+                if sel.head != head {
+                    sel.head = head;
+                    draw_region(terminal, app, app.scroll_off)?;
+                }
+            }
+        }
+        MouseEventKind::Up(MouseButton::Left) if app.selecting => {
+            app.selecting = false;
+            match app.selection {
+                Some(sel) if sel.anchor != sel.head => copy_selection(app, cols),
+                // a click that went nowhere: nothing is selected
+                _ => snap_selection(terminal, app)?,
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+/// Forget the selection (and repaint without it).
+fn snap_selection(terminal: &mut Term, app: &mut App) -> io::Result<()> {
+    app.selecting = false;
+    if app.selection.take().is_some() {
+        draw_region(terminal, app, app.scroll_off)?;
+    }
+    Ok(())
+}
+
+/// Put what is selected in the clipboard (through the terminal), and say so.
+fn copy_selection(app: &mut App, cols: u16) {
+    use std::io::Write;
+    let Some(sel) = app.selection else { return };
+    let text = selection::extract(&app.history, cols, &sel);
+    if text.trim().is_empty() {
+        return;
+    }
+    match selection::copy_sequence(&text) {
+        Some(seq) => {
+            let mut out = io::stdout();
+            let _ = out.write_all(&seq);
+            let _ = out.flush();
+            let n = text.chars().count();
+            app.show_toast(format!("Copied {n} character{}", if n == 1 { "" } else { "s" }));
+        }
+        None => app.show_toast(format!("Too much to copy ({} KB)", text.len() / 1000)),
+    }
+}
+
 /// The terminal sends the wheel (and clicks) to brash, or leaves them to itself.
 fn mouse_reporting(on: bool) {
     use std::io::Write;
     let mut out = io::stdout();
-    let _ = out.write_all(if on { b"\x1b[?1000h\x1b[?1006h" } else { b"\x1b[?1000l\x1b[?1006l" });
+    let _ = out.write_all(if on {
+        // presses, and movement while a button is down (to see a drag), in the SGR form
+        b"\x1b[?1000h\x1b[?1002h\x1b[?1006h"
+    } else {
+        b"\x1b[?1000l\x1b[?1002l\x1b[?1006l"
+    });
     let _ = out.flush();
 }
 
@@ -407,7 +588,8 @@ fn repaint(terminal: &mut Term, app: &App, fill_row: &mut Option<u16>) -> io::Re
     let want = ui::view_height(app, cols, rows);
     let avail = rows.saturating_sub(want); // rows above the bar
 
-    let (buf, _, total) = region(app, cols, avail, 0);
+    let total = region(app, cols, avail, 0).total;
+    let buf = region(app, cols, avail, 0).buf;
 
     let mut out = io::stdout();
     if avail > 0 {
@@ -738,6 +920,10 @@ fn run_loop(
             if app.pending_clear {
                 app.scroll_off = 0;
             }
+            // new lines move the screen: what was selected is no longer where it was
+            if app.selection.is_some() && app.scroll_off == 0 && (!app.scrollback.is_empty() || app.pending_clear) {
+                snap_to_live(terminal, app)?;
+            }
             // while the output is scrolled back, what is new waits (the screen would jump)
             let scrolled = app.scroll_off > 0;
             let had_output = !scrolled && (!app.scrollback.is_empty() || app.pending_clear);
@@ -856,7 +1042,23 @@ fn run_loop(
                 }
             }
         } else if event::poll(Duration::from_millis(poll_ms))? {
-            match event::read()? {
+            // (a burst of wheel events is one scroll: the screen is painted once, not once each)
+            let mut next = Some(event::read()?);
+            while let Some(event) = next.take() {
+            match event {
+                Event::Mouse(m) if app.config.fixed_bar && !app.relay.active && wheel_delta(&m).is_some() => {
+                    let mut delta = wheel_delta(&m).unwrap_or(0);
+                    while event::poll(Duration::ZERO)? {
+                        match event::read()? {
+                            Event::Mouse(m2) if wheel_delta(&m2).is_some() => delta += wheel_delta(&m2).unwrap_or(0),
+                            other => {
+                                next = Some(other);
+                                break;
+                            }
+                        }
+                    }
+                    scroll_output(terminal, app, delta)?;
+                }
                 Event::Key(k) => {
                     use crossterm::event::{KeyCode, KeyModifiers};
                     let page = (terminal.get_frame().area().y as i64 - 1).max(1);
@@ -874,14 +1076,7 @@ fn run_loop(
                     snap_to_live(terminal, app)?;
                     app.handle_paste(&text)
                 }
-                Event::Mouse(m) if app.config.fixed_bar && !app.relay.active => {
-                    use crossterm::event::MouseEventKind;
-                    match m.kind {
-                        MouseEventKind::ScrollUp => scroll_output(terminal, app, 3)?,
-                        MouseEventKind::ScrollDown => scroll_output(terminal, app, -3)?,
-                        _ => {}
-                    }
-                }
+                Event::Mouse(m) if app.config.fixed_bar && !app.relay.active => handle_mouse(terminal, app, m)?,
                 Event::Resize(new_cols, new_rows) => {
                     app.scroll_off = 0; // the repaint below shows the end
                     app.term_cols = new_cols;
@@ -896,6 +1091,7 @@ fn run_loop(
                     pending_resize = Some(std::time::Instant::now());
                 }
                 _ => {}
+            }
             }
         }
 

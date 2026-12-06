@@ -408,11 +408,30 @@ shrinks again when you delete text.
   | Output arrives while you look at old lines | it waits, and shows when you are back at the end |
   | `vim`, `less`, `emacs`, `ssh`... | they get the mouse while they run |
 
-  It scrolls the last 20000 lines brash has printed. The price is the mouse: with it taken by
-  brash, **to select text hold `Shift`** (`Alt` in some terminals), and the terminal's own
-  scrollback no longer moves with the wheel (`tmux` copy mode still works). The terminal must
-  report the wheel (every common one does); if yours does not, or you prefer its own
-  selection, set `fixed_bar = 0`.
+  It scrolls the last 20000 lines brash has printed (`scrollback_lines` keeps more). The price
+  is the mouse: with it taken by brash, the terminal's own scrollback no longer moves with the
+  wheel (`tmux` copy mode still works), and **selecting text** works as the next paragraphs say.
+  The terminal must report the wheel (every common one does); if yours does not, or you prefer
+  its own selection, set `fixed_bar = 0`.
+
+  **Selecting and copying.** In the terminals that are known to take a copy sent by a program
+  (kitty, WezTerm, Alacritty, foot, Ghostty and Windows Terminal), brash selects by itself:
+
+  | You do | What happens |
+  |---|---|
+  | Drag | the text is marked and, on release, **copied to the clipboard** (`Copied N characters` appears under the bar) |
+  | Double click | the word under the pointer is copied |
+  | Triple click | the row is copied |
+  | Drag, with the wheel turned meanwhile | the selection goes on through what is off screen |
+  | Any key, a new command, new output | the mark goes away |
+
+  A line that the screen wrapped is copied as one line. The copy travels as an OSC 52
+  sequence, so it also works over `ssh`. In other terminals (GNOME Terminal, Konsole, Apple's
+  Terminal, xterm...) brash does not select: the mouse tries to drag, and brash says `Hold Shift
+  to select text` under the bar (not more than once every 30 seconds; `select_hint = 0` turns
+  that off), and `Shift`+drag is the terminal's own selection. `selection = 1` makes brash
+  select in any terminal (iTerm2 needs "Applications in terminal may access clipboard" turned
+  on, and tmux `set -g set-clipboard on`; without that nothing is copied), `selection = 0` never.
 
 ---
 
@@ -450,7 +469,10 @@ Rules:
 | Key | Default | Meaning |
 |---|---|---|
 | `shell` | `$SHELL` | The shell commands run with: a path (`/bin/zsh`) or a name found in the `PATH` (`fish`). `~` is expanded. |
-| `fixed_bar` | `1` | `1`: **the bar stays still while the output scrolls.** The mouse wheel (and `Shift+PageUp` / `Shift+PageDown`) scroll the output above the bar, and the bar with the rows above and under it does not move; any key, a new command or a window resize bring the output back to its end, and output that arrives while you are looking at older lines waits (a `↓ N` mark in the corner says how far up you are). It keeps what has been printed in memory (the last 20000 lines). The price: brash takes the mouse from the terminal, so the terminal's own scrollback does not scroll and **selecting text needs `Shift` held** (or `Alt` in some terminals). Full-screen programs (`vim`, `less`, `emacs`) get the mouse back while they run. With `0` the mouse stays with the terminal: the wheel scrolls its scrollback (the bar with it) and text is selected as usual. |
+| `fixed_bar` | `1` | `1`: **the bar stays still while the output scrolls.** The mouse wheel (and `Shift+PageUp` / `Shift+PageDown`) scroll the output above the bar, and the bar with the rows above and under it does not move; any key, a new command or a window resize bring the output back to its end, and output that arrives while you are looking at older lines waits (a `↓ N` mark in the corner says how far up you are). It keeps what has been printed in memory (the last 20000 lines). The price: brash takes the mouse from the terminal, so the terminal's own scrollback does not scroll and text is selected by brash itself where the terminal takes the copy (`selection`), and with `Shift` held (or `Alt` in some terminals) elsewhere. Full-screen programs (`vim`, `less`, `emacs`) get the mouse back while they run. With `0` the mouse stays with the terminal: the wheel scrolls its scrollback (the bar with it) and text is selected as usual. |
+| `select_hint` | `1` | `0` or `1`: with `fixed_bar`, when the mouse tries to select text in a terminal where brash does not do it, say under the bar that `Shift` is needed (at most every 30 seconds). |
+| `selection` | `auto` | With `fixed_bar`, who selects text with the mouse: `auto` (brash does, in the terminals known to take the copy: kitty, WezTerm, Alacritty, foot, Ghostty, Windows Terminal), `1` (brash does, in any terminal) or `0` (never: `Shift`+drag). Copying is done by the terminal through OSC 52, which iTerm2 and tmux only accept if told to. |
+| `scrollback_lines` | `20000` | With `fixed_bar`, how many lines of output brash keeps to scroll back to. It can only be raised: less than 20000 is refused with a warning; the most is 1000000 (each line takes memory). |
 | `history_file` | `~/.brash_history` | Where the history is kept. `~` is expanded; the directory is created (mode `0700`) if it does not exist; `""` keeps **no history at all**. It is brash's own file, one command per line: do not point it at your shell's `$HISTFILE` (zsh writes another format into it, and the two would spoil each other). |
 | `history_size` | `2000` | How many commands are loaded and kept; the file is shortened to them when it holds more than twice as many. `0` keeps none. |
 | `cmd` | *(none)* | A command run **once when brash starts**, right after the logo. Only its output is shown: no line before it, no result line after it (no time, no `✓`/`✗`), and it is not added to the history or to `\?`/`\R`. Use it for things that print and end, such as `fastfetch`, `date`, `fortune` or a status script. `cd ~/work` and `export NAME=value` also work and print nothing. It is not for full-screen programs (`vim`, `htop`). |
@@ -1155,8 +1177,14 @@ turn the escape codes into display properties and delete them from the text, so 
 buffer stores plain text; generate the file outside Emacs.
 
 **With `fixed_bar` I cannot select text with the mouse.** brash has the mouse so that the
-wheel scrolls the output. Hold `Shift` (or `Alt`, in some terminals) while you drag. If you
-never want that, set `fixed_bar = 0` in `[system]`.
+wheel scrolls the output. In kitty, WezTerm, Alacritty, foot, Ghostty and Windows Terminal it
+selects and copies by itself; in the others hold `Shift` (or `Alt`, in some terminals) while you
+drag, or set `selection = 1` if yours takes OSC 52 copies. If you never want any of that, set
+`fixed_bar = 0` in `[system]`.
+
+**brash says `Copied` but nothing is in the clipboard.** The terminal ignored the copy (OSC 52).
+iTerm2: Settings > General > Selection > "Applications in terminal may access clipboard"; tmux:
+`set -g set-clipboard on`; xterm: `allowWindowOps`. Otherwise use `selection = 0` and `Shift`+drag.
 
 **My aliases do not work.** brash reads them from the shell in `[system] shell`
 (`shell -i -c alias`). Check that `shell` is the shell where they are defined.

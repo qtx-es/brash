@@ -3,7 +3,7 @@ use ratatui::{
     layout::{Constraint, Layout, Rect},
     style::{Color, Modifier, Style, Stylize},
     text::{Line, Span},
-    widgets::{Block as UiBlock, BorderType, Borders, Paragraph, Wrap},
+    widgets::{Block as UiBlock, BorderType, Borders, Clear, Paragraph, Wrap},
 };
 
 use crate::app::{App, Block};
@@ -541,7 +541,13 @@ fn render_bar(frame: &mut Frame, app: &App, area: Rect, comp_area: Rect) {
 /// `bar_command_right`: at the right end of the last row of the typed command, in the room
 /// the text leaves (it is cut, never drawn over what you type).
 fn draw_command_right(frame: &mut Frame, app: &App, area: Rect, line_top: bool, line_bottom: bool) {
-    let Some(p) = app.bar_command_right() else { return };
+    // a short message (how to select text, that something was copied) takes this place for a few
+    // seconds, over what would be there
+    let toast = app.toast_text();
+    let prompt = app.bar_command_right();
+    if toast.is_none() && prompt.is_none() {
+        return;
+    }
     let inner = area.height.saturating_sub(line_top as u16 + line_bottom as u16);
     if inner == 0 || area.width < 3 {
         return;
@@ -559,7 +565,17 @@ fn draw_command_right(frame: &mut Frame, app: &App, area: Rect, line_top: bool, 
         return;
     }
     let room = Rect::new(used, y, area.x + area.width - used, 1);
-    draw_prompts(frame, room, &[(Some(p), 2, y)]);
+    if let Some(text) = toast {
+        // right-aligned, cut to what fits
+        let fits: String = text.chars().take(room.width.saturating_sub(1) as usize).collect();
+        let len = Line::from(fits.clone()).width() as u16;
+        let style = Style::default().fg(crate::theme::colors().warn);
+        let at = Rect::new(room.x + room.width - len - 1, y, len + 1, 1);
+        frame.render_widget(Clear, at);
+        frame.render_widget(Paragraph::new(Span::styled(fits, style)), Rect::new(at.x, y, len, 1));
+        return;
+    }
+    draw_prompts(frame, room, &[(prompt, 2, y)]);
 }
 
 fn render_bar_body(frame: &mut Frame, app: &App, area: Rect, comp_area: Rect) {

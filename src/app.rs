@@ -104,6 +104,15 @@ pub struct App {
     pub history: Vec<Line<'static>>,
     /// `fixed_bar`: how many rows up from the end of the history the output is scrolled (0: live).
     pub scroll_off: usize,
+    /// `fixed_bar`: brash itself selects (and copies) text dragged with the mouse.
+    pub own_selection: bool,
+    /// What is selected now (in output rows, see `selection`), and whether the button is down.
+    pub selection: Option<crate::selection::Selection>,
+    pub selecting: bool,
+    pub clicks: crate::selection::Clicks,
+    /// A short message for the row under the bar, until the time it carries.
+    toast: Option<(String, Instant)>,
+    last_hint: Option<Instant>,
     pub pending_clear: bool,
     /// The logo, until it is printed (it can be played as an animation).
     pub banner: Option<Vec<Line<'static>>>,
@@ -302,6 +311,17 @@ impl App {
             startup_notes,
             history: Vec::new(),
             scroll_off: 0,
+            own_selection: cfg.fixed_bar
+                && match cfg.selection {
+                    crate::config::SelectionMode::On => true,
+                    crate::config::SelectionMode::Off => false,
+                    crate::config::SelectionMode::Auto => crate::selection::osc52_supported(&|k| std::env::var(k).ok()),
+                },
+            selection: None,
+            selecting: false,
+            clicks: Default::default(),
+            toast: None,
+            last_hint: None,
             pending_clear: true,
             banner: if banner_lines.is_empty() { None } else { Some(banner_lines) },
             logo_fx,
@@ -431,6 +451,30 @@ impl App {
 
     pub fn spinner_char(&self) -> &str {
         SPINNER_FRAMES[self.spinner_frame % SPINNER_FRAMES.len()]
+    }
+
+    /// A message on the row under the bar for a few seconds.
+    pub fn show_toast(&mut self, text: impl Into<String>) {
+        self.toast = Some((text.into(), Instant::now() + std::time::Duration::from_secs(4)));
+    }
+
+    /// The message, while it lasts.
+    pub fn toast_text(&self) -> Option<&str> {
+        match &self.toast {
+            Some((t, until)) if Instant::now() < *until => Some(t),
+            _ => None,
+        }
+    }
+
+    /// Tell how to select text when the mouse tried and brash does not do it (`select_hint`),
+    /// at most every 30 seconds so that it does not get in the way of someone who is dragging.
+    pub fn show_select_hint(&mut self, text: &str) {
+        let now = Instant::now();
+        if !self.config.select_hint || self.last_hint.is_some_and(|t| now.duration_since(t).as_secs() < 30) {
+            return;
+        }
+        self.last_hint = Some(now);
+        self.show_toast(text);
     }
 
     pub fn tick_spinner(&mut self) {

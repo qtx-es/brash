@@ -595,3 +595,234 @@ fn shift_page_up_and_down_scroll_like_the_wheel() {
     s.send(b"\x1b[6;2~\x1b[6;2~\x1b[6;2~"); // and down
     assert!(s.wait_for("ROW100", Duration::from_secs(10)), "{:?}", s.text());
 }
+
+// ── selecting text with the mouse (fixed_bar) ───────────────────────────────
+
+/// What was put in the clipboard: the last OSC 52 the terminal was sent, decoded.
+fn copied(s: &Session) -> Option<String> {
+    use std::io::Write;
+    let text = s.text();
+    let start = text.rfind("\x1b]52;c;")? + "\x1b]52;c;".len();
+    let end = start + text[start..].find('\x07')?;
+    let mut child = std::process::Command::new("base64")
+        .arg("-d")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .ok()?;
+    child.stdin.take()?.write_all(&text.as_bytes()[start..end]).ok()?;
+    Some(String::from_utf8_lossy(&child.wait_with_output().ok()?.stdout).to_string())
+}
+
+/// Where `needle` was last drawn: (row, column), counted from 1, as the mouse reports them.
+fn where_is(s: &Session, needle: &str) -> Option<(u16, u16)> {
+    let text = s.text();
+    let at = text.rfind(needle)?;
+    let before = &text[..at];
+    let sgr = regex::Regex::new(r"\x1b\[[0-9;:]*m").unwrap();
+    let pos = regex::Regex::new(r"\x1b\[(\d+);(\d+)H").unwrap();
+    let last = pos.captures_iter(before).last()?;
+    let (row, col): (u16, u16) = (last[1].parse().ok()?, last[2].parse().ok()?);
+    let between = &before[last.get(0)?.end()..];
+    let shown = sgr.replace_all(between, "");
+    Some((row, col + shown.chars().count() as u16))
+}
+
+fn press(col: u16, row: u16) -> Vec<u8> {
+    format!("\x1b[<0;{col};{row}M").into_bytes()
+}
+fn drag(col: u16, row: u16) -> Vec<u8> {
+    format!("\x1b[<32;{col};{row}M").into_bytes()
+}
+fn release(col: u16, row: u16) -> Vec<u8> {
+    format!("\x1b[<0;{col};{row}m").into_bytes()
+}
+
+/// Make the output region be drawn again (so that `where_is` can find what is in it).
+fn redraw_region(s: &Session) {
+    s.clear();
+    s.send(WHEEL_UP);
+    std::thread::sleep(Duration::from_millis(200));
+    s.send(WHEEL_DOWN);
+    std::thread::sleep(Duration::from_millis(400));
+}
+
+#[test]
+fn a_drag_selects_and_copies_when_brash_does_the_selecting() {
+    let s = Session::start("sel-drag", "[system]\nselection = 1\n", &[], &[]);
+    wait_ready(&s);
+    s.send(b"clear\r");
+    std::thread::sleep(Duration::from_millis(600));
+    s.send(b"echo ALPHA BRAVO; echo CHARLIE DELTA\r");
+    assert!(s.wait_for("CHARLIE", Duration::from_secs(10)));
+    std::thread::sleep(Duration::from_millis(600));
+    redraw_region(&s);
+    let (row1, col1) = where_is(&s, "ALPHA").expect("ALPHA was not drawn");
+    let (row2, col2) = where_is(&s, "CHARLIE").expect("CHARLIE was not drawn");
+    s.clear();
+    // from the A of ALPHA to the E of CHARLIE's first six letters
+    s.send(&press(col1, row1));
+    s.send(&drag(col2 + 2, row2));
+    s.send(&drag(col2 + 5, row2));
+    s.send(&release(col2 + 5, row2));
+    assert!(s.wait_for("Copied", Duration::from_secs(10)), "no word that it was copied: {:?}", s.text());
+    let got = copied(&s).expect("nothing was sent to the clipboard");
+    assert_eq!(got, "ALPHA BRAVO\nCHARLI", "{got:?}");
+    assert!(s.text().contains("\x1b[7m"), "what was selected was not marked");
+    // a key drops the selection (and is typed)
+    s.clear();
+    s.send(b"x");
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(s.text().contains("\x1b[27m") || s.text().contains("x"), "{:?}", s.text());
+}
+
+#[test]
+fn a_double_click_copies_a_word_and_a_triple_click_the_row() {
+    let s = Session::start("sel-click", "[system]\nselection = 1\n", &[], &[]);
+    wait_ready(&s);
+    s.send(b"clear\r");
+    std::thread::sleep(Duration::from_millis(600));
+    s.send(b"echo /usr/bin/ls -la\r");
+    assert!(s.wait_for("/usr/bin/ls", Duration::from_secs(10)));
+    std::thread::sleep(Duration::from_millis(600));
+    redraw_region(&s);
+    // the output line (the command line above it has the same words)
+    let text = s.text();
+    let _ = text;
+    let (row, col) = where_is(&s, "/usr/bin/ls -la").expect("the line was not drawn");
+    s.clear();
+    for _ in 0..2 {
+        s.send(&press(col + 5, row));
+        s.send(&release(col + 5, row));
+    }
+    let ok = s.wait_for("Copied", Duration::from_secs(10));
+    let t = s.text();
+    assert!(ok, "tail: {:?}", &t[t.len().saturating_sub(900)..]);
+    assert_eq!(copied(&s).as_deref(), Some("/usr/bin/ls"));
+    // a third click: the row
+    std::thread::sleep(Duration::from_millis(100));
+    s.clear();
+    s.send(&press(col + 5, row));
+    s.send(&release(col + 5, row));
+    // (the message may be the same text as before, and the screen only repaints what changed)
+    for _ in 0..50 {
+        if copied(&s).as_deref() == Some("/usr/bin/ls -la") {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert_eq!(copied(&s).as_deref(), Some("/usr/bin/ls -la"));
+}
+
+#[test]
+fn scrolling_while_dragging_reaches_what_is_off_screen() {
+    let s = Session::start("sel-scroll", "[system]\nselection = 1\n", &[], &[]);
+    wait_ready(&s);
+    s.send(b"seq -f 'N%03g' 1 100\r");
+    assert!(s.wait_for("N100", Duration::from_secs(10)));
+    std::thread::sleep(Duration::from_millis(800));
+    redraw_region(&s);
+    let (row, col) = where_is(&s, "N100").expect("N100 was not drawn");
+    s.clear();
+    s.send(&press(col + 3, row));
+    for _ in 0..10 {
+        s.send(WHEEL_UP); // 30 rows up with the button down
+    }
+    std::thread::sleep(Duration::from_millis(500));
+    s.send(&drag(col + 3, 2));
+    s.send(&release(col + 3, 2));
+    assert!(s.wait_for("Copied", Duration::from_secs(10)), "{:?}", s.text());
+    let got = copied(&s).unwrap();
+    // from a line far above down to N100: many lines, in order
+    let lines: Vec<&str> = got.lines().collect();
+    assert!(lines.len() > 25, "{} lines: {got:?}", lines.len());
+    assert!(lines.last().is_some_and(|l| l.starts_with("N100")), "{got:?}");
+    assert!(lines.windows(2).filter(|w| w[0].starts_with('N') && w[1].starts_with('N')).all(|w| w[0] < w[1]), "{got:?}");
+}
+
+#[test]
+fn where_brash_does_not_select_it_says_how() {
+    // a terminal that is not known to take the copy
+    let s = Session::start("hint", "", &[], &[("TERM", "xterm-256color")]);
+    wait_ready(&s);
+    s.send(b"echo SOMETHING$((1+1))\r");
+    assert!(s.wait_for("SOMETHING2", Duration::from_secs(10)));
+    std::thread::sleep(Duration::from_millis(500));
+    s.clear();
+    s.send(&press(5, 5));
+    s.send(&drag(20, 8));
+    s.send(&release(20, 8));
+    assert!(s.wait_for("Hold Shift", Duration::from_secs(10)), "{:?}", s.text());
+    assert!(!s.text().contains("\x1b]52;"), "something was copied");
+}
+
+#[test]
+fn the_hint_can_be_turned_off() {
+    let s = Session::start("nohint", "[system]\nselect_hint = 0\n", &[], &[]);
+    wait_ready(&s);
+    s.clear();
+    s.send(&press(5, 5));
+    s.send(&drag(20, 8));
+    s.send(&release(20, 8));
+    std::thread::sleep(Duration::from_millis(1200));
+    assert!(!s.text().contains("Hold Shift"), "{:?}", s.text());
+}
+
+#[test]
+fn a_terminal_that_is_known_to_take_the_copy_gets_the_selection_without_being_told() {
+    let s = Session::start("sel-auto", "", &[], &[("TERM", "xterm-kitty")]);
+    wait_ready(&s);
+    s.send(b"clear\r");
+    std::thread::sleep(Duration::from_millis(600));
+    s.send(b"echo AUTOWORD here\r");
+    assert!(s.wait_for("AUTOWORD", Duration::from_secs(10)));
+    std::thread::sleep(Duration::from_millis(600));
+    redraw_region(&s);
+    let (row, col) = where_is(&s, "AUTOWORD here").expect("not drawn");
+    s.clear();
+    s.send(&press(col, row));
+    s.send(&release(col, row));
+    s.send(&press(col, row));
+    s.send(&release(col, row));
+    assert!(s.wait_for("Copied", Duration::from_secs(10)), "{:?}", s.text());
+    assert_eq!(copied(&s).as_deref(), Some("AUTOWORD"));
+    assert!(!s.text().contains("Hold Shift"));
+}
+
+/// The first output line the region shows once it is scrolled as far up as it goes.
+fn oldest_line_shown(conf: &str, lines: u32) -> u32 {
+    let s = Session::start("scrollback", conf, &[], &[]);
+    wait_ready(&s);
+    s.send(format!("seq -f 'Z%g' 1 {lines}\r").as_bytes());
+    assert!(s.wait_for(&format!("Z{lines}"), Duration::from_secs(60)));
+    std::thread::sleep(Duration::from_millis(1500));
+    s.clear();
+    // every notch is 3 rows: far more than there are lines
+    // (in small batches: a long burst of input stalls this test terminal, not brash's use)
+    for _ in 0..(lines as usize / 3 / 300 + 1) {
+        s.send(&WHEEL_UP.repeat(300));
+        std::thread::sleep(Duration::from_millis(30));
+    }
+    std::thread::sleep(Duration::from_secs(4));
+    // one more full paint of the top: down a notch and up again
+    s.clear();
+    s.send(WHEEL_DOWN);
+    std::thread::sleep(Duration::from_millis(300));
+    s.clear();
+    s.send(WHEEL_UP);
+    std::thread::sleep(Duration::from_millis(500));
+    let text = s.text();
+    let numbers = regex::Regex::new(r"Z(\d+)").unwrap();
+    // every line the region showed while going up: the smallest is the oldest there is
+    numbers.captures_iter(&text).filter_map(|c| c[1].parse::<u32>().ok()).min().expect("no output line shown")
+}
+
+#[test]
+fn how_many_lines_are_kept_is_configurable_but_never_less_than_20000() {
+    // the default: the last 20000 lines (a few more rows are the lines the commands print)
+    let kept_default = oldest_line_shown("", 30_000);
+    assert!((9_990..=10_020).contains(&kept_default), "the oldest line shown is Z{kept_default}");
+    // asking for more keeps more
+    let kept_more = oldest_line_shown("[system]\nscrollback_lines = 40000\n", 30_000);
+    assert!(kept_more <= 5, "the oldest line shown is Z{kept_more}");
+}

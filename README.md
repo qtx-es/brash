@@ -19,7 +19,9 @@ so your aliases and tools keep working.
   battery, memory, CPU, public/private IP, Python environment, ssh...
 * **Readline editing**, history search, tab completion.
 * **A bar that stays still** (`fixed_bar`, on by default): the mouse wheel scrolls only the
-  output, and the bar with its rows above and under it does not move.
+  output, and the bar with its rows above and under it does not move. Text dragged with the mouse is
+  selected and copied by brash itself in the terminals that take it (kitty, WezTerm, Alacritty,
+  foot, Ghostty, Windows Terminal), even over `ssh`.
 * **Real programs just work**: `vim`, `less`, `htop`, `ssh`, REPLs and full-screen apps get
   the terminal.
 * **Where a shell is expected**: `brash -c 'cmd'`, scripts, commands on stdin and `-l` login
