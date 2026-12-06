@@ -3,6 +3,7 @@ mod banner;
 mod config;
 mod keys;
 mod builtins;
+mod cli;
 mod completion;
 mod executor;
 mod fx;
@@ -369,7 +370,15 @@ Usage: brash [OPTION]
 Without options it starts the shell. Settings live in ~/.config/brash/brash.conf:
 [style] (looks), [system] (the shell) and [segments] (your own commands for prompts).
 
+It can stand where a shell is expected: `brash -c COMMAND [NAME [ARG...]]`, `brash SCRIPT`,
+`brash -s`, and commands on standard input (`echo ls | brash`) are run by the shell it wraps
+([system] shell, else $SHELL, else /bin/sh), which gets the same arguments and keeps the exit
+status. With -l or --login, or started as a login shell (chsh, ssh), it takes the environment
+of a login session of that shell first.
+
 Options:
+  -i                     interactive (the default on a terminal; accepted for compatibility)
+  -l, --login            a login shell: take the environment of a login session first
   --list-themes          the color themes (built-in and your .theme files)
   --preview-theme NAME   what theme NAME looks like, in its colors (\"all\": every theme)
   --dump-theme NAME      a complete .theme file with the colors of theme NAME
@@ -383,6 +392,20 @@ Options:
 ";
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // A shell is expected to take `-c command`, a script, or commands on stdin: then brash is
+    // out of the way and the shell it wraps runs them. Only a terminal gets the bar.
+    let os_args: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    let argv0 = os_args.first().cloned().unwrap_or_default();
+    let login = match cli::decide(
+        &argv0,
+        os_args.get(1..).unwrap_or(&[]),
+        cli::is_tty(0),
+        cli::is_tty(1),
+    ) {
+        cli::Invocation::Forward { args } => cli::forward(args),
+        cli::Invocation::Ui { login } => login,
+        cli::Invocation::Own => false,
+    };
     if std::env::args().any(|a| a == "--help" || a == "-h") {
         print!("{}", HELP);
         return Ok(());
@@ -454,6 +477,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 std::process::exit(1);
             }
         };
+    }
+    // as a login shell nothing has read /etc/profile or ~/.profile: take the environment of a
+    // login session of the shell brash wraps (before any thread exists)
+    if login {
+        cli::import_login_environment();
     }
     // everything brash starts (the shell, the programs, other shells) can tell it is inside brash
     std::env::set_var("BRASH", "1");

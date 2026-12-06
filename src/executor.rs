@@ -15,7 +15,23 @@ pub fn shell() -> String {
 }
 
 fn env_shell() -> String {
-    std::env::var("SHELL").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "/bin/sh".to_string())
+    std::env::var("SHELL")
+        .ok()
+        // brash as the login shell: `$SHELL` is brash itself, which cannot be what it wraps
+        .filter(|s| !s.is_empty() && !is_brash(s))
+        .unwrap_or_else(|| "/bin/sh".to_string())
+}
+
+/// Is `path` this very program? (A shell that is brash would run brash for every command.)
+pub fn is_brash(path: &str) -> bool {
+    let p = std::path::Path::new(path);
+    if p.file_name().is_some_and(|n| n == "brash") {
+        return true;
+    }
+    match (p.canonicalize(), std::env::current_exe().and_then(|e| e.canonicalize())) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    }
 }
 
 fn is_executable(p: &std::path::Path) -> bool {
@@ -49,20 +65,30 @@ pub fn find_shell(name: &str, path_var: &str) -> Result<String, String> {
         .ok_or_else(|| format!("\"{}\" was not found in PATH", name))
 }
 
-/// Choose the shell from `[system] shell`. Returns a warning if it cannot be used, and then
-/// `$SHELL` (or `/bin/sh`) is used instead. Call it once, before anything runs a command.
-pub fn init_shell(configured: Option<&str>) -> Option<String> {
+/// The shell for `[system] shell` (`configured`): that one, or `$SHELL` (or `/bin/sh`) with a
+/// warning if it cannot be used.
+pub fn choose_shell(configured: Option<&str>) -> (String, Option<String>) {
     let fallback = env_shell();
-    let (chosen, warning) = match configured {
+    match configured {
         None => (fallback, None),
         Some(want) => match find_shell(want, &std::env::var("PATH").unwrap_or_default()) {
+            Ok(p) if is_brash(&p) => {
+                let msg = format!("brash: cannot use shell \"{}\": it is brash itself; using {}", want, fallback);
+                (fallback, Some(msg))
+            }
             Ok(p) => (p, None),
             Err(why) => {
                 let msg = format!("brash: cannot use shell \"{}\": {}; using {}", want, why, fallback);
                 (fallback, Some(msg))
             }
         },
-    };
+    }
+}
+
+/// Choose the shell from `[system] shell`. Returns a warning if it cannot be used, and then
+/// `$SHELL` (or `/bin/sh`) is used instead. Call it once, before anything runs a command.
+pub fn init_shell(configured: Option<&str>) -> Option<String> {
+    let (chosen, warning) = choose_shell(configured);
     let _ = SHELL.set(chosen);
     warning
 }

@@ -108,15 +108,39 @@ curl -fsSL https://raw.githubusercontent.com/s-brue/brash/main/uninstall.sh | sh
 
 ### Is brash a shell? Can it be my login shell?
 
-brash is a **shell wrapper**, not a shell: it draws the bar, edits the line, and
-hands every command to the shell you configured (`shell -c "..."`). It has no scripting
-language, no job control, and it does not read `.profile`/`.bash_profile`. Because of that
-it should **not** be your *login shell* (`chsh`): it does not accept `-c command`, which
-`ssh host command`, `scp`, `rsync` and `git` over ssh rely on, so they would break.
+brash is a **shell wrapper**, not a shell: it draws the bar, edits the line, and hands every
+command to the shell you configured (`shell -c "..."`). It has no scripting language and no job
+control of its own.
 
-Use it **from** your shell instead: type `brash`, or make your shell start it (next
-section). brash sets the variable **`BRASH=1`** in its own environment, so everything it
-starts (and any shell you run inside it) can tell it is inside brash.
+It can still stand where a shell is expected, because whenever it is not drawing the bar it
+**gets out of the way and runs the shell it wraps** (`[system] shell`, else `$SHELL`, else
+`/bin/sh`) with the very same arguments, so quoting, `$0`, options and the exit status are that
+shell's own:
+
+| You run | What happens |
+|---|---|
+| `brash` (on a terminal) | the bar |
+| `brash -c 'cmd' [name [arg...]]` | the shell runs `cmd`; brash's exit status is the command's |
+| `brash script.sh args` | the shell runs the script |
+| `echo ls \| brash`, `brash -s`, or any use without a terminal | the shell reads its commands from standard input |
+| `brash -lc 'cmd'`, `brash -e ...`, `brash --norc ...` | the shell gets the options as they are |
+
+That is what `ssh host command`, `scp`, `rsync`, `git` over ssh, `sudo -u user -s` and programs
+that run `$SHELL -c` need, so brash can be your **login shell** (`chsh -s "$(command -v brash)"`;
+the path must be listed in `/etc/shells`). Say which shell does the work in `[system] shell`;
+without it brash uses `$SHELL`, and when that is brash itself, `/bin/sh`. brash refuses to wrap
+itself.
+
+A login shell (`-l`, `--login`, or started with a name that begins with `-`, as `login` and
+`sshd` do) normally reads `/etc/profile` and `~/.profile`. brash does not, so it asks the shell
+it wraps for the environment of a *login* session (`shell -l -c env`, at most 10 seconds) and
+takes it as its own before showing the bar: `PATH` and the rest of your profile are there.
+Settings that only exist in an interactive session (aliases, functions) come from the shell's
+rc file, as always.
+
+Or use it **from** your shell: type `brash`, or make your shell start it (next section). brash
+sets the variable **`BRASH=1`** in its own environment, so everything it starts (and any shell
+you run inside it) can tell it is inside brash.
 
 ### Start brash automatically and leave with it
 
@@ -1021,12 +1045,18 @@ the warnings are seen, the logo turns red and shakes (see [section 8](#8-the-log
 
 ```
 brash [OPTION]
+brash -c COMMAND [NAME [ARG...]]
+brash [SHELL-OPTION...] SCRIPT [ARG...]
 ```
 
-Without options brash starts the shell.
+Without options brash starts the bar. With `-c`, a script, any option that is not in the table
+(`-s`, `-e`, `--norc`...), or without a terminal on standard input or output, it runs the shell it
+wraps with the same arguments (see *Is brash a shell?* above).
 
 | Option | What it does |
 |---|---|
+| `-i` | interactive: the default on a terminal, accepted for compatibility |
+| `-l`, `--login` | a login shell: take the environment of a login session of the wrapped shell first |
 | `--list-themes` | list the built-in themes and your `.theme` files |
 | `--preview-theme NAME` | show what theme `NAME` looks like; `all` shows every theme |
 | `--dump-theme NAME` | print a complete `.theme` file with the colors of `NAME` |

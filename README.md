@@ -20,6 +20,8 @@ so your aliases and tools keep working.
 * **Readline editing**, history search, tab completion.
 * **Real programs just work**: `vim`, `less`, `htop`, `ssh`, REPLs and full-screen apps get
   the terminal.
+* **Where a shell is expected**: `brash -c 'cmd'`, scripts, commands on stdin and `-l` login
+  shells are handed to the shell it wraps, so `ssh host cmd` works with brash as your login shell.
 * **One static binary**, no dependencies, one commented configuration file.
 
 ![Modes](docs/img/mode-simple.svg)
