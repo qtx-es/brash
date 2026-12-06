@@ -372,7 +372,7 @@ nothing to offer, brash falls back to its own completion. For other shells (bash
 uses its own: their programmable completion cannot be asked for in the same way.
 
 The history is kept in `~/.brash_history` (the last 2000 commands are loaded; the file is shortened to
-them when it passes 4000). Only its owner can read it (mode `0600`). A command typed **with a space
+them when it passes 4000; `[system] history_file` and `history_size` change both). Only its owner can read it (mode `0600`). A command typed **with a space
 before it is not recorded**, which is how to keep a password out of it, and the same command twice in a
 row is kept once.
 
@@ -425,6 +425,8 @@ Rules:
 | Key | Default | Meaning |
 |---|---|---|
 | `shell` | `$SHELL` | The shell commands run with: a path (`/bin/zsh`) or a name found in the `PATH` (`fish`). `~` is expanded. |
+| `history_file` | `~/.brash_history` | Where the history is kept. `~` is expanded; the directory is created (mode `0700`) if it does not exist; `""` keeps **no history at all**. It is brash's own file, one command per line: do not point it at your shell's `$HISTFILE` (zsh writes another format into it, and the two would spoil each other). |
+| `history_size` | `2000` | How many commands are loaded and kept; the file is shortened to them when it holds more than twice as many. `0` keeps none. |
 | `cmd` | *(none)* | A command run **once when brash starts**, right after the logo. Only its output is shown: no line before it, no result line after it (no time, no `✓`/`✗`), and it is not added to the history or to `\?`/`\R`. Use it for things that print and end, such as `fastfetch`, `date`, `fortune` or a status script. `cd ~/work` and `export NAME=value` also work and print nothing. It is not for full-screen programs (`vim`, `htop`). |
 
 ### `[segments]`

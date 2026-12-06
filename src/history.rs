@@ -1,4 +1,4 @@
-//! The history of commands: `~/.brash_history`, one command per line.
+//! The history of commands: `~/.brash_history` (or `[system] history_file`), one command per line.
 //!
 //! It is the file where passwords end up (`mysql -pSECRET`, `export TOKEN=...`), so it belongs to
 //! its owner alone (mode 0600, also for a file an older version made with the default mode), it
@@ -6,16 +6,45 @@
 
 use std::fs::OpenOptions;
 use std::io::Write;
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
-/// How many commands are loaded (and kept when the file is shortened).
-const MAX_ENTRIES: usize = 2000;
-/// The file is shortened to `MAX_ENTRIES` when it holds more than this many.
-const COMPACT_ABOVE: usize = 2 * MAX_ENTRIES;
+/// How many commands are kept when `[system] history_size` does not say.
+const DEFAULT_SIZE: usize = 2000;
 
-fn history_path() -> PathBuf {
-    dirs::home_dir().unwrap_or_else(|| PathBuf::from(".")).join(".brash_history")
+/// Where the history is and how long it is (`[system] history_file` and `history_size`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Store {
+    /// `None`: no history is read or written.
+    path: Option<PathBuf>,
+    size: usize,
+}
+
+impl Store {
+    /// From the configuration: no file given is `~/.brash_history`, an empty one is no history.
+    pub fn new(file: Option<&str>, size: Option<usize>) -> Store {
+        let path = match file {
+            None => Some(dirs::home_dir().unwrap_or_else(|| PathBuf::from(".")).join(".brash_history")),
+            Some("") => None,
+            Some(f) => Some(PathBuf::from(f)),
+        };
+        Store { path, size: size.unwrap_or(DEFAULT_SIZE) }
+    }
+
+    pub fn load(&self) -> Vec<String> {
+        match &self.path {
+            Some(p) if self.size > 0 => load_from(p, self.size),
+            _ => Vec::new(),
+        }
+    }
+
+    pub fn append(&self, cmd: &str) {
+        if let Some(p) = &self.path {
+            if self.size > 0 {
+                append_to(p, cmd);
+            }
+        }
+    }
 }
 
 /// Is this command to be remembered? Not one that began with a space (that is how you keep a
@@ -34,23 +63,15 @@ fn private(path: &Path) {
     }
 }
 
-pub fn load_history() -> Vec<String> {
-    load_from(&history_path())
-}
-
-pub fn append_history(cmd: &str) {
-    append_to(&history_path(), cmd);
-}
-
-fn load_from(path: &Path) -> Vec<String> {
+fn load_from(path: &Path, max: usize) -> Vec<String> {
     let Ok(content) = std::fs::read_to_string(path) else { return Vec::new() };
     private(path);
     let lines: Vec<String> = content.lines().filter(|l| !l.is_empty()).map(String::from).collect();
-    if lines.len() <= MAX_ENTRIES {
+    if lines.len() <= max {
         return lines;
     }
-    let keep = lines[lines.len() - MAX_ENTRIES..].to_vec();
-    if lines.len() > COMPACT_ABOVE {
+    let keep = lines[lines.len() - max..].to_vec();
+    if lines.len() > 2 * max {
         compact(path, &keep);
     }
     keep
@@ -74,6 +95,10 @@ fn compact(path: &Path, keep: &[String]) {
 }
 
 fn append_to(path: &Path, cmd: &str) {
+    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty() && !d.exists()) {
+        // a directory made for it is private too
+        let _ = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir);
+    }
     if let Ok(mut f) = OpenOptions::new().append(true).create(true).mode(0o600).open(path) {
         let _ = writeln!(f, "{}", cmd);
         private(path);
@@ -83,6 +108,9 @@ fn append_to(path: &Path, cmd: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const MAX_ENTRIES: usize = DEFAULT_SIZE;
+    const COMPACT_ABOVE: usize = 2 * MAX_ENTRIES;
 
     fn dir(tag: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("brash-hist-{}-{}", tag, std::process::id()));
@@ -115,7 +143,7 @@ mod tests {
         append_to(&f, "one");
         append_to(&f, "two");
         assert_eq!(mode(&f), 0o600);
-        assert_eq!(load_from(&f), vec!["one", "two"]);
+        assert_eq!(load_from(&f, MAX_ENTRIES), vec!["one", "two"]);
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -128,7 +156,7 @@ mod tests {
         append_to(&f, "new");
         assert_eq!(mode(&f), 0o600, "closed when something is added");
         std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o666)).unwrap();
-        assert_eq!(load_from(&f), vec!["old secret", "new"]);
+        assert_eq!(load_from(&f, MAX_ENTRIES), vec!["old secret", "new"]);
         assert_eq!(mode(&f), 0o600, "and when it is only read");
         let _ = std::fs::remove_dir_all(&d);
     }
@@ -140,14 +168,14 @@ mod tests {
         // a little over the limit: only the last ones are loaded, the file is left alone
         let few: String = (0..MAX_ENTRIES + 10).map(|i| format!("cmd {i}\n")).collect();
         std::fs::write(&f, &few).unwrap();
-        let loaded = load_from(&f);
+        let loaded = load_from(&f, MAX_ENTRIES);
         assert_eq!((loaded.len(), loaded[0].as_str()), (MAX_ENTRIES, "cmd 10"));
         assert_eq!(std::fs::read_to_string(&f).unwrap(), few);
         // far over it: shortened to the last ones
         let n = COMPACT_ABOVE + 500;
         let many: String = (0..n).map(|i| format!("cmd {i}\n")).collect();
         std::fs::write(&f, &many).unwrap();
-        let loaded = load_from(&f);
+        let loaded = load_from(&f, MAX_ENTRIES);
         assert_eq!((loaded.len(), loaded[0].as_str(), loaded.last().unwrap().as_str()), (MAX_ENTRIES, "cmd 2500", "cmd 4499"));
         let after = std::fs::read_to_string(&f).unwrap();
         assert_eq!(after.lines().count(), MAX_ENTRIES);
@@ -156,12 +184,55 @@ mod tests {
         // and nothing is left behind
         assert_eq!(std::fs::read_dir(&d).unwrap().count(), 1);
         append_to(&f, "next");
-        assert_eq!(load_from(&f).last().map(String::as_str), Some("next"));
+        assert_eq!(load_from(&f, MAX_ENTRIES).last().map(String::as_str), Some("next"));
         let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
     fn no_file_is_an_empty_history() {
-        assert!(load_from(Path::new("/no/such/dir/h")).is_empty());
+        assert!(load_from(Path::new("/no/such/dir/h"), 10).is_empty());
+    }
+
+    #[test]
+    fn the_store_follows_the_configuration() {
+        let home = dirs::home_dir().unwrap().join(".brash_history");
+        assert_eq!(Store::new(None, None).path, Some(home));
+        assert_eq!(Store::new(None, None).size, 2000);
+        assert_eq!(Store::new(Some(""), None).path, None);
+        assert_eq!(Store::new(Some("/x/h"), Some(7)), Store { path: Some(PathBuf::from("/x/h")), size: 7 });
+    }
+
+    #[test]
+    fn a_file_of_your_choice_with_its_own_size_and_directory() {
+        let d = dir("store");
+        let f = d.join("deep/er/history");
+        let st = Store::new(Some(&f.to_string_lossy()), Some(3));
+        for c in ["a", "b", "c", "d", "e"] {
+            st.append(c);
+        }
+        assert_eq!(st.load(), vec!["c", "d", "e"]);
+        assert_eq!(mode(&f), 0o600);
+        assert_eq!(mode(f.parent().unwrap()), 0o700, "the directory made for it is private");
+        // more than twice the size: the file is shortened
+        for c in ["f", "g", "h"] {
+            st.append(c);
+        }
+        assert_eq!(st.load(), vec!["f", "g", "h"]);
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "f\ng\nh\n");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn no_history_when_it_is_turned_off() {
+        let d = dir("off");
+        let f = d.join("h");
+        let off = Store::new(Some(""), None);
+        off.append("secret");
+        assert!(off.load().is_empty());
+        let zero = Store::new(Some(&f.to_string_lossy()), Some(0));
+        zero.append("secret");
+        assert!(zero.load().is_empty());
+        assert!(!f.exists());
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

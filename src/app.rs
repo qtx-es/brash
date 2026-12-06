@@ -6,7 +6,7 @@ use ratatui::text::Line;
 use crate::builtins::{handle_builtin, BuiltinResult};
 use crate::completion::{common_prefix, complete, get_word_boundary, warm_command_cache};
 use crate::executor::{needs_passthrough, spawn_command, PtyHandle};
-use crate::history::{append_history, load_history, should_record};
+use crate::history::should_record;
 use crate::line_buffer::LineBuffer;
 use crate::prompt::{command_prompt, get_git_branch, title_prompt, GitInfo, GitState, LastRun, Prompt, PromptCtx};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -264,10 +264,10 @@ impl App {
             .map(|p| p.to_string_lossy().to_string())
             .unwrap_or_else(|_| ".".to_string());
         let git_branch = get_git_branch(&cwd);
-        let cmd_history = load_history();
         warm_command_cache();
 
         let (cfg, mut problems) = crate::config::load_full();
+        let cmd_history = crate::history::Store::new(cfg.history_file.as_deref(), cfg.history_size).load();
         // the shell must be known before anything runs it (the alias lookup does)
         problems.extend(crate::executor::init_shell(cfg.shell.as_deref()));
         crate::segments::init(&cfg.segments, cfg.segment_ttl);
@@ -457,7 +457,7 @@ impl App {
 
     fn push_cmd(&mut self, cmd: &str) {
         self.cmd_history.push(cmd.to_string());
-        append_history(cmd);
+        crate::history::Store::new(self.config.history_file.as_deref(), self.config.history_size).append(cmd);
     }
 
     pub fn on_pty_output(&mut self, data: Vec<u8>) {

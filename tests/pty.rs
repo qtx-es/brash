@@ -351,3 +351,23 @@ fn export_with_a_command_substitution_reaches_the_next_command() {
     s.send(b"echo GOT[$BRASH_SUB]\r");
     assert!(s.wait_for("GOT[val2]", Duration::from_secs(10)), "{:?}", s.text());
 }
+
+#[test]
+fn the_history_goes_where_the_configuration_says_or_nowhere() {
+    let d = scratch("histfile");
+    let file = d.join("elsewhere/history");
+    let s = Session::start("histfile", &format!("[system]\nhistory_file = \"{}\"\n", file.display()), &[], &[]);
+    wait_ready(&s);
+    s.send(b"echo ELSEWHERE$((1+1))\r");
+    assert!(s.wait_for("ELSEWHERE2", Duration::from_secs(10)));
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(std::fs::read_to_string(&file).unwrap().contains("echo ELSEWHERE"));
+    assert!(!s.home.join(".brash_history").exists(), "the default file was used too");
+
+    let off = Session::start("histoff", "[system]\nhistory_file = \"\"\n", &[], &[]);
+    wait_ready(&off);
+    off.send(b"echo NOWHERE$((1+1))\r");
+    assert!(off.wait_for("NOWHERE2", Duration::from_secs(10)));
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!off.home.join(".brash_history").exists());
+}

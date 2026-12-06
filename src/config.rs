@@ -169,6 +169,11 @@ pub struct Config {
     pub show_banner: bool,
     /// `[system] shell`: the shell every command is handed to (default: `$SHELL`).
     pub shell: Option<String>,
+    /// `[system] history_file`: where the history is kept (default `~/.brash_history`); `Some("")`
+    /// keeps none.
+    pub history_file: Option<String>,
+    /// `[system] history_size`: how many commands are loaded and kept (default 2000).
+    pub history_size: Option<usize>,
     /// `[system] cmd`: a command run once when brash starts, with only its output shown.
     pub startup_cmd: Option<String>,
     /// `[segments]`: custom commands whose output prompts can show with `\x{name}`.
@@ -216,6 +221,8 @@ impl Default for Config {
             show_banner: true,
             shell: None,
             startup_cmd: None,
+            history_file: None,
+            history_size: None,
             segments: Vec::new(),
             segment_ttl: None,
             logo_fx: None,
@@ -421,6 +428,14 @@ pub fn parse_full(text: &str) -> (Config, Vec<String>) {
                         cfg.shell = Some(expand_home(&value));
                     }
                 }
+                "history_file" => {
+                    // empty: no history at all
+                    cfg.history_file = Some(expand_home(value.trim()));
+                }
+                "history_size" => match value.trim().parse::<usize>() {
+                    Ok(n) if n <= 1_000_000 => cfg.history_size = Some(n),
+                    _ => warn(format!("history_size must be a number from 0 to 1000000, not \"{}\"", value)),
+                },
                 "cmd" => {
                     if !value.trim().is_empty() {
                         cfg.startup_cmd = Some(value.trim().to_string());
@@ -429,7 +444,7 @@ pub fn parse_full(text: &str) -> (Config, Vec<String>) {
                 "banner" | "show_banner" | "mode" | "command_preview" | "theme" | "logo_fx" | "logo_fx_ms" | "command_history" => {
                     warn(format!("\"{}\" belongs in [style], not in [system]", key))
                 }
-                _ => warn(format!("unknown key \"{}\" in [system] (the keys are shell and cmd)", key)),
+                _ => warn(format!("unknown key \"{}\" in [system] (the keys are shell, history_file, history_size and cmd)", key)),
             }
             continue;
         }
@@ -772,6 +787,14 @@ mod mode_tests {
         assert_eq!(parse("[system]\ncmd = \"fastfetch --logo none\"").startup_cmd.as_deref(), Some("fastfetch --logo none"));
         assert_eq!(parse("[system]\ncmd = \"\"").startup_cmd, None);
         assert_eq!(parse("").startup_cmd, None);
+        // the history
+        let c = parse("[system]\nhistory_file = \"~/.local/share/brash/history\"\nhistory_size = 500");
+        assert_eq!(c.history_size, Some(500));
+        assert!(c.history_file.as_deref().is_some_and(|f| f.ends_with("/.local/share/brash/history") && !f.starts_with('~')));
+        assert_eq!(parse("[system]\nhistory_file = \"\"").history_file.as_deref(), Some(""));
+        assert_eq!(parse("").history_file, None);
+        let (c, w) = parse_full("[system]\nhistory_size = lots");
+        assert_eq!((c.history_size, w.len()), (None, 1));
         let (c, w) = parse_full("[style]\ncmd = \"ls\"\n");
         assert_eq!((c.startup_cmd, w.len()), (None, 1)); // it belongs in [system]
     }
