@@ -33,6 +33,10 @@ impl Session {
         std::fs::create_dir_all(home.join("cfg/brash")).unwrap();
         std::fs::write(home.join("cfg/brash/brash.conf"), format!("[style]\nshow_banner = 0\n{}", conf)).unwrap();
 
+        // fork() from several threads at once crashes the test process on musl (SIGSEGV, seen on the
+        // release builds): spawn one at a time
+        static SPAWN: Mutex<()> = Mutex::new(());
+        let _spawning = SPAWN.lock().unwrap_or_else(|e| e.into_inner());
         let pair = native_pty_system()
             .openpty(PtySize { rows: 30, cols: 100, pixel_width: 0, pixel_height: 0 })
             .unwrap();
@@ -51,6 +55,7 @@ impl Session {
         cmd.cwd(&home);
         let child = pair.slave.spawn_command(cmd).unwrap();
         drop(pair.slave);
+        drop(_spawning);
         let mut reader = pair.master.try_clone_reader().unwrap();
         let writer: Arc<Mutex<Box<dyn Write + Send>>> = Arc::new(Mutex::new(pair.master.take_writer().unwrap()));
         let out = Arc::new(Mutex::new(Vec::new()));
