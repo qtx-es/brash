@@ -52,6 +52,7 @@ pub fn ansi_spans(s: &str, style: &mut Style) -> Vec<Span<'static>> {
     let mut spans: Vec<Span<'static>> = Vec::new();
     let mut text = String::new();
     let mut chars = s.chars().peekable();
+    let mut col = 0usize; // display column, for the tab stops
 
     while let Some(ch) = chars.next() {
         if ch == '\x1b' && chars.peek() == Some(&'[') {
@@ -81,7 +82,20 @@ pub fn ansi_spans(s: &str, style: &mut Style) -> Vec<Span<'static>> {
             }
         } else if ch == '\x1b' {
             chars.next();
+        } else if ch == '\t' {
+            // to the next tab stop (every 8 columns), as a terminal would
+            let n = 8 - col % 8;
+            text.push_str(&" ".repeat(n));
+            col += n;
+        } else if ch == '\x08' {
+            // backspace erases what is before it in this text (`\b \b` is how programs rub out)
+            if let Some(gone) = text.pop() {
+                col = col.saturating_sub(char_width(gone));
+            }
+        } else if ch.is_control() {
+            // the bell, NUL, C1 controls...: nothing to show, and nothing the terminal may get
         } else {
+            col += char_width(ch);
             text.push(ch);
         }
     }
@@ -91,6 +105,14 @@ pub fn ansi_spans(s: &str, style: &mut Style) -> Vec<Span<'static>> {
     }
 
     spans
+}
+
+fn char_width(c: char) -> usize {
+    if c.is_ascii() {
+        1
+    } else {
+        Line::from(c.to_string()).width()
+    }
 }
 
 fn apply_sgr(mut style: Style, params: &[u16]) -> Style {
@@ -497,5 +519,40 @@ fn render_bar_body(frame: &mut Frame, app: &App, area: Rect, comp_area: Rect) {
 
             frame.render_widget(Paragraph::new(Line::from(comp_spans)), comp_area);
         }
+    }
+}
+
+#[cfg(test)]
+mod ansi_tests {
+    use super::*;
+
+    fn plain(s: &str) -> String {
+        ansi_line(s).spans.iter().map(|s| s.content.to_string()).collect()
+    }
+
+    #[test]
+    fn tabs_become_spaces_up_to_the_next_stop() {
+        assert_eq!(plain("a\tb"), "a       b"); // `a` and seven spaces: b is in column 8
+        assert_eq!(plain("\tx"), "        x");
+        assert_eq!(plain("12345678\tx"), "12345678        x");
+        assert_eq!(plain("日\tx"), "日      x"); // a wide character takes two columns
+        // colors do not move the stops
+        assert_eq!(plain("\x1b[31mab\x1b[0m\tc"), "ab      c");
+        // what git prints
+        assert_eq!(plain("\tmodified:   src/main.rs"), "        modified:   src/main.rs");
+    }
+
+    #[test]
+    fn a_backspace_rubs_out_the_character_before_it() {
+        assert_eq!(plain("ab\x08c"), "ac");
+        assert_eq!(plain("abc\x08 \x08"), "ab");
+        assert_eq!(plain("\x08x"), "x"); // nothing to rub out
+        assert_eq!(plain("a\x08\x08\x08b"), "b");
+    }
+
+    #[test]
+    fn controls_that_mean_nothing_here_are_dropped() {
+        assert_eq!(plain("a\x07b\x00c\u{9b}d\u{9d}e\u{7f}f"), "abcdef");
+        assert_eq!(plain("tab\tand\u{85}next"), "tab     andnext");
     }
 }

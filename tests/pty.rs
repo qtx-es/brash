@@ -207,3 +207,19 @@ fn a_paste_with_line_breaks_is_not_run_until_enter() {
     }
     assert_eq!(std::fs::read_to_string(&marker).unwrap_or_default().trim(), "PASTED echo second");
 }
+
+#[test]
+fn control_characters_in_the_output_never_reach_the_terminal() {
+    let s = Session::start("ctl", "", &[], &[]);
+    wait_ready(&s);
+    // a bell, a C1 CSI and OSC (xterm and VTE take those as controls in UTF-8), a tab
+    s.send(b"printf 'P1\\007Q1 P2\\302\\233Q2 P3\\302\\235Q3 P4\\tQ4\\n'\r");
+    assert!(s.wait_for("Q4", Duration::from_secs(10)));
+    std::thread::sleep(Duration::from_millis(300));
+    let text = s.text();
+    let shown = &text[text.find("P1Q1").expect("the output was shown")..];
+    for c in ['\x07', '\u{9b}', '\u{9d}', '\t'] {
+        assert!(!shown.contains(c), "{c:?} reached the terminal: {shown:?}");
+    }
+    assert!(shown.contains("P2Q2") && shown.contains("P3Q3"), "{shown:?}");
+}

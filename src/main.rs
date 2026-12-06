@@ -12,6 +12,7 @@ mod history;
 mod line_buffer;
 mod net;
 mod prompt;
+mod safe_backend;
 mod segments;
 mod sysinfo;
 mod theme;
@@ -34,14 +35,14 @@ use app::{App, BrashEvent};
 use fx::Fx;
 use executor::run_passthrough;
 
-type Term = Terminal<CrosstermBackend<io::Stdout>>;
+type Term = Terminal<safe_backend::SafeBackend<CrosstermBackend<io::Stdout>>>;
 
 /// Current height of the live area; it grows when the typed command wraps.
 static VIEW_H_NOW: AtomicU16 = AtomicU16::new(ui::VIEW_H);
 
 fn make_terminal() -> io::Result<Term> {
     Terminal::with_options(
-        CrosstermBackend::new(io::stdout()),
+        safe_backend::SafeBackend(CrosstermBackend::new(io::stdout())),
         TerminalOptions { viewport: Viewport::Inline(VIEW_H_NOW.load(Ordering::Relaxed)) },
     )
 }
