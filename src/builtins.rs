@@ -322,6 +322,7 @@ fn eval_in_shell(command: &str) -> Option<String> {
     use std::process::{Command, Stdio};
     // what the line prints goes to the error stream, so that standard output is only the
     // environment (`env -0`: names and values may hold anything)
+    let before: std::collections::HashMap<String, String> = std::env::vars().collect();
     let script = format!("set -a; {{ {}\n}} 1>&2; env -0", command);
     let mut c = Command::new("sh");
     c.args(["-c", &script]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
@@ -338,15 +339,16 @@ fn eval_in_shell(command: &str) -> Option<String> {
     if after.is_empty() {
         return Some("could not evaluate it".to_string());
     }
-    // what the shell itself sets or changes on its own is not the user's doing
+    // only what the line changed is taken over (compared with the environment as it was when it
+    // started), and what the shell itself sets on its own is not the user's doing
     const OWN: [&str; 4] = ["_", "PWD", "OLDPWD", "SHLVL"];
     for (k, v) in &after {
-        if !OWN.contains(&k.as_str()) && std::env::var(k).ok().as_deref() != Some(v) {
+        if !OWN.contains(&k.as_str()) && before.get(k) != Some(v) {
             std::env::set_var(k, v);
         }
     }
-    for (k, _) in std::env::vars() {
-        if !OWN.contains(&k.as_str()) && !after.contains_key(&k) {
+    for k in before.keys() {
+        if !OWN.contains(&k.as_str()) && !after.contains_key(k) {
             std::env::remove_var(k);
         }
     }
@@ -526,10 +528,10 @@ mod tests {
         assert!(matches!(handle_builtin("cdrecord x", &t, None), BuiltinResult::None));
     }
 
-    // these tests set variables of the process: one at a time
+    // these tests change the environment of the process: they take the same lock as the others
+    // that do (the prompt's), so that none sees what another has set
     fn env_lock() -> std::sync::MutexGuard<'static, ()> {
-        static L: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        L.lock().unwrap_or_else(|e| e.into_inner())
+        crate::segments::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner())
     }
     fn env_cmd(c: &str) -> (Option<String>, Vec<String>) {
         match handle_env(c) {
@@ -618,5 +620,18 @@ mod tests {
         for bad in ["$1", "$?", "$$", "$@", "${X:-d}", "${X", "${1}"] {
             assert_eq!(expand_vars(bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn a_line_changes_only_what_it_names() {
+        let _g = env_lock();
+        // a variable that someone else sets while the shell runs is not undone, nor brought back
+        std::env::set_var("BRASH_BYSTANDER", "mine");
+        env_cmd("export BRASH_N1=$(sleep 0.3; echo done)");
+        std::env::remove_var("BRASH_BYSTANDER");
+        assert_eq!(var("BRASH_N1"), "done");
+        // (the bystander was removed while the shell ran: still gone)
+        assert_eq!(var("BRASH_BYSTANDER"), "<unset>");
+        std::env::remove_var("BRASH_N1");
     }
 }
