@@ -93,6 +93,8 @@ pub struct App {
     pub cwd: String,
     /// where `cd -` goes: the directory before the last `cd`
     prev_cwd: Option<String>,
+    /// `pushd` / `popd`: the saved directories, the last pushed at the end (only brash has this stack)
+    dir_stack: Vec<String>,
     pub git_branch: Option<String>,
     git_info: Arc<Mutex<GitInfo>>,
     /// How the last command ended (for `\?`, `\E` and `\R`).
@@ -300,7 +302,7 @@ impl App {
         let cmd_history = crate::history::Store::new(cfg.history_file.as_deref(), cfg.history_size).load();
         // the shell must be known before anything runs it (the alias lookup does)
         problems.extend(crate::executor::init_shell(cfg.shell.as_deref()));
-        crate::segments::init(&cfg.segments, cfg.segment_ttl);
+        crate::segments::init(&cfg.segments, cfg.segment_ttl, &cfg.segment_copy);
         crate::executor::warm_aliases();
         if cfg.auto_upgrade {
             crate::upgrade::start_auto();
@@ -325,6 +327,7 @@ impl App {
             config: cfg.clone(),
             cwd,
             prev_cwd: None,
+            dir_stack: Vec::new(),
             git_branch,
             git_info: Arc::new(Mutex::new(GitInfo::default())),
             last: None,
@@ -759,8 +762,8 @@ impl App {
     /// or after it), and it is not remembered (history, `\?`, `\R`).
     pub fn run_startup_command(&mut self, cmd: String) {
         let mut cmd = cmd.trim().to_string();
-        match handle_builtin(&cmd, &self.cwd, self.prev_cwd.as_deref()) {
-            BuiltinResult::Cwd { new_cwd, error, then } => {
+        match handle_builtin(&crate::executor::expand_builtin_alias(&cmd), &self.cwd, self.prev_cwd.as_deref(), &mut self.dir_stack) {
+            BuiltinResult::Cwd { new_cwd, error, then, .. } => {
                 let ok = error.is_none();
                 match error {
                     Some(e) => self.scrollback.push(ansi_line(&e)),
@@ -813,7 +816,7 @@ impl App {
         // an error of a `cd` that did not stop the line (`cd nowhere; ls`), shown before its output
         let mut cd_error: Option<String> = None;
         let mut force_passthrough = false;
-        match handle_builtin(&trimmed, &old_cwd, self.prev_cwd.as_deref()) {
+        match handle_builtin(&crate::executor::expand_builtin_alias(&trimmed), &old_cwd, self.prev_cwd.as_deref(), &mut self.dir_stack) {
             BuiltinResult::Clear => {
                 self.pending_clear = true;
                 return;
@@ -828,7 +831,7 @@ impl App {
                 self.quit = Some(code);
                 return;
             }
-            BuiltinResult::Cwd { new_cwd, error, then } => {
+            BuiltinResult::Cwd { new_cwd, error, then, output } => {
                 let failed = error.is_some();
                 match then {
                     // `cd dir && command` / `cd dir; command`: the shell runs the rest from there
@@ -841,7 +844,7 @@ impl App {
                         exec = t.rest;
                     }
                     _ => {
-                        let lines = error.map(|e| vec![e]).unwrap_or_default();
+                        let lines = error.map(|e| vec![e]).unwrap_or(output);
                         if !failed {
                             self.set_cwd(new_cwd);
                         }

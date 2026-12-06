@@ -18,6 +18,9 @@ so your aliases and tools keep working.
   state, ahead/behind, staged/changed/untracked counts, last command time and status, uptime,
   battery, memory, CPU, public/private IP, Python environment, ssh...
 * **Readline editing**, history search, tab completion.
+* **Click to copy**: a click on the git branch, tag or remote, the directory, the IP addresses
+  (and the segments you choose) copies it. `pushd` / `popd` (`+` / `-`) keep a stack of
+  directories, and an alias such as `alias cdb='cd ~/repos'` changes brash's directory too.
 * **A bar that stays still** (`fixed_bar`, on by default): the mouse wheel scrolls only the
   output, and the bar with its rows above and under it does not move. Text dragged with the mouse is
   selected and copied by brash itself in the terminals that take it (kitty, WezTerm, Alacritty,

@@ -471,7 +471,7 @@ pub fn view_height(app: &App, cols: u16, rows: u16) -> u16 {
 }
 
 /// What clicking a piece of a prompt copies, if it is one of those that can be copied: the branch
-/// (without its decoration), the remote, the tag, a custom segment's output, the IP addresses, the directory (whole, not as `~/..` or its last name).
+/// (without its decoration), the remote, the tag, the output of a segment that `copy` names, the IP addresses, the directory (whole, not as `~/..` or its last name).
 fn copy_value(app: &App, seg: &crate::prompt::Seg) -> Option<String> {
     use crate::prompt::Role;
     if seg.text.trim().is_empty() {
@@ -479,7 +479,7 @@ fn copy_value(app: &App, seg: &crate::prompt::Seg) -> Option<String> {
     }
     match seg.role {
         Role::Git(_) => app.git_branch.clone().filter(|b| !b.is_empty()),
-        Role::Remote | Role::Tag | Role::Segment | Role::Ip | Role::IpPublic => Some(seg.text.trim().to_string()),
+        Role::Remote | Role::Tag | Role::Segment(true) | Role::Ip | Role::IpPublic => Some(seg.text.trim().to_string()),
         Role::Cwd | Role::Dir => Some(app.cwd.clone()).filter(|c| !c.is_empty()),
         _ => None,
     }

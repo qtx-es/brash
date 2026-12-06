@@ -9,10 +9,11 @@ pub struct Then {
 }
 
 /// The names of the commands brash runs itself: they are completed and suggested like any other.
-pub const NAMES: &[&str] = &["cd", "clear", "exit", "quit", "export", "unset", "brash-version", "brash-update"];
+pub const NAMES: &[&str] = &["cd", "pushd", "popd", "clear", "exit", "quit", "export", "unset", "brash-version", "brash-update"];
 
 pub enum BuiltinResult {
-    Cwd { new_cwd: String, error: Option<String>, then: Option<Then> },
+    /// `output`: lines to show when nothing follows (`pushd` and `popd` print the stack)
+    Cwd { new_cwd: String, error: Option<String>, then: Option<Then>, output: Vec<String> },
     Exit(i32),
     Clear,
     /// `brash-update`: look for a new version and offer to install it, in the real terminal
@@ -57,20 +58,16 @@ fn split_chain(cmd: &str) -> Option<(&str, bool, &str)> {
 }
 
 /// `cd`, `exit`, `clear`, `export`...: what brash does itself. `oldpwd` is where `cd -` goes.
-pub fn handle_builtin(command: &str, cwd: &str, oldpwd: Option<&str>) -> BuiltinResult {
+pub fn handle_builtin(command: &str, cwd: &str, oldpwd: Option<&str>, dirs: &mut Vec<String>) -> BuiltinResult {
     if let Some(r) = handle_env(command) {
         return r;
     }
     let first = command.split_whitespace().next().unwrap_or("");
+    if matches!(first, "pushd" | "popd" | "+" | "-") {
+        return dir_stack(command, first, cwd, oldpwd, dirs);
+    }
     if first == "cd" {
-        // `cd dir && command`: change directory here, and let the shell run the rest there
-        let (head, then) = match split_chain(command) {
-            Some((head, only_if_ok, rest)) if !rest.trim().is_empty() => {
-                (head, Some(Then { rest: rest.trim().to_string(), only_if_ok }))
-            }
-            Some((head, _, _)) => (head, None),
-            None => (command, None),
-        };
+        let (head, then) = split_then(command);
         // quotes, escapes and $VAR in the directory; anything else (`cd $(pwd)`, `cd x | y`) is
         // not for us: the shell runs it (the directory will not change, but nothing is lost)
         let Some(words) = split_words(head) else { return BuiltinResult::None };
@@ -97,8 +94,85 @@ pub fn handle_builtin(command: &str, cwd: &str, oldpwd: Option<&str>) -> Builtin
     }
 }
 
+/// `cd dir && command`: change directory here, and let the shell run the rest there.
+fn split_then(command: &str) -> (&str, Option<Then>) {
+    match split_chain(command) {
+        Some((head, only_if_ok, rest)) if !rest.trim().is_empty() => {
+            (head, Some(Then { rest: rest.trim().to_string(), only_if_ok }))
+        }
+        Some((head, _, _)) => (head, None),
+        None => (command, None),
+    }
+}
+
+/// The directory stack line: where you are, then the saved directories, the last one pushed first.
+fn stack_line(cwd: &str, dirs: &[String]) -> String {
+    let home = dirs::home_dir().map(|h| h.to_string_lossy().to_string()).unwrap_or_default();
+    let short = |d: &str| match d.strip_prefix(&home) {
+        Some("") if !home.is_empty() => "~".to_string(),
+        Some(r) if !home.is_empty() && r.starts_with('/') => format!("~{r}"),
+        _ => d.to_string(),
+    };
+    std::iter::once(cwd).chain(dirs.iter().rev().map(String::as_str)).map(short).collect::<Vec<_>>().join(" ")
+}
+
+/// `pushd [dir]` (`+ [dir]`) and `popd` (`-`): a stack of directories that only brash has (the
+/// shell that runs a command cannot change brash's directory). `pushd dir` saves the current
+/// directory and goes to `dir`; `pushd` alone swaps with the last saved one; `popd` goes back to
+/// the last saved one and forgets it. Both print the stack. The stack only changes if the `cd` worked.
+fn dir_stack(command: &str, first: &str, cwd: &str, oldpwd: Option<&str>, dirs: &mut Vec<String>) -> BuiltinResult {
+    let pushing = matches!(first, "pushd" | "+");
+    let name = if pushing { "pushd" } else { "popd" };
+    let (head, then) = split_then(command);
+    // `-` is a command only on its own: `- x` is for the shell
+    let Some(words) = split_words(head) else { return BuiltinResult::None };
+    if first == "-" && words.len() != 1 {
+        return BuiltinResult::None;
+    }
+    let args = &words[1..];
+    let fail = |msg: &str, then| BuiltinResult::Cwd { new_cwd: cwd.to_string(), error: Some(msg.to_string()), then, output: Vec::new() };
+    let target: Vec<String>;
+    let swap = pushing && args.is_empty();
+    if pushing {
+        if swap {
+            match dirs.last() {
+                Some(d) => target = vec![d.clone()],
+                None => return fail("pushd: no other directory", then),
+            }
+        } else {
+            target = args.to_vec();
+        }
+    } else if !args.is_empty() {
+        return fail("popd: too many arguments", then);
+    } else {
+        match dirs.last() {
+            Some(d) => target = vec![d.clone()],
+            None => return fail("popd: directory stack empty", then),
+        }
+    }
+    match cd(&target, cwd, oldpwd, then) {
+        BuiltinResult::Cwd { new_cwd, error: None, then, .. } => {
+            if pushing {
+                if swap {
+                    dirs.pop();
+                }
+                dirs.push(cwd.to_string());
+            } else {
+                dirs.pop();
+            }
+            let output = vec![stack_line(&new_cwd, dirs)];
+            BuiltinResult::Cwd { new_cwd, error: None, then, output }
+        }
+        BuiltinResult::Cwd { new_cwd, error: Some(e), then, .. } => {
+            let e = e.strip_prefix("cd:").map(|r| format!("{name}:{r}")).unwrap_or(e);
+            BuiltinResult::Cwd { new_cwd, error: Some(e), then, output: Vec::new() }
+        }
+        other => other,
+    }
+}
+
 fn cd(args: &[String], cwd: &str, oldpwd: Option<&str>, then: Option<Then>) -> BuiltinResult {
-    let fail = |msg: String, then| BuiltinResult::Cwd { new_cwd: cwd.to_string(), error: Some(msg), then };
+    let fail = |msg: String, then| BuiltinResult::Cwd { new_cwd: cwd.to_string(), error: Some(msg), then, output: Vec::new() };
     // options that only say how to treat symbolic links (`-L`, `-P`), and `--`
     let mut args = args;
     while let Some(a) = args.first() {
@@ -133,7 +207,7 @@ fn cd(args: &[String], cwd: &str, oldpwd: Option<&str>, then: Option<Then>) -> B
         format!("{}/{}", cwd, expanded)
     };
     match std::fs::canonicalize(&resolved) {
-        Ok(p) if p.is_dir() => BuiltinResult::Cwd { new_cwd: p.to_string_lossy().to_string(), error: None, then },
+        Ok(p) if p.is_dir() => BuiltinResult::Cwd { new_cwd: p.to_string_lossy().to_string(), error: None, then, output: Vec::new() },
         Ok(_) => fail(format!("cd: not a directory: {}", raw), then),
         Err(_) => fail(format!("cd: no such file or directory: {}", raw), then),
     }
@@ -472,9 +546,54 @@ mod tests {
     }
 
     fn cd_to(cmd: &str, cwd: &str, old: Option<&str>) -> (String, Option<String>, Option<(String, bool)>) {
-        match handle_builtin(cmd, cwd, old) {
-            BuiltinResult::Cwd { new_cwd, error, then } => (new_cwd, error, then.map(|t| (t.rest, t.only_if_ok))),
+        match handle_builtin(cmd, cwd, old, &mut Vec::new()) {
+            BuiltinResult::Cwd { new_cwd, error, then, .. } => (new_cwd, error, then.map(|t| (t.rest, t.only_if_ok))),
             _ => panic!("`{cmd}` is not a cd"),
+        }
+    }
+
+    fn dirs_cmd(cmd: &str, cwd: &str, stack: &mut Vec<String>) -> (String, Option<String>, Vec<String>) {
+        match handle_builtin(cmd, cwd, None, stack) {
+            BuiltinResult::Cwd { new_cwd, error, output, .. } => (new_cwd, error, output),
+            _ => panic!("`{cmd}` is not a directory stack command"),
+        }
+    }
+
+    #[test]
+    fn pushd_and_popd_keep_a_stack_and_plus_and_minus_are_their_aliases() {
+        let t = tree("stack");
+        let mut st: Vec<String> = Vec::new();
+        // nothing saved yet
+        assert_eq!(dirs_cmd("pushd", &t, &mut st).1.as_deref(), Some("pushd: no other directory"));
+        assert_eq!(dirs_cmd("popd", &t, &mut st).1.as_deref(), Some("popd: directory stack empty"));
+        assert_eq!(dirs_cmd("-", &t, &mut st).1.as_deref(), Some("popd: directory stack empty"));
+        // pushd dir: saves where it was and goes there
+        let (cwd, err, out) = dirs_cmd("pushd a", &t, &mut st);
+        assert_eq!((cwd.as_str(), err), (format!("{t}/a").as_str(), None));
+        assert_eq!(st, [t.clone()]);
+        assert_eq!(out, [format!("{t}/a {t}")]);
+        // `+ dir` is pushd
+        let a = format!("{t}/a");
+        let (cwd, _, _) = dirs_cmd("+ ..", &a, &mut st);
+        assert_eq!(cwd, t);
+        assert_eq!(st, [t.clone(), a.clone()]);
+        // pushd alone swaps with the last saved
+        let (cwd, _, _) = dirs_cmd("pushd", &t, &mut st);
+        assert_eq!(cwd, a);
+        assert_eq!(st, [t.clone(), t.clone()]);
+        // `-` is popd
+        let (cwd, err, _) = dirs_cmd("-", &a, &mut st);
+        assert_eq!((cwd, err), (t.clone(), None));
+        assert_eq!(st, [t.clone()]);
+        // a failed pushd leaves the stack alone and names itself in the error
+        let (_, err, _) = dirs_cmd("pushd nowhere", &t, &mut st);
+        assert_eq!(err.as_deref(), Some("pushd: no such file or directory: nowhere"));
+        assert_eq!(st, [t.clone()]);
+        // `- x` is not ours; `pushd dir && ls` goes on with `ls` from there
+        assert!(matches!(handle_builtin("- x", &t, None, &mut st), BuiltinResult::None));
+        match handle_builtin("pushd a && ls", &t, None, &mut st) {
+            BuiltinResult::Cwd { then: Some(th), error: None, .. } => assert_eq!((th.rest.as_str(), th.only_if_ok), ("ls", true)),
+            _ => panic!("expected a pushd with something after it"),
         }
     }
 
@@ -531,11 +650,11 @@ mod tests {
     fn what_cd_cannot_do_is_left_to_the_shell() {
         let t = tree("shell");
         for c in ["cd $(pwd)", "cd a | cat", "cd a > f", "cd a &"] {
-            assert!(matches!(handle_builtin(c, &t, None), BuiltinResult::None), "{c}");
+            assert!(matches!(handle_builtin(c, &t, None, &mut Vec::new()), BuiltinResult::None), "{c}");
         }
         // and other commands that merely mention cd are not touched
-        assert!(matches!(handle_builtin("echo a && cd b", &t, None), BuiltinResult::None));
-        assert!(matches!(handle_builtin("cdrecord x", &t, None), BuiltinResult::None));
+        assert!(matches!(handle_builtin("echo a && cd b", &t, None, &mut Vec::new()), BuiltinResult::None));
+        assert!(matches!(handle_builtin("cdrecord x", &t, None, &mut Vec::new()), BuiltinResult::None));
     }
 
     // these tests change the environment of the process: they take the same lock as the others

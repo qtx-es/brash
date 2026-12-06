@@ -306,7 +306,10 @@ You type a command and press Enter. brash:
 ![A running command](docs/img/running.svg)
 
 **Aliases** are read once at startup from your shell (`shell -i -c alias`), so the ones in
-your `.bashrc` / `.zshrc` work. Functions and shell variables do **not** survive between
+your `.bashrc` / `.zshrc` work. An alias that stands for one of the built-in commands below
+(`alias cdb='cd ~/repos'`) is expanded by brash, so it does change brash's directory (a shell
+that only ran it would change its own and brash would stay where it was); this also works for
+an alias of an alias, and with `&&` after it (`cdb && ls`). Fish aliases are left to fish. Functions and shell variables do **not** survive between
 commands: each command is a fresh `shell -c`. Use scripts or aliases for those.
 
 **Built-in commands** (handled by brash itself, because they must change brash's own state):
@@ -315,6 +318,8 @@ commands: each command is a fresh `shell -c`. Use scripts or aliases for those.
 |---|---|
 | `cd [dir]`, `cd -` | change directory (`~`, `~/x`, relative and absolute paths, quotes and `\ ` escapes, `$VAR`, `-L`/`-P`) |
 | `cd dir && command`, `cd dir; command` | change directory, then the shell runs `command` there (with `&&` only if the `cd` worked). A `cd` further along the line (`make && cd build`) runs in the shell and does not move brash |
+| `pushd [dir]`, `popd` | a stack of directories, only inside brash: `pushd dir` saves where you are and goes to `dir`, `pushd` alone swaps with the last saved one, `popd` goes back to the last saved one and forgets it. Both print the stack (where you are first, then what is saved, the last pushed first) and only change it if the `cd` worked. `pushd dir && command` works like `cd dir && command`. The stack is not shared with the shells that run your commands |
+| `+ [dir]`, `-` | short names for `pushd [dir]` and `popd`. `-` is a command only on its own (`- x` goes to the shell), and `cd -` is still the previous directory |
 | `export NAME=value`, `unset NAME`, `NAME=value` | change the environment of brash and everything it starts afterwards |
 | `clear` | clear the screen **and** the scrollback, and put the bar back at the bottom |
 | `exit [code]`, `quit` | leave brash (also `Ctrl+D` on an empty line) |
@@ -438,7 +443,8 @@ shrinks again when you delete text.
   | Triple click | the row is copied |
   | Drag, with the wheel turned meanwhile | the selection goes on through what is off screen |
   | Middle button | pastes, on the line, what brash copied last (the terminal's own primary selection cannot be read from here) |
-| Click on the branch, the remote or the directory of a `bar_*` prompt | that value is copied (the directory whole, not as `~/..`) |
+| Click on the branch (`\g`), the remote (`\o`), the tag (`\L`), the private (`\i`) or public (`\I`) IP or the directory of a `bar_*` prompt | that value is copied (the directory whole, not as `~/..`) |
+| Click on the output of a segment (`\x{name}`) | copied only if the segment is named in `copy` in `[segments]` ([section 10](#10-custom-segments)); none is by default |
 | Any key, a new command, new output | the mark goes away |
 
   A line that the screen wrapped is copied as one line. The copy travels as an OSC 52
@@ -496,7 +502,8 @@ Rules:
 
 ### `[segments]`
 
-Your own commands, to show their output in any prompt. See
+Your own commands, to show their output in any prompt (`kube = "kubectl config current-context"`
+is `\x{kube}`), `ttl` (seconds a result is reused) and `copy` (the segments a click copies). See
 [section 10](#10-custom-segments).
 
 ### `[style]`
@@ -1109,6 +1116,7 @@ A **segment** is a shell command whose output you can show anywhere in a prompt 
 ```ini
 [segments]
 ttl  = 30                                      # seconds a result is reused (default 30)
+copy = "kube load"                             # the segments a click copies (default: none)
 kube = "kubectl config current-context"
 node = "node --version"
 load = "cut -d' ' -f1 /proc/loadavg"
@@ -1127,6 +1135,11 @@ A segment **never makes the prompt wait**:
 * only the first line of the output is used, cleaned of control characters and cut to 60
   characters; a command that fails or prints nothing shows nothing;
 * the command runs with your configured shell and in the current directory.
+
+Clicking a segment copies nothing unless it is in `copy` (names separated by spaces or commas):
+`copy = "kube load"` makes a click on those two copy their output (the clicks need `fixed_bar`,
+see [section 3](#3-using-brash)). `copy` is checked: a name that is not a segment is reported.
+`ttl` and `copy` are not segment names.
 
 A segment name may use letters, digits, `_` and `-`. Its color is the theme key `segment`.
 A banner that uses `\x{...}` waits up to 1.5 s for the first results.

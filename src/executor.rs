@@ -262,6 +262,82 @@ fn with_aliases(command: &str) -> String {
     wrap_with_aliases(shell_kind(&shell()), ALIASES.get_or_init(load_aliases), command)
 }
 
+/// The body of alias `name` in `defs` (the `alias a='x'; alias b='y'; ` text built by
+/// `parse_aliases`), with its quotes taken off. None if there is no such alias.
+fn alias_body(defs: &str, name: &str) -> Option<String> {
+    let mut rest = defs;
+    while let Some(i) = rest.find("alias ") {
+        rest = &rest[i + 6..];
+        let (n, after) = rest.split_once('=')?;
+        let ch: Vec<char> = after.chars().collect();
+        let mut body = String::new();
+        let mut k = 0;
+        while k < ch.len() {
+            match ch[k] {
+                '\'' => {
+                    k += 1;
+                    while k < ch.len() && ch[k] != '\'' {
+                        body.push(ch[k]);
+                        k += 1;
+                    }
+                }
+                '"' => {
+                    k += 1;
+                    while k < ch.len() && ch[k] != '"' {
+                        if ch[k] == '\\' && k + 1 < ch.len() {
+                            k += 1;
+                        }
+                        body.push(ch[k]);
+                        k += 1;
+                    }
+                }
+                '\\' if k + 1 < ch.len() => {
+                    k += 1;
+                    body.push(ch[k]);
+                }
+                ';' => break,
+                c if c.is_whitespace() => break,
+                c => body.push(c),
+            }
+            k += 1;
+        }
+        if n == name {
+            return Some(body);
+        }
+        rest = &after[after.char_indices().nth(k).map_or(after.len(), |(b, _)| b)..];
+    }
+    None
+}
+
+/// `command` with its first word replaced by what the alias says, if that is one of brash's
+/// own commands (`alias cdb='cd ~/repos'`): `cd` has to change brash's directory, which a shell
+/// that only runs the alias cannot do. Anything else is left for the shell.
+fn expand_builtin_alias_in(defs: &str, command: &str) -> String {
+    let mut line = command.to_string();
+    for _ in 0..5 {
+        let trimmed = line.trim_start();
+        let (first, rest) = trimmed.split_once(char::is_whitespace).unwrap_or((trimmed, ""));
+        if crate::builtins::NAMES.contains(&first) {
+            // it ended in one of brash's commands (and an alias was used to get there)
+            return if line == command { command.to_string() } else { line };
+        }
+        match alias_body(defs, first) {
+            Some(body) => line = format!("{} {}", body.trim(), rest).trim_end().to_string(),
+            None => break,
+        }
+    }
+    command.to_string() // it does not lead to a command of brash's: the shell runs it as it is
+}
+
+/// See `expand_builtin_alias_in`, with the aliases of the user's shell. Fish is left alone: its
+/// aliases are functions.
+pub fn expand_builtin_alias(command: &str) -> String {
+    if shell_kind(&shell()) == ShellKind::Fish {
+        return command.to_string();
+    }
+    expand_builtin_alias_in(ALIASES.get_or_init(load_aliases), command)
+}
+
 pub struct PtyHandle {
     pub master: Box<dyn portable_pty::MasterPty + Send>,
     pub writer: Box<dyn std::io::Write + Send>,
@@ -643,6 +719,20 @@ mod shell_tests {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_alias_of_a_builtin_is_expanded_for_brash() {
+        use super::expand_builtin_alias_in;
+        let defs = "alias cdb='cd ~/repos'; alias ll='ls -l'; alias it='it'\\''s'; alias up='cdb ..'; alias q=\"cd 'a b'\"; ";
+        assert_eq!(expand_builtin_alias_in(defs, "cdb"), "cd ~/repos");
+        assert_eq!(expand_builtin_alias_in(defs, "cdb && ls"), "cd ~/repos && ls");
+        assert_eq!(expand_builtin_alias_in(defs, "up"), "cd ~/repos ..");
+        assert_eq!(expand_builtin_alias_in(defs, "q"), "cd 'a b'");
+        // not a builtin: the shell deals with it
+        assert_eq!(expand_builtin_alias_in(defs, "ll -a"), "ll -a");
+        assert_eq!(expand_builtin_alias_in(defs, "cd /tmp"), "cd /tmp");
+        assert_eq!(expand_builtin_alias_in(defs, "nothing"), "nothing");
+    }
+
     use super::needs_passthrough as p;
 
     #[test]

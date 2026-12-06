@@ -10,6 +10,7 @@
 //!
 //! [segments]
 //! kube = "kubectl config current-context"   # a command whose output prompts can show: \x{kube}
+//! copy = "kube"                             # the segments whose output a click copies (none by default)
 //! ttl  = 30                                  # seconds a result is reused (default 30)
 //!
 //! [style]
@@ -210,6 +211,8 @@ pub struct Config {
     pub segments: Vec<(String, String)>,
     /// `ttl` in `[segments]`: seconds a result is reused.
     pub segment_ttl: Option<u64>,
+    /// `copy` in `[segments]`: the segments whose output a click copies.
+    pub segment_copy: Vec<String>,
     /// Entrance effect of the logo (`brash` prints the effect names with a bad value).
     pub logo_fx: Option<String>,
     /// How long the effect takes, in milliseconds.
@@ -262,6 +265,7 @@ impl Default for Config {
             history_size: None,
             segments: Vec::new(),
             segment_ttl: None,
+            segment_copy: Vec::new(),
             logo_fx: None,
             logo_fx_ms: None,
             bottom_margin: 0,
@@ -436,6 +440,8 @@ pub fn parse_full(text: &str) -> (Config, Vec<String>) {
                     }
                     Err(_) => warn(format!("ttl must be a number of seconds, not \"{}\"", value)),
                 }
+            } else if key == "copy" {
+                cfg.segment_copy = value.split(|c: char| c == ',' || c.is_whitespace()).filter(|n| !n.is_empty()).map(String::from).collect();
             } else if key.is_empty() || !key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
                 warn(format!("\"{}\" is not a valid segment name (letters, digits, _ and - only)", key));
             } else if value.trim().is_empty() {
@@ -608,6 +614,11 @@ pub fn parse_full(text: &str) -> (Config, Vec<String>) {
     // the tokens of a prompt format must exist, and `\x{name}` needs its segment; this is done
     // last because a segment may be defined below the prompt that uses it
     let segment_names: Vec<String> = cfg.segments.iter().map(|(n, _)| n.clone()).collect();
+    for name in &cfg.segment_copy {
+        if !segment_names.contains(name) {
+            warnings.push(format!("{}: copy: there is no segment called \"{}\"", FILE, name));
+        }
+    }
     for (n, key, value) in prompt_values {
         for problem in crate::prompt::check_format(&value, key == "command_history" || key == "command_result", &segment_names) {
             warnings.push(format!("{}: line {}: {}: {}", FILE, n, key, problem));
@@ -636,6 +647,15 @@ pub fn parse_full(text: &str) -> (Config, Vec<String>) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn copy_names_the_segments_a_click_copies() {
+        let (c, warnings) = parse_full("[segments]\nkube = \"echo a\"\nload = \"echo b\"\ncopy = \"kube, load nope\"\n");
+        assert_eq!(c.segment_copy, ["kube", "load", "nope"]);
+        assert_eq!(c.segments.len(), 2); // copy is not a segment
+        assert!(warnings.iter().any(|w| w.contains("no segment called \"nope\"")));
+        assert!(parse("[segments]\nkube = \"echo a\"\n").segment_copy.is_empty());
+    }
+
     use super::*;
 
     #[test]

@@ -166,7 +166,8 @@ pub enum Role {
     /// `\k`: how long the machine has been on
     Uptime,
     /// `\x{name}`: a custom segment
-    Segment,
+    /// a `\x{name}` segment; true if a click on it copies its output (`copy` in `[segments]`)
+    Segment(bool),
     /// `\F`: memory in use out of the total; `\Q`: how many processors; `\P`: how busy they are
     Memory,
     Cpus,
@@ -233,7 +234,7 @@ impl Role {
             Role::Battery(false) => "battery",
             Role::Battery(true) => "battery_low",
             Role::Uptime => "uptime",
-            Role::Segment => "segment",
+            Role::Segment(_) => "segment",
             Role::Memory => "memory",
             Role::Cpus => "cpus",
             Role::CpuUsage => "cpu",
@@ -335,7 +336,7 @@ pub const PROMPT_TOKENS: &[(&str, &str, Role, &str)] = &[
     ("System", "\\B", Role::Battery(false), "the battery: 87%, or 87%+ while charging; nothing without one  [brash]"),
     ("System", "\\z", Role::Ssh, "ssh, inside an SSH session  [brash]"),
     ("System", "\\y", Role::PyEnv, "the active Python environment (virtualenv, venv or conda)  [brash]"),
-    ("Custom segments", "\\x{name}", Role::Segment, "the first line printed by the command called name in [segments]; run in the background, cached  [brash]"),
+    ("Custom segments", "\\x{name}", Role::Segment(false), "the first line printed by the command called name in [segments]; run in the background, cached  [brash]"),
     ("Characters", "\\n", Role::Plain, "newline"),
     ("Characters", "\\\\", Role::Plain, "a backslash"),
     ("Characters", "\\nnn", Role::Plain, "character with octal code nnn, e.g. \\101 is A"),
@@ -874,7 +875,8 @@ fn expand_with(fmt: &str, ctx: &PromptCtx, banner: bool) -> Prompt {
             // a custom segment: \x{name}
             'x' if chars.get(i) == Some(&'{') => {
                 if let Some((name, next)) = brace_arg(&chars, i) {
-                    b.push(&crate::segments::value(&name, ctx.cwd), Role::Segment);
+                    let role = Role::Segment(crate::segments::copyable(&name));
+                    b.push(&crate::segments::value(&name, ctx.cwd), role);
                     i = next;
                 }
             }
@@ -1318,16 +1320,16 @@ mod tests {
     #[test]
     fn custom_segments_in_prompts() {
         let _g = crate::segments::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        crate::segments::init(&[("kube".into(), "echo prod".into())], Some(60));
+        crate::segments::init(&[("kube".into(), "echo prod".into())], Some(60), &[]);
         // nothing is computed behind the tests' back
         assert_eq!(ex("[\\x{kube}]"), "[]");
         crate::segments::set_for_test("kube", "prod-cluster", "/tmp");
         assert_eq!(ex("ctx=\\x{kube}!"), "ctx=prod-cluster!");
-        assert_eq!(roles("\\x{kube}")[0].1, Role::Segment);
+        assert_eq!(roles("\\x{kube}")[0].1, Role::Segment(false));
         // an undefined segment is empty; without braces it is not a segment at all
         assert_eq!(ex("[\\x{nope}]"), "[]");
         assert_eq!(ex("\\x"), "\\x");
-        crate::segments::init(&[], None);
+        crate::segments::init(&[], None, &[]);
     }
 
     #[test]

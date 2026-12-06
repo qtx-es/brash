@@ -1132,7 +1132,7 @@ const SAMPLES: &[(&str, crate::prompt::Role, &str)] = {
         ("battery", Battery(false), "87%"),
         ("battery_low", Battery(true), "12%"),
         ("uptime", Uptime, "3d4h"),
-        ("segment", Segment, "prod-cluster"),
+        ("segment", Segment(false), "prod-cluster"),
         ("memory", Memory, "3.2G/15.5G"),
         ("cpus", Cpus, "8"),
         ("cpu", CpuUsage, "12%"),

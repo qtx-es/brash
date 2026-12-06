@@ -3,6 +3,16 @@
 `brash-update` prints the entries of the versions after yours before it offers to update.
 The headings are the version numbers (`## 0.1.5`); keep them that way.
 
+## 0.1.8
+- Clicking the output of a custom segment copies it only if the segment is named in the new `copy`
+  key of `[segments]` (`copy = "kube load"`). None is copyable by default; 0.1.7 copied all of them.
+  A name in `copy` that is not a segment is reported.
+- An alias of a built-in command, such as `alias cdb='cd ~/repos'`, now works: brash expands it,
+  so it changes brash's directory (before, the shell that ran it changed its own and nothing
+  happened). It also works through other aliases and with `&&` after it. Fish aliases are left to fish.
+- New built-in commands `pushd [dir]` and `popd`, a stack of directories only inside brash, with
+  `+ [dir]` and `-` as short names. They print the stack and are completed like `cd`.
+
 ## 0.1.7
 - Clicking the private IP (`\i`), the public IP (`\I`), the git tag (`\L`) or the output of a
   custom segment (`\x{name}`) copies it, as the git branch, the remote and the directory

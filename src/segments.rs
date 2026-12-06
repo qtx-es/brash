@@ -4,6 +4,7 @@
 //! [segments]
 //! kube = "kubectl config current-context"
 //! ttl  = 30                      # seconds a result is reused (default 30)
+//! copy = "kube"                  # the segments whose output a click copies (none by default)
 //! ```
 //!
 //! A segment never makes the prompt wait: its command runs in the background, with a time
@@ -35,13 +36,21 @@ struct Entry {
 struct Registry {
     entries: Vec<Entry>,
     ttl: Duration,
+    /// the segments whose output a click copies (`copy` in `[segments]`)
+    copy: Vec<String>,
 }
 
-static REGISTRY: Mutex<Registry> = Mutex::new(Registry { entries: Vec::new(), ttl: Duration::from_secs(DEFAULT_TTL) });
+static REGISTRY: Mutex<Registry> = Mutex::new(Registry { entries: Vec::new(), ttl: Duration::from_secs(DEFAULT_TTL), copy: Vec::new() });
+
+/// Does a click on the output of segment `name` copy it? Only if `copy` in `[segments]` names it.
+pub fn copyable(name: &str) -> bool {
+    REGISTRY.lock().unwrap_or_else(|e| e.into_inner()).copy.iter().any(|n| n == name)
+}
 
 /// Define the segments (name, command) from `[segments]`. Call once at startup.
-pub fn init(defs: &[(String, String)], ttl_secs: Option<u64>) {
+pub fn init(defs: &[(String, String)], ttl_secs: Option<u64>, copy: &[String]) {
     let mut r = REGISTRY.lock().unwrap_or_else(|e| e.into_inner());
+    r.copy = copy.to_vec();
     r.ttl = Duration::from_secs(ttl_secs.unwrap_or(DEFAULT_TTL).clamp(1, 3600));
     r.entries = defs
         .iter()
@@ -202,13 +211,13 @@ mod tests {
     #[test]
     fn the_registry_returns_the_last_result() {
         let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        init(&[("kube".into(), "echo prod".into()), ("empty".into(), "true".into())], Some(60));
+        init(&[("kube".into(), "echo prod".into()), ("empty".into(), "true".into())], Some(60), &[]);
         assert_eq!(names(), vec!["kube".to_string(), "empty".to_string()]);
         assert_eq!(value("kube", CWD), ""); // nothing computed yet, and nothing started in tests
         set_for_test("kube", "prod-cluster", CWD);
         assert_eq!(value("kube", CWD), "prod-cluster");
         assert_eq!(value("nope", CWD), ""); // an undefined segment is empty, not an error here
-        init(&[], None);
+        init(&[], None, &[]);
         assert!(names().is_empty());
     }
 }
