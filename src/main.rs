@@ -18,6 +18,7 @@ mod segments;
 mod sysinfo;
 mod theme;
 mod ui;
+mod upgrade;
 
 use std::io::{self, Write};
 use std::sync::atomic::{AtomicU16, Ordering};
@@ -311,6 +312,7 @@ fn view_signature(app: &App) -> u64 {
     app.bar_command_right().hash(&mut h);
     app.preview_text().hash(&mut h);
     app.toast_text().hash(&mut h);
+    crate::upgrade::notice().hash(&mut h);
     app.term_cols.hash(&mut h);
     app.term_rows.hash(&mut h);
     app.is_running().hash(&mut h);

@@ -44,6 +44,7 @@ impl Session {
         cmd.env("XDG_CONFIG_HOME", home.join("cfg"));
         cmd.env("SHELL", "/bin/sh");
         cmd.env("TERM", "xterm-256color");
+        cmd.env("BRASH_NO_UPGRADE", "1"); // no network, and no binary replaced under the tests
         for (k, v) in envs {
             cmd.env(k, v);
         }
@@ -904,4 +905,14 @@ fn a_click_on_the_directory_in_the_bar_copies_it_and_the_middle_button_pastes_it
     s.send(b"\x1b[<1;10;5M\x1b[<1;10;5m");
     std::thread::sleep(Duration::from_millis(600));
     assert!(s.text().contains(&got), "{:?}", s.text());
+}
+
+#[test]
+fn brash_upgrade_tells_at_the_right_of_the_bar_how_it_went() {
+    // a repository that does not exist: the answer is a failure, with or without a network
+    let s = Session::start("upgrade", "", &[], &[("BRASH_REPO", "brash-no-such-owner/brash-no-such-repo")]);
+    wait_ready(&s);
+    s.send(b"brash-upgrade\r");
+    assert!(s.wait_for("looking for a new version", Duration::from_secs(10)), "{:?}", s.text());
+    assert!(s.wait_for("upgrade failed", Duration::from_secs(30)), "{:?}", s.text());
 }

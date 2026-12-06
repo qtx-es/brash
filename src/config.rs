@@ -6,6 +6,7 @@
 //! [system]
 //! shell = "/bin/zsh"           # the shell commands are run with (default: $SHELL); a path or a name
 //! cmd   = "fastfetch"          # a command run once at startup, with only its output shown
+//! auto_upgrade = 1             # 0: do not look for a new release at startup (brash-upgrade does it on demand)
 //!
 //! [segments]
 //! kube = "kubectl config current-context"   # a command whose output prompts can show: \x{kube}
@@ -189,6 +190,8 @@ pub struct Config {
     /// `[system] select_hint` (default 1): tell, when the mouse tries to select text and brash does
     /// not, that `Shift` is needed.
     pub select_hint: bool,
+    /// `[system] auto_upgrade` (default 1): at startup, look for a new release and install it.
+    pub auto_upgrade: bool,
     /// `[system] selection` (default auto): brash selects and copies text itself.
     pub selection: SelectionMode,
     /// `[system] scrollback_lines` (default 20000, never fewer): lines of output kept to scroll.
@@ -247,6 +250,7 @@ impl Default for Config {
             startup_cmd: None,
             fixed_bar: true,
             select_hint: true,
+            auto_upgrade: true,
             selection: SelectionMode::Auto,
             scrollback_lines: MIN_SCROLLBACK,
             history_file: None,
@@ -460,6 +464,10 @@ pub fn parse_full(text: &str) -> (Config, Vec<String>) {
                     Some(b) => cfg.fixed_bar = b,
                     None => warn(format!("fixed_bar must be 0 or 1, not \"{}\"", value)),
                 },
+                "auto_upgrade" => match parse_bool_opt(&value) {
+                    Some(b) => cfg.auto_upgrade = b,
+                    None => warn(format!("auto_upgrade must be 0 or 1, not \"{}\"", value)),
+                },
                 "select_hint" => match parse_bool_opt(&value) {
                     Some(b) => cfg.select_hint = b,
                     None => warn(format!("select_hint must be 0 or 1, not \"{}\"", value)),
@@ -499,7 +507,7 @@ pub fn parse_full(text: &str) -> (Config, Vec<String>) {
                 "banner" | "show_banner" | "mode" | "command_preview" | "theme" | "logo_fx" | "logo_fx_ms" | "command_history" => {
                     warn(format!("\"{}\" belongs in [style], not in [system]", key))
                 }
-                _ => warn(format!("unknown key \"{}\" in [system] (the keys are shell, fixed_bar, select_hint, selection, scrollback_lines, history_file, history_size and cmd)", key)),
+                _ => warn(format!("unknown key \"{}\" in [system] (the keys are shell, fixed_bar, select_hint, auto_upgrade, selection, scrollback_lines, history_file, history_size and cmd)", key)),
             }
             continue;
         }
@@ -849,6 +857,7 @@ mod mode_tests {
         let (c, w) = parse_full("[system]\nfixed_bar = maybe");
         assert_eq!((c.fixed_bar, w.len()), (true, 1)); // the default stays, and it is said
         // the hint, the selection and how much is kept
+        assert!(parse("").auto_upgrade && !parse("[system]\nauto_upgrade = 0").auto_upgrade);
         assert!(parse("").select_hint && !parse("[system]\nselect_hint = 0").select_hint);
         assert_eq!(parse("").selection, SelectionMode::Auto);
         assert_eq!(parse("[system]\nselection = auto").selection, SelectionMode::Auto);

@@ -572,6 +572,8 @@ fn draw_command_right(frame: &mut Frame, app: &App, area: Rect, line_top: bool, 
     // a short message (how to select text, that something was copied) takes this place for a few
     // seconds, over what would be there
     let toast = app.toast_text();
+    // the upgrade's news is not a passing message: it stays while it is true
+    let toast = toast.map(str::to_string).or_else(crate::upgrade::notice);
     let prompt = app.bar_command_right();
     if toast.is_none() && prompt.is_none() {
         return;

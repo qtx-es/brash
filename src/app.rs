@@ -297,6 +297,9 @@ impl App {
         problems.extend(crate::executor::init_shell(cfg.shell.as_deref()));
         crate::segments::init(&cfg.segments, cfg.segment_ttl);
         crate::executor::warm_aliases();
+        if cfg.auto_upgrade {
+            crate::upgrade::start_auto();
+        }
         problems.extend(crate::theme::init(cfg.theme.as_deref(), &cfg.colors));
         let (banner_lines, banner_problems) = crate::banner::startup_lines(&cfg, &cwd, git_branch.as_deref());
         problems.extend(banner_problems);
@@ -768,7 +771,7 @@ impl App {
                 self.scrollback.extend(output.iter().chain(error.iter()).map(|l| ansi_line(l)));
                 return;
             }
-            BuiltinResult::Clear | BuiltinResult::Exit(_) => return, // not for a startup command
+            BuiltinResult::Clear | BuiltinResult::Exit(_) | BuiltinResult::Upgrade => return, // not for a startup command
             BuiltinResult::None => {}
         }
         match spawn_command(&cmd, &self.cwd, self.term_cols, self.term_rows, self.event_tx.clone()) {
@@ -807,6 +810,25 @@ impl App {
         match handle_builtin(&trimmed, &old_cwd, self.prev_cwd.as_deref()) {
             BuiltinResult::Clear => {
                 self.pending_clear = true;
+                return;
+            }
+            BuiltinResult::Upgrade => {
+                let line = if crate::upgrade::start_manual() {
+                    "looking for a new version: how it goes is told at the right of the bar"
+                } else {
+                    "an upgrade is already going"
+                };
+                self.push_block(Block {
+                    cwd: old_cwd,
+                    git_branch: old_branch,
+                    git: old_git.clone(),
+                    last: prev_last,
+                    command: trimmed,
+                    lines: vec![line.to_string()],
+                    exit_code: 0,
+                    duration_ms: 0,
+                    passthrough: false,
+                });
                 return;
             }
             BuiltinResult::Exit(code) => {

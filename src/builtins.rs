@@ -12,6 +12,8 @@ pub enum BuiltinResult {
     Cwd { new_cwd: String, error: Option<String>, then: Option<Then> },
     Exit(i32),
     Clear,
+    /// `brash-upgrade`
+    Upgrade,
     /// `export` / `unset` / `NAME=value` applied to brash's own environment.
     Env { error: Option<String>, output: Vec<String> },
     None,
@@ -83,6 +85,7 @@ pub fn handle_builtin(command: &str, cwd: &str, oldpwd: Option<&str>) -> Builtin
             BuiltinResult::Exit(code)
         }
         "clear" => BuiltinResult::Clear,
+        "brash-upgrade" if parts.len() == 1 => BuiltinResult::Upgrade,
         _ => BuiltinResult::None,
     }
 }
