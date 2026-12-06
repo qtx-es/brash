@@ -28,7 +28,9 @@ Everything about brash and how to configure it. If you only want to try it, the
 brash is a shell wrapper with an inline command bar, in the style of the Claude Code CLI.
 You type in a bar anchored to the bottom of the terminal; what commands print flows from the
 top of the screen downwards and then scrolls into the terminal's **real scrollback**, so
-your mouse wheel, `tmux` copy mode and search keep working.
+your mouse wheel, `tmux` copy mode and search keep working. (If you would rather have the
+bar stay still while the wheel scrolls only the output, turn on `fixed_bar`: see
+[The screen](#the-screen).)
 
 ![The bar, with Nerd Font icons in the prompts](docs/img/hero.svg)
 
@@ -388,6 +390,28 @@ shrinks again when you delete text.
 * After `clear` (or at startup) the bar sits at the bottom and new output fills the screen
   from the top.
 * Resizing the window repaints everything from brash's own record, with no duplicated lines.
+* **A bar that stays still: `[system] fixed_bar = 1`.** By default the wheel scrolls the
+  terminal as a whole, so the bar goes up with the text. With `fixed_bar = 1` brash takes the
+  wheel and scrolls only the output above the bar; the bar, with the rows above and under it,
+  does not move:
+
+  ```ini
+  [system]
+  fixed_bar = 1
+  ```
+
+  | You do | What happens |
+  |---|---|
+  | Wheel up / down | the output scrolls three rows per notch; a `↓ N` mark in the corner says how many rows you are above the end |
+  | `Shift+PageUp` / `Shift+PageDown` | the same, a page at a time |
+  | Type, paste, run a command, `clear`, resize the window | back to the end of the output first |
+  | Output arrives while you look at old lines | it waits, and shows when you are back at the end |
+  | `vim`, `less`, `emacs`, `ssh`... | they get the mouse while they run |
+
+  It scrolls the last 20000 lines brash has printed. The price is the mouse: with it taken by
+  brash, **to select text hold `Shift`** (`Alt` in some terminals), and the terminal's own
+  scrollback no longer moves with the wheel (`tmux` copy mode still works). The terminal must
+  report the wheel (every common one does).
 
 ---
 
@@ -1128,6 +1152,10 @@ once a minute.
 not a terminal; ask them to force it (`rban --color`). Emacs' ANSI modes (`ansi-color-apply`)
 turn the escape codes into display properties and delete them from the text, so saving the
 buffer stores plain text; generate the file outside Emacs.
+
+**With `fixed_bar` I cannot select text with the mouse.** brash has the mouse so that the
+wheel scrolls the output. Hold `Shift` (or `Alt`, in some terminals) while you drag. If you
+never want that, leave `fixed_bar = 0` (the default).
 
 **My aliases do not work.** brash reads them from the shell in `[system] shell`
 (`shell -i -c alias`). Check that `shell` is the shell where they are defined.

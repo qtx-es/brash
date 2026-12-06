@@ -18,6 +18,8 @@ so your aliases and tools keep working.
   state, ahead/behind, staged/changed/untracked counts, last command time and status, uptime,
   battery, memory, CPU, public/private IP, Python environment, ssh...
 * **Readline editing**, history search, tab completion.
+* **A bar that stays still** (`fixed_bar = 1`): the mouse wheel scrolls only the output, and
+  the bar with its rows above and under it does not move.
 * **Real programs just work**: `vim`, `less`, `htop`, `ssh`, REPLs and full-screen apps get
   the terminal.
 * **Where a shell is expected**: `brash -c 'cmd'`, scripts, commands on stdin and `-l` login
