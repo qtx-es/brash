@@ -221,7 +221,7 @@ fn apply_sgr(mut style: Style, groups: &[Vec<u32>]) -> Style {
             34 => style = style.fg(Color::Blue),
             35 => style = style.fg(Color::Magenta),
             36 => style = style.fg(Color::Cyan),
-            37 => style = style.fg(Color::White),
+            37 => style = style.fg(Color::Gray), // ANSI 7: in ratatui `Gray`; `White` is 15
             38 | 48 | 58 => {
                 // `38:2::r:g:b` is in one group; `38;2;r;g;b` takes the groups that follow
                 let color = if g.len() > 1 {
@@ -255,7 +255,7 @@ fn apply_sgr(mut style: Style, groups: &[Vec<u32>]) -> Style {
             44 => style = style.bg(Color::Blue),
             45 => style = style.bg(Color::Magenta),
             46 => style = style.bg(Color::Cyan),
-            47 => style = style.bg(Color::White),
+            47 => style = style.bg(Color::Gray),
             49 => style = style.bg(Color::Reset),
             90 => style = style.fg(Color::DarkGray),
             91 => style = style.fg(Color::LightRed),
@@ -264,7 +264,7 @@ fn apply_sgr(mut style: Style, groups: &[Vec<u32>]) -> Style {
             94 => style = style.fg(Color::LightBlue),
             95 => style = style.fg(Color::LightMagenta),
             96 => style = style.fg(Color::LightCyan),
-            97 => style = style.fg(Color::Gray),
+            97 => style = style.fg(Color::White), // bright white (15)
             100 => style = style.bg(Color::DarkGray),
             101 => style = style.bg(Color::LightRed),
             102 => style = style.bg(Color::LightGreen),
@@ -272,7 +272,7 @@ fn apply_sgr(mut style: Style, groups: &[Vec<u32>]) -> Style {
             104 => style = style.bg(Color::LightBlue),
             105 => style = style.bg(Color::LightMagenta),
             106 => style = style.bg(Color::LightCyan),
-            107 => style = style.bg(Color::Gray),
+            107 => style = style.bg(Color::White),
             _ => {}
         }
         i += 1;
@@ -709,6 +709,24 @@ mod ansi_tests {
         // a value that is no color is ignored, not wrapped around (256 used to become 0)
         assert_eq!(runs("\x1b[38;5;256mx")[0].1, None);
         assert_eq!(runs("\x1b[38;2;300;0;0mx")[0].1, None);
+    }
+
+    #[test]
+    fn white_and_bright_white_are_not_swapped() {
+        // ratatui: `Gray` is ANSI 7 (SGR 37/47), `White` is ANSI 15 (SGR 97/107)
+        assert_eq!(runs("\x1b[37mx")[0].1, Some(Color::Gray));
+        assert_eq!(runs("\x1b[97mx")[0].1, Some(Color::White));
+        assert_eq!(runs("\x1b[47mx")[0].2, Some(Color::Gray));
+        assert_eq!(runs("\x1b[107mx")[0].2, Some(Color::White));
+        // and the whole range is there, normal and bright
+        let names = [Color::Black, Color::Red, Color::Green, Color::Yellow, Color::Blue, Color::Magenta, Color::Cyan, Color::Gray];
+        let bright = [Color::DarkGray, Color::LightRed, Color::LightGreen, Color::LightYellow, Color::LightBlue, Color::LightMagenta, Color::LightCyan, Color::White];
+        for i in 0..8u32 {
+            assert_eq!(runs(&format!("\x1b[{}mx", 30 + i))[0].1, Some(names[i as usize]));
+            assert_eq!(runs(&format!("\x1b[{}mx", 90 + i))[0].1, Some(bright[i as usize]));
+            assert_eq!(runs(&format!("\x1b[{}mx", 40 + i))[0].2, Some(names[i as usize]));
+            assert_eq!(runs(&format!("\x1b[{}mx", 100 + i))[0].2, Some(bright[i as usize]));
+        }
     }
 
     #[test]
