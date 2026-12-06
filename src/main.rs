@@ -956,8 +956,12 @@ fn leave(terminal: &mut Term, app: &mut App, fill_row: &mut Option<u16>) -> io::
     flush_scrollback(terminal, app, fill_row)?;
     terminal.draw(|f| ui::render(f, app))?;
     let area = terminal.get_frame().area();
-    // the last row of the live area is the (empty) completions row
+    // the last row of the live area is an empty one when there is a bottom margin; without it the
+    // last row is the bar's own, and the line break gives the shell a row of its own below
     execute!(io::stdout(), cursor::MoveTo(0, area.y + area.height - 1), cursor::Show)?;
+    if ui::bottom_rows(app) == 0 {
+        write!(io::stdout(), "\r\n")?;
+    }
     Ok(())
 }
 

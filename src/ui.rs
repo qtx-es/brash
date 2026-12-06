@@ -282,11 +282,11 @@ fn apply_sgr(mut style: Style, groups: &[Vec<u32>]) -> Style {
 
 // ── Scrollback lines ────────────────────────────────────────────────────────
 
-/// Height of the live inline viewport: partial line + 3-row bar + completions row.
-pub const VIEW_H: u16 = 5;
-/// Rows of the live area that are not the bar's content, besides its lines: the top slot
-/// (the head of a two-line prompt) and the completions.
-pub const CHROME: u16 = 2;
+/// Height of the live inline viewport at the start: partial line + 3-row bar.
+pub const VIEW_H: u16 = 4;
+/// Rows of the live area that are not the bar's content, besides its lines and the rows under it:
+/// the top slot (the head of a two-line prompt).
+pub const CHROME: u16 = 1;
 /// Row (inside the viewport) holding the input text.
 pub const CURSOR_ROW: u16 = 2;
 
@@ -455,12 +455,19 @@ pub fn bar_rows(app: &App, cols: u16) -> u16 {
     (n as u16).max(1)
 }
 
+/// Rows under the bar (and its `under` row): the empty ones of `[style] bottom_margin`, and at
+/// least one while there are several completions to show there.
+pub fn bottom_rows(app: &App) -> u16 {
+    let completions = !app.is_running() && app.completions.len() > 1;
+    app.config.bottom_margin.max(completions as u16)
+}
+
 /// Total height of the live area for the current input.
 pub fn view_height(app: &App, cols: u16, rows: u16) -> u16 {
     let max = rows.saturating_sub(1).max(VIEW_H);
     let (top, bottom) = app.config.mode.lines();
     let extra = app.has_above_row() as u16 + app.has_under_row() as u16 + top as u16 + bottom as u16;
-    (bar_rows(app, cols) + CHROME + extra).clamp(CHROME + 1, max)
+    (bar_rows(app, cols) + CHROME + bottom_rows(app) + extra).clamp(CHROME + 1, max)
 }
 
 /// What clicking a piece of a prompt copies, if it is one of those that can be copied: the branch
@@ -481,7 +488,7 @@ fn copy_value(app: &App, seg: &crate::prompt::Seg) -> Option<String> {
 pub fn render(frame: &mut Frame, app: &App) {
     app.copyable.borrow_mut().clear();
     let area = frame.area();
-    // rows, top to bottom: output/prompt head, [above], the bar, [under], completions
+    // rows, top to bottom: output/prompt head, [above], the bar, [under], [completions / margin]
     let (has_above, has_under) = (app.has_above_row(), app.has_under_row());
     let mut rows = vec![Constraint::Length(1)];
     if has_above {
@@ -492,7 +499,10 @@ pub fn render(frame: &mut Frame, app: &App) {
     if has_under {
         rows.push(Constraint::Length(1));
     }
-    rows.push(Constraint::Length(1));
+    let below = bottom_rows(app);
+    if below > 0 {
+        rows.push(Constraint::Length(below));
+    }
     let r = Layout::vertical(rows).split(area);
     let mut i = 0;
     let mut next = || {
@@ -503,7 +513,8 @@ pub fn render(frame: &mut Frame, app: &App) {
     let above = has_above.then(&mut next);
     let bar = next();
     let under = has_under.then(&mut next);
-    let comp = next();
+    // the first of the rows below: where the completions go (none when nothing is left there)
+    let comp = if below > 0 { next() } else { Rect::default() };
 
     let [al, ac, ar, ul, uc, ur] = app.bar_around();
     if let Some(row) = above {

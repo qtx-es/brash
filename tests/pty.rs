@@ -897,7 +897,7 @@ fn a_click_on_the_directory_in_the_bar_copies_it_and_the_middle_button_pastes_it
     wait_ready(&s);
     std::thread::sleep(Duration::from_millis(500));
     // the row above the bar, at the left (it is not repainted: nothing in it changes)
-    let (row, col) = (25, 1);
+    let (row, col) = (26, 1);
     s.clear();
     // the directory (shown as ~) comes after "DIR:"
     s.send(&press(col + 4, row));
@@ -932,4 +932,22 @@ fn brash_version_prints_the_version_and_the_internal_commands_are_completed() {
     std::thread::sleep(Duration::from_millis(500));
     s.send(b"\r");
     assert!(s.wait_for(&format!("brash {}", env!("CARGO_PKG_VERSION")), Duration::from_secs(10)), "{:?}", s.text());
+}
+
+#[test]
+fn nothing_is_left_empty_under_the_bar_unless_bottom_margin_says_so() {
+    // the under row has the cpu use at its right (the default of the full mode): the row it is
+    // drawn on says how many rows are free below it
+    let row_of = |conf: &str, tag: &str| -> usize {
+        let s = Session::start(tag, conf, &[], &[]);
+        assert!(s.wait_for("cpu:", Duration::from_secs(10)), "{:?}", s.text());
+        let text = s.text();
+        // the cursor move before the text is the row it is drawn on: `ESC [ row ; col H`
+        let before = &text[..text.find("cpu:").unwrap()];
+        let h = before.rfind('H').unwrap();
+        let start = before[..h].rfind('[').unwrap();
+        before[start + 1..h].split(';').next().unwrap().parse().unwrap()
+    };
+    assert_eq!(row_of("", "margin0"), 30, "the under row is the last row of the screen");
+    assert_eq!(row_of("bottom_margin = 2\n", "margin2"), 28);
 }

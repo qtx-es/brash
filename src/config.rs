@@ -22,6 +22,7 @@
 //!                                # brash --list-history-tokens shows what it can contain
 //! command_result = "  \K  \R"      # the line printed when it ends (the default): ✓  50ms
 //! logo_fx_ms = 700               # how long it lasts (50-5000, default 700); any key skips it
+//! bottom_margin = 0              # empty rows left under the bar (0 to 10, default 0)
 //! theme = "dracula"             # colors of lines, diamonds, ✓/✗, git branch... (brash --list-themes)
 //!                                # or a NAME.theme file in this directory (brash --dump-theme dracula)
 //!
@@ -168,6 +169,8 @@ pub enum SelectionMode {
     Off,
 }
 
+/// The most empty rows `[style] bottom_margin` can leave under the bar.
+pub const MAX_BOTTOM_MARGIN: u16 = 10;
 /// The fewest lines of output brash keeps for scrolling (and the default).
 pub const MIN_SCROLLBACK: usize = 20_000;
 /// The most: each line takes memory.
@@ -211,6 +214,8 @@ pub struct Config {
     pub logo_fx: Option<String>,
     /// How long the effect takes, in milliseconds.
     pub logo_fx_ms: Option<u64>,
+    /// `[style] bottom_margin` (default 0): empty rows left under the bar, and under its `under` row.
+    pub bottom_margin: u16,
     /// Format of the first line printed when a command runs (prompt syntax; `\c` is the command).
     pub command_history: Option<String>,
     /// Format of the line printed when a command ends (`\K` is ✓ or ✗ exit N, `\R` how long).
@@ -259,6 +264,7 @@ impl Default for Config {
             segment_ttl: None,
             logo_fx: None,
             logo_fx_ms: None,
+            bottom_margin: 0,
             command_history: None,
             command_result: None,
             theme: None,
@@ -504,7 +510,7 @@ pub fn parse_full(text: &str) -> (Config, Vec<String>) {
                         cfg.startup_cmd = Some(value.trim().to_string());
                     }
                 }
-                "banner" | "show_banner" | "mode" | "command_preview" | "theme" | "logo_fx" | "logo_fx_ms" | "command_history" => {
+                "banner" | "show_banner" | "mode" | "command_preview" | "theme" | "logo_fx" | "logo_fx_ms" | "bottom_margin" | "command_history" => {
                     warn(format!("\"{}\" belongs in [style], not in [system]", key))
                 }
                 _ => warn(format!("unknown key \"{}\" in [system] (the keys are shell, fixed_bar, select_hint, auto_upgrade, selection, scrollback_lines, history_file, history_size and cmd)", key)),
@@ -551,6 +557,15 @@ pub fn parse_full(text: &str) -> (Config, Vec<String>) {
                     cfg.logo_fx_ms = Some(ms);
                 }
                 Err(_) => warn(format!("logo_fx_ms must be a number of milliseconds, not \"{}\"", value)),
+            },
+            "bottom_margin" => match value.trim().parse::<u16>() {
+                Ok(n) => {
+                    if n > MAX_BOTTOM_MARGIN {
+                        warn(format!("bottom_margin {} is too many, it is kept at {}", n, MAX_BOTTOM_MARGIN));
+                    }
+                    cfg.bottom_margin = n.min(MAX_BOTTOM_MARGIN);
+                }
+                Err(_) => warn(format!("bottom_margin must be a number of rows (0 to {}), not \"{}\"", MAX_BOTTOM_MARGIN, value)),
             },
             "command_history" => {
                 if !value.is_empty() {
@@ -650,6 +665,18 @@ mod tests {
         assert_eq!(c.bar_bottom_right.as_deref(), Some("\\t"));
         assert_eq!(c.bar_top_center.as_deref(), Some(""));
         assert_eq!(c.bar_bottom_left, None);
+    }
+
+    #[test]
+    fn the_bottom_margin_is_zero_unless_asked_and_has_a_limit() {
+        assert_eq!(parse("").bottom_margin, 0);
+        assert_eq!(parse("[style]\nbottom_margin = 3\n").bottom_margin, 3);
+        let w = problems("[style]\nbottom_margin = 99\nbottom_margin = many\n");
+        assert!(w[0].contains("bottom_margin 99 is too many"), "{w:?}");
+        assert!(w[1].contains("bottom_margin must be a number"), "{w:?}");
+        assert_eq!(parse("[style]\nbottom_margin = 99\n").bottom_margin, MAX_BOTTOM_MARGIN);
+        // in [system] it is told where it goes
+        assert!(problems("[system]\nbottom_margin = 1\n")[0].contains("belongs in [style]"));
     }
 
     fn problems(text: &str) -> Vec<String> {

@@ -509,6 +509,7 @@ Your own commands, to show their output in any prompt. See
 | `logo_fx` | `scroll` | Entrance animation of the logo: `none`, `scroll`, `scroll_right`, `reveal`, `lines`, `type`. |
 | `logo_fx_ms` | `700` | How long the animation lasts, 50-5000 ms. Any key skips it. |
 | `command_preview` | `0` | `1` shows, faintly after the cursor, a suggestion for the rest of the command: what `Tab` would complete, or the last similar command of your history ([section 3](#3-using-brash)). |
+| `bottom_margin` | `0` | Empty rows left under the bar (and under its `bar_under_*` row), 0 to 10. With `0` the bar ends on the last row of the terminal. Several completions need a row of their own: with `0` it appears under the bar while they are shown, and goes away after; with a margin of 1 or more they use the first of those rows. |
 | `theme` | `default` | A built-in theme name or a `NAME.theme` file ([section 9](#9-themes-and-colors)). |
 | `bar_command` | `$ ` (`# ` for root) | The prompt in front of what you type. |
 | `bar_command_right` | *(none)* | Text at the right end of the line you type on. |
@@ -535,7 +536,8 @@ From top to bottom, the live area at the bottom of the terminal has these parts:
  the command   bar_command  what you type…                       bar_command_right
  bottom line   ──bar_bottom_left───────bar_bottom_center─────────bar_bottom_right──
  under row     bar_under_left          bar_under_center          bar_under_right
- (completions appear here when there are several)
+ (completions appear here when there are several: in a row of their own, or in
+ the first of the `bottom_margin` rows)
 ```
 
 Each of the three positions (left, center, right) of every row is its own prompt. A row

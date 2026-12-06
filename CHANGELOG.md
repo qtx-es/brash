@@ -3,6 +3,11 @@
 `brash-update` prints the entries of the versions after yours before it offers to update.
 The headings are the version numbers (`## 0.1.5`); keep them that way.
 
+## 0.1.6
+- The empty row under the bar is gone: the bar ends on the last row of the terminal. The new
+  `bottom_margin` in `[style]` (0 to 10, default 0) leaves that many empty rows under it. Several
+  completions still get a row of their own while they are shown.
+
 ## 0.1.5
 - A command that starts with `sudo` is painted bright white on red, as you type it and in the
   line printed when it runs. The colors are the theme keys `sudo` and `sudo_bg`.
