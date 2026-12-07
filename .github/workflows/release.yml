@@ -36,9 +36,6 @@ jobs:
     name: build ${{ matrix.target }}
     needs: check
     runs-on: ${{ matrix.os }}
-    env:
-      # only the published binaries update themselves (src/upgrade.rs)
-      BRASH_SELF_UPDATE: "1"
     strategy:
       fail-fast: true
       matrix:
@@ -63,6 +60,10 @@ jobs:
         if: matrix.target != 'x86_64-apple-darwin'
         run: cargo test --locked --release --target ${{ matrix.target }}
       - name: Build
+        # only the published binaries update themselves (src/upgrade.rs); not set for the tests,
+        # which are of a brash built from source
+        env:
+          BRASH_SELF_UPDATE: "1"
         run: cargo build --locked --release --target ${{ matrix.target }}
       - name: Package
         run: |
