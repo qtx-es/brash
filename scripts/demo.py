@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Make docs/img/demo.gif: drive the real brash in a pseudo-terminal (keys and mouse), take
+"""Make docs/img/demo.gif and docs/img/bars.gif (Shift+Tab and the bars of your own): drive the real brash in a pseudo-terminal (keys and mouse), take
 the screen as it changes, draw each frame like screenshots.py does, and add a caption and the
 mouse pointer.
 
@@ -15,7 +15,6 @@ import screenshots as shots
 COLS, ROWS = 90, 18
 CAPTION_H = 44
 TICK = 0.08                    # seconds between looks at the screen
-OUT = os.path.join(shots.OUT, "demo.gif")
 
 # selection = 1: brash handles the mouse selection and the middle button, as it does by itself
 # in kitty, WezTerm, Alacritty, foot, Ghostty and Windows Terminal
@@ -27,6 +26,30 @@ for i in $(seq 1 48); do
     printf 'test parser::case_%02d ... \\033[32mok\\033[0m\\n' "$i"
     sleep 0.03
 done
+"""
+
+# The example of "bars of your own" in README.md and GUIDE.md: if you change it, change both.
+BARS = r"""[style]
+theme       = "tokyo-night"
+mode        = "work"                    # the bar brash starts with
+cycle       = "work, system, focus"     # what Shift+Tab goes through
+bar_command = "❯ "                      # every bar has it, unless it says otherwise
+
+[bar.work]                              # full mode, the default
+bar_above_left  = " \N   \w"
+bar_above_right = " \g \b \S \C \U"
+bar_under_left  = " \L"
+bar_under_right = " \R   \A"
+
+[bar.system]
+mode            = "simple"
+bar_above_left  = " \h   \u"
+bar_above_right = " \P   \F   \k"
+
+[bar.focus]
+mode              = "empty"
+bar_command       = " \W ❯ "
+bar_command_right = " \g"
 """
 
 frames = []                    # [svg, caption, pointer, seconds]
@@ -169,6 +192,30 @@ def record():
         s.close()
 
 
+SHIFT_TAB = b"\x1b[Z"
+
+
+def record_bars():
+    s = Session(shots.ICONS + 'theme = "synthwave-84"\n')
+    s.caption = "Four modes, one key: full"
+    s.run("./test.sh", 2.2)
+    s.type("git status", 1.2)
+    for mode in ("simple", "minimal", "empty", "full"):
+        s.caption = f"Shift+Tab: {mode} (what you typed stays)"
+        s.send(SHIFT_TAB, 1.5)
+    s.close()
+
+    s = Session(BARS.replace("[style]\n", "[style]\nshow_banner = 0\n"))
+    s.caption = "Or bars of your own: [bar.work], for the repository"
+    s.run("./test.sh", 2.2)
+    s.type("git sta", 2.0)
+    for caption in ("Shift+Tab: [bar.system], for the machine", "Shift+Tab: [bar.focus], nothing in the way",
+                    "Shift+Tab: back to [bar.work]"):
+        s.caption = caption
+        s.send(SHIFT_TAB, 2.2)
+    s.close()
+
+
 def draw(svg, caption, pointer, font):
     if pointer:
         x = shots.PAD + pointer[0] * shots.CHAR_W
@@ -186,8 +233,10 @@ def draw(svg, caption, pointer, font):
     return image
 
 
-def main():
-    record()
+def make(name, record_it):
+    out = os.path.join(shots.OUT, name)
+    frames.clear()
+    record_it()
     font = ImageFont.truetype(os.path.join(shots.FONT_DIR, "JetBrainsMono-Bold.ttf"), 15)
     images = [draw(svg, caption, pointer, font) for svg, caption, pointer, _ in frames]
     # one palette for all the frames, taken from a sheet of some of them: no flicker
@@ -198,9 +247,10 @@ def main():
     palette = sheet.quantize(colors=255, method=Image.Quantize.MEDIANCUT)
     images = [i.quantize(palette=palette, dither=Image.Dither.NONE) for i in images]
     durations = [max(20, round(f[3] * 100) * 10) for f in frames]
-    images[0].save(OUT, save_all=True, append_images=images[1:], duration=durations, loop=0, optimize=True)
-    print(f"wrote {OUT}: {len(images)} frames, {sum(durations) / 1000:.1f} s, {os.path.getsize(OUT) // 1024} KiB")
+    images[0].save(out, save_all=True, append_images=images[1:], duration=durations, loop=0, optimize=True)
+    print(f"wrote {out}: {len(images)} frames, {sum(durations) / 1000:.1f} s, {os.path.getsize(out) // 1024} KiB")
 
 
 if __name__ == "__main__":
-    main()
+    make("demo.gif", record)
+    make("bars.gif", record_bars)

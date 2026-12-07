@@ -701,7 +701,7 @@ fn mouse_reporting(on: bool) {
     let _ = out.flush();
 }
 
-/// Repaint the whole visible screen after a resize, from `app.history`.
+/// Repaint the whole visible screen after a resize (or a change of bar), from `app.history`.
 ///
 /// The terminal may re-wrap or shift what was on screen in ways we cannot know (the
 /// bar's full-width lines wrap when the window narrows...), so instead of guessing where
@@ -1000,6 +1000,7 @@ fn run_loop(
     pty_rx: &mpsc::Receiver<BrashEvent>,
 ) -> Result<i32, Box<dyn std::error::Error>> {
     let mut fill_row: Option<u16> = None;
+    let mut shown_bar = app.config.bar_name().to_string();
     let mut last_sig: Option<u64> = None;
     let mut pending_resize: Option<std::time::Instant> = None;
     let mut relay_top: u16 = 0; // where the bar was when a full-screen program took over
@@ -1055,6 +1056,16 @@ fn run_loop(
         }
 
         if !app.relay.active && !app.relay.starting && pending_resize.is_none() {
+            // another bar (Shift+Tab): the screen is painted again from what brash remembers;
+            // moving the text up and down would leave empty rows in the terminal's scrollback
+            if app.config.bar_name() != shown_bar {
+                shown_bar = app.config.bar_name().to_string();
+                snap_to_live(terminal, app)?;
+                flush_scrollback(terminal, app, &mut fill_row)?;
+                repaint(terminal, app, &mut fill_row)?;
+                last_sig = None;
+            }
+
             // the bar grows (upwards, at the bottom of the screen) when the command wraps
             let want = ui::view_height(app, app.term_cols, app.term_rows);
             if want != terminal.get_frame().area().height {

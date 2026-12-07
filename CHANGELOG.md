@@ -3,6 +3,14 @@
 `brash-update` prints the entries of the versions after yours before it offers to update.
 The headings are the version numbers (`## 0.1.5`); keep them that way.
 
+## 0.1.12
+- `Shift+Tab` goes through the bars: the modes `full`, `simple`, `minimal`, `empty`; brash still
+  starts with the one of `brash.conf`. With completions shown it goes back through them, as
+  before. `shift_tab_mode = 0` turns it off.
+- Bars of your own: `[bar.NAME]` sections with a `mode` and their `bar_*` prompts; `[bar.full]`
+  and the like change a mode. `[style] cycle` chooses what `Shift+Tab` goes through, and `mode`
+  can name one of your bars.
+
 ## 0.1.11
 - When there is a new release that brash is not going to install by itself (installed with cargo
   or a package, or `auto_upgrade = 0`), it says so at startup, faintly and for a few seconds.

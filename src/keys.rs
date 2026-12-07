@@ -149,6 +149,13 @@ impl App {
             return self.handle_search_key(key);
         }
 
+        // Shift+Tab: the next bar of the cycle; with completions to choose from, it goes back
+        // through them
+        let shift_tab = key.code == KeyCode::BackTab || (key.code == KeyCode::Tab && key.modifiers.contains(KeyModifiers::SHIFT));
+        if shift_tab && self.config.shift_tab_mode && self.completions.is_empty() {
+            self.config.next_bar();
+            return false;
+        }
         if key.code == KeyCode::BackTab {
             self.handle_tab(true);
             return false;

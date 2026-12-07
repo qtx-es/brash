@@ -14,6 +14,8 @@ so your aliases and tools keep working.
   or the output of your own commands.
 * **Four modes**: `full`, `simple`, `minimal` and `empty`, from everything to just the line
   you type on.
+* **Several bars, one key**: `Shift+Tab` changes the bar while you work, through the modes or
+  [bars of your own](#several-bars-one-key).
 * **Themes**: 34 built in (Dracula, Nord, Solarized, Gruvbox, Tokyo Night, Catppuccin...) and
   your own `.theme` files. Prompts carry no color codes; every token has its color in the theme.
 * **Prompts with bash syntax** (`\u`, `\h`, `\w`...) plus dozens more tokens: git branch and
@@ -91,6 +93,43 @@ curl -fsSL https://raw.githubusercontent.com/s-brue/brash/main/uninstall.sh | sh
 cargo build --release      # target/release/brash
 ```
 
+## Several bars, one key
+
+Press `Shift+Tab` and the bar changes, keeping what you have typed. Out of the box it goes through
+the four modes; with a few lines you make **bars of your own**, one for each thing you do:
+
+![Shift+Tab goes through the four modes, and then through three bars of your own: work, system and focus](docs/img/bars.gif)
+
+This is the whole `brash.conf` of the second half of the animation (with a
+[Nerd Font](https://www.nerdfonts.com) in the terminal):
+
+```ini
+[style]
+theme       = "tokyo-night"
+mode        = "work"                    # the bar brash starts with
+cycle       = "work, system, focus"     # what Shift+Tab goes through
+bar_command = "❯ "                      # every bar has it, unless it says otherwise
+
+[bar.work]                              # full mode, the default
+bar_above_left  = " \N   \w"
+bar_above_right = " \g \b \S \C \U"
+bar_under_left  = " \L"
+bar_under_right = " \R   \A"
+
+[bar.system]
+mode            = "simple"
+bar_above_left  = " \h   \u"
+bar_above_right = " \P   \F   \k"
+
+[bar.focus]
+mode              = "empty"
+bar_command       = " \W ❯ "
+bar_command_right = " \g"
+```
+
+Each `[bar.NAME]` has a `mode` and only the prompts that differ; `cycle` says which ones
+`Shift+Tab` goes through. More in the [guide](GUIDE.md#bars-of-your-own-and-shifttab).
+
 ## Configure
 
 Everything lives in one file, `~/.config/brash/brash.conf`, and every option in it is
@@ -98,7 +137,7 @@ commented out, with examples: uncomment what you want.
 
 ```ini
 [style]
-mode        = "full"            # full, simple, minimal or empty
+mode        = "full"            # full, simple, minimal, empty or one of your bars
 theme       = "dracula"
 bar_command = "❯ "
 bar_above_right = "[\g] \b \S \C \U"

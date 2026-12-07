@@ -408,7 +408,8 @@ The bar is edited like bash's readline:
 | `↑` / `↓`, `Ctrl+P` / `Ctrl+N` | previous / next command in the history |
 | `Alt+<` / `Alt+>` | first / last entry of the history |
 | `Ctrl+R` / `Ctrl+S` | incremental history search, backwards / forwards (`Enter` accepts, `Esc` or `Ctrl+G` cancels) |
-| `Tab`, `Shift+Tab` | complete; with several matches they appear under the bar and `Tab` cycles through them (`Shift+Tab` backwards) |
+| `Tab` | complete; with several matches they appear under the bar and `Tab` cycles through them |
+| `Shift+Tab` | with those matches shown, back through them; otherwise the next [bar](#bars-of-your-own-and-shifttab) (`shift_tab_mode`) |
 
 **Completion preview.** By default (`command_preview = 0` in `[style]` turns it off), brash shows, in a faint color after
 the cursor, what you are most likely to want next:
@@ -520,8 +521,9 @@ bar_command = "❯ "
 
 Rules:
 
-* **Sections**: `[system]`, `[segments]`, `[style]`, and the color sections `[colors]`,
-  `[git]` and `[prompt]` (see [section 9](#9-themes-and-colors)).
+* **Sections**: `[system]`, `[segments]`, `[style]`, one `[bar.NAME]` for each
+  [bar of your own](#bars-of-your-own-and-shifttab), and the color sections `[colors]`, `[git]` and
+  `[prompt]` (see [section 9](#9-themes-and-colors)).
 * **Values** may be written `key = value`, `key = "value"` or `key = 'value'`. Use quotes
   when the value has `#`, or leading/trailing spaces.
 * Keys and section names are case-insensitive.
@@ -554,12 +556,14 @@ is `\x{kube}`), `ttl` (seconds a result is reused) and `copy` (the segments a cl
 
 | Key | Default | Meaning |
 |---|---|---|
-| `mode` | `full` | How much of the bar is shown: `full`, `simple`, `minimal` or `empty` ([section 5](#5-the-bar-modes-and-rows)). |
+| `mode` | `full` | The bar brash starts with: how much of it is shown (`full`, `simple`, `minimal` or `empty`, [section 5](#5-the-bar-modes-and-rows)), or the name of a [bar of your own](#bars-of-your-own-and-shifttab). |
 | `show_banner` | `1` | `0` or `1`: print the logo at startup. |
 | `banner` | built-in logo | A file printed instead of the built-in logo ([section 8](#8-the-logo-and-the-banner)). |
 | `logo_fx` | `scroll` | Entrance animation of the logo: `none`, `scroll`, `scroll_right`, `reveal`, `lines`, `type`. |
 | `logo_fx_ms` | `700` | How long the animation lasts, 50-5000 ms. Any key skips it. |
 | `command_preview` | `1` | `0` turns off the suggestion shown, faintly after the cursor, for the rest of the command: what `Tab` would complete, or the last similar command of your history ([section 3](#3-using-brash)). |
+| `shift_tab_mode` | `1` | `0` or `1`: `Shift+Tab` goes to the next [bar](#bars-of-your-own-and-shifttab). |
+| `cycle` | the modes, then your bars | The bars `Shift+Tab` goes through, by name. |
 | `bottom_margin` | `0` | Empty rows left under the bar (and under its `bar_under_*` row), 0 to 10. With `0` the bar ends on the last row of the terminal. Several completions need a row of their own: with `0` it appears under the bar while they are shown, and goes away after; with a margin of 1 or more they use the first of those rows. |
 | `theme` | `default` | A built-in theme name or a `NAME.theme` file ([section 9](#9-themes-and-colors)). |
 | `bar_command` | `$ ` (`# ` for root) | The prompt in front of what you type. |
@@ -598,6 +602,9 @@ exists only if one of its prompts is not empty, and the bar grows by that row.
 
 `mode` chooses how much of this is shown. The default is `full`.
 
+brash starts in that mode, and **`Shift+Tab` changes it** while it runs
+([bars of your own](#bars-of-your-own-and-shifttab)).
+
 | Mode | What you get |
 |---|---|
 | `full` | Everything: above row, both lines of the bar, under row. |
@@ -623,6 +630,94 @@ exists only if one of its prompts is not empty, and the bar grows by that row.
 
 Prompts that belong to a part the mode hides are ignored (not even reported), so you can
 switch modes without editing the rest.
+
+### Bars of your own, and `Shift+Tab`
+
+**`Shift+Tab` changes the bar** while brash runs, keeping what you have typed. Out of the box it
+goes through `full`, `simple`, `minimal`, `empty` and round again. It lasts as long as that brash
+runs: the file is not changed, and the next one starts with `mode` again.
+
+![Shift+Tab goes through the four modes, and then through three bars of your own: work, system and focus](docs/img/bars.gif)
+
+A **bar of your own** is a `[bar.NAME]` section with a `mode` and the `bar_*` prompts that differ.
+This is the configuration of the second half of the animation (the icons need a
+[Nerd Font](https://www.nerdfonts.com)):
+
+```ini
+[style]
+theme       = "tokyo-night"
+mode        = "work"                    # the bar brash starts with
+cycle       = "work, system, focus"     # what Shift+Tab goes through
+bar_command = "❯ "                      # every bar has it, unless it says otherwise
+
+[bar.work]                              # full mode, the default
+bar_above_left  = " \N   \w"
+bar_above_right = " \g \b \S \C \U"
+bar_under_left  = " \L"
+bar_under_right = " \R   \A"
+
+[bar.system]
+mode            = "simple"
+bar_above_left  = " \h   \u"
+bar_above_right = " \P   \F   \k"
+
+[bar.focus]
+mode              = "empty"
+bar_command       = " \W ❯ "
+bar_command_right = " \g"
+```
+
+#### What each bar shows
+
+Every `bar_*` prompt of a bar is, in this order:
+
+1. what its `[bar.NAME]` section says;
+2. else what `[style]` says: put there what all your bars share;
+3. else the [default of its mode](#defaults-of-the-rows).
+
+An empty value (`bar_above_left = ""`) means "nothing here", and counts as saying something. The
+mode decides which parts exist, so a prompt for a part the mode hides is not shown.
+
+#### The sections
+
+| In `[bar.NAME]` | |
+|---|---|
+| `mode` | `full`, `simple`, `minimal` or `empty`; `full` if it does not say |
+| the `bar_*` prompts | any of them ([prompts and tokens](#6-prompts-and-tokens), [segments](#10-custom-segments) included) |
+
+* Names are letters, numbers, `-` and `_`; capitals make no difference.
+* `[bar.full]`, `[bar.simple]`, `[bar.minimal]` and `[bar.empty]` **change those modes**: their
+  `mode` is their name.
+* A bar changes only the mode and the `bar_*` prompts. The theme, `command_history`,
+  `command_result` and the rest of `[style]` are the same for all.
+
+```ini
+[bar.full]                  # the full mode, with the host under the bar
+bar_under_left = "\u@\h"
+```
+
+#### Which bars, and in what order
+
+`mode` (in `[style]`) is the bar brash **starts** with: a mode or the name of one of yours.
+`cycle` is what `Shift+Tab` goes through:
+
+| `[style]` | `Shift+Tab` goes through |
+|---|---|
+| no `cycle` | `full`, `simple`, `minimal`, `empty`, then your bars in the order of the file |
+| `cycle = "full, work, focus"` | those three, in that order |
+| `cycle = "work, focus"` | those two, back and forth |
+
+If brash starts with a bar that is not in the cycle, the first `Shift+Tab` goes to the first of
+the cycle and that bar is not seen again: with `cycle = "work, focus"`, set `mode = "work"` too.
+
+#### The key
+
+With several completions shown under the bar, `Shift+Tab` goes back through them, as it always
+did; otherwise it changes the bar. While a command runs the key is the program's.
+`shift_tab_mode = 0` leaves the bar still.
+
+A name in `mode` or `cycle` that is no bar, a key that a bar does not have or a wrong mode are
+[reported at startup](#11-problems-in-the-configuration), with their line.
 
 ### Defaults of the rows
 
@@ -1455,8 +1550,8 @@ python3 scripts/screenshots.py
 The two fonts (both under the [SIL Open Font License](https://openfontlicense.org)) are
 downloaded the first time, into `scripts/fonts/`, which is not committed.
 
-The animation of the README, `docs/img/demo.gif`, is made the same way by `scripts/demo.py`, which
-types and moves the mouse in a real brash (it needs `pip install pillow` and `rsvg-convert` too, and
+The animations, `docs/img/demo.gif` and `docs/img/bars.gif`, are made the same way by
+`scripts/demo.py`, which types and moves the mouse in a real brash (it needs `pip install pillow` and `rsvg-convert` too, and
 the fonts that `screenshots.py` downloads):
 
 ```sh

@@ -959,6 +959,28 @@ fn update_notice_0_does_not_even_look_for_a_new_release() {
 }
 
 #[test]
+fn shift_tab_goes_through_the_modes_unless_it_is_turned_off() {
+    let conf = "bar_under_left = \"UNDERROW\"\n";
+    let s = Session::start("shifttab", conf, &[], &[]);
+    assert!(s.wait_for("UNDERROW", Duration::from_secs(10)), "{:?}", s.text());
+    wait_ready(&s);
+    // full -> simple (no under row) -> minimal -> empty -> full: the under row comes back
+    for _ in 0..3 {
+        s.send(b"\x1b[Z");
+        std::thread::sleep(Duration::from_millis(300));
+    }
+    s.clear();
+    s.send(b"\x1b[Z");
+    assert!(s.wait_for("UNDERROW", Duration::from_secs(10)), "{:?}", s.text());
+
+    let s = Session::start("noshifttab", "shift_tab_mode = 0\nbar_under_left = \"UNDERROW\"\nmode = \"empty\"\n", &[], &[]);
+    wait_ready(&s);
+    s.send(b"\x1b[Z");
+    std::thread::sleep(Duration::from_millis(600));
+    assert!(!s.text().contains("UNDERROW"), "{:?}", s.text());
+}
+
+#[test]
 fn brash_version_prints_the_version_and_the_internal_commands_are_completed() {
     let s = Session::start("version", "", &[], &[]);
     wait_ready(&s);

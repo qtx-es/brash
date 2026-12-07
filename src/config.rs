@@ -16,7 +16,8 @@
 //! [style]
 //! banner = "/home/me/logo.txt"   # file printed at startup
 //! show_banner = 1                # 0 or 1 (default 1)
-//! mode = "full"                # full (default), simple (no bottom line or under row) or minimal (only the `above` row and the input line), empty (only the input line)
+//! mode = "full"                # full (default), simple (no bottom line or under row) or minimal (only the `above` row and the input line), empty (only the input line), or the name of a [bar.NAME]
+//! cycle = "full, work"         # what Shift+Tab goes through; [bar.work] has `mode` and its own bar_* prompts
 //! command_preview = 1           # 0: do not show, faintly after the cursor, what Tab would complete
 //! logo_fx = "scroll"            # entrance effect (default scroll); brash --list-logo-fx shows them
 //! command_history = "\m \w\G \M \c"  # first line printed when a command runs (the default);
@@ -117,7 +118,7 @@ pub const DEFAULT_UNDER_RIGHT: &str = "cpu:\\P mem:\\F";
 pub const DEFAULT_UNDER_RIGHT: &str = "";
 
 /// How much of the bar is shown (`mode` in `[style]`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
 pub enum Mode {
     /// everything: the `above` row, both lines of the bar, the `under` row (the default)
     #[default]
@@ -181,6 +182,10 @@ pub const MAX_SCROLLBACK: usize = 1_000_000;
 pub struct Config {
     /// `mode` in `[style]`: how much of the bar is shown.
     pub mode: Mode,
+    /// `[style] shift_tab_mode` (default 1): `Shift+Tab` goes to the next mode.
+    pub shift_tab_mode: bool,
+    /// The bars `Shift+Tab` goes through, and the one shown (`set_bar`).
+    pub(crate) bars: Bars,
     /// `command_preview = 1`: show, faintly after the cursor, what Tab would complete.
     pub preview: bool,
     /// Path of the banner file; `None` = use the embedded logo.
@@ -257,6 +262,8 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             mode: Mode::Full,
+            shift_tab_mode: true,
+            bars: Bars { current: "full".to_string(), ..Bars::default() },
             preview: true,
             banner: None,
             show_banner: true,
@@ -392,6 +399,98 @@ pub fn parse(text: &str) -> Config {
     parse_full(text).0
 }
 
+/// How many prompts make a bar: those of `PROMPT_KEYS` after the two of the history.
+const BAR_PROMPTS: usize = PROMPT_KEYS.len() - 2;
+
+/// The `bar_*` keys, in the order of `Config::bar_fields`.
+fn bar_keys() -> &'static [&'static str] {
+    &PROMPT_KEYS[2..]
+}
+
+/// A `[bar.NAME]` section.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Bar {
+    name: String,
+    mode: Option<Mode>,
+    prompts: [Option<String>; BAR_PROMPTS],
+}
+
+/// What is needed to change the bar while brash runs.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Bars {
+    /// the `bar_*` of `[style]`: every bar has them unless it says otherwise
+    base: [Option<String>; BAR_PROMPTS],
+    custom: Vec<Bar>,
+    /// `[style] cycle`; empty: the four modes, then the other bars of the file
+    cycle: Vec<String>,
+    current: String,
+}
+
+impl Bars {
+    fn exists(&self, name: &str) -> bool {
+        Mode::parse(name).is_some() || self.custom.iter().any(|b| b.name == name)
+    }
+
+    fn cycle(&self) -> Vec<String> {
+        if !self.cycle.is_empty() {
+            return self.cycle.clone();
+        }
+        let own = self.custom.iter().map(|b| b.name.as_str()).filter(|n| Mode::parse(n).is_none());
+        ["full", "simple", "minimal", "empty"].into_iter().chain(own).map(str::to_string).collect()
+    }
+}
+
+/// What a prompt shows in `mode` when the file does not say.
+fn mode_default(mode: Mode, key: &str) -> Option<&'static str> {
+    let [above_left, above_right, under_left, under_right] = mode.default_rows();
+    // empty mode has no rows at all: its one line carries the right-hand part instead
+    match key {
+        "bar_command" => (mode == Mode::Empty).then_some(EMPTY_COMMAND),
+        "bar_command_right" => (mode == Mode::Empty).then_some(ABOVE_RIGHT_ALONE),
+        "bar_above_left" => Some(above_left),
+        "bar_above_right" => Some(above_right),
+        "bar_under_left" => Some(under_left),
+        "bar_under_right" => Some(under_right),
+        _ => None,
+    }
+}
+
+impl Config {
+    fn bar_fields(&mut self) -> [&mut Option<String>; BAR_PROMPTS] {
+        // by the names, so that the order is that of `PROMPT_KEYS`
+        let Config {
+            bar_command, bar_command_right, bar_top_left, bar_top_center, bar_top_right, bar_bottom_left, bar_bottom_center,
+            bar_bottom_right, bar_above_left, bar_above_center, bar_above_right, bar_under_left, bar_under_center, bar_under_right, ..
+        } = self;
+        [bar_command, bar_command_right, bar_top_left, bar_top_center, bar_top_right, bar_bottom_left, bar_bottom_center, bar_bottom_right, bar_above_left, bar_above_center, bar_above_right, bar_under_left, bar_under_center, bar_under_right]
+    }
+
+    /// The name of the bar shown: a mode, or that of a `[bar.NAME]`.
+    pub fn bar_name(&self) -> &str {
+        &self.bars.current
+    }
+
+    /// Show bar `name`: each prompt is what its section says, else what `[style]` says, else the
+    /// default of its mode.
+    pub fn set_bar(&mut self, name: &str) {
+        let bar = self.bars.custom.iter().find(|b| b.name == name).cloned().unwrap_or_default();
+        let mode = Mode::parse(name).or(bar.mode).unwrap_or_default();
+        let base = self.bars.base.clone();
+        self.mode = mode;
+        self.bars.current = name.to_string();
+        for (i, field) in self.bar_fields().into_iter().enumerate() {
+            *field = bar.prompts[i].clone().or_else(|| base[i].clone()).or_else(|| mode_default(mode, bar_keys()[i]).map(str::to_string));
+        }
+    }
+
+    /// Show the bar after this one in the cycle (the first one, if this one is not in it).
+    pub fn next_bar(&mut self) {
+        let cycle = self.bars.cycle();
+        let next = cycle.iter().position(|n| *n == self.bars.current).map_or(0, |i| (i + 1) % cycle.len());
+        self.set_bar(&cycle[next].clone());
+    }
+}
+
 /// Parse `brash.conf`. Besides the settings, every problem comes back as a message with its
 /// line: unknown sections and keys, lines that are not `key = value`, values that make no
 /// sense, and tokens that do not exist in the prompts. Nothing is dropped silently.
@@ -403,6 +502,8 @@ pub fn parse_full(text: &str) -> (Config, Vec<String>) {
     let mut section = String::new();
     let mut known = false; // is the current section one of ours?
     let mut prompt_values: Vec<(usize, String, String)> = Vec::new();
+    // names of bars may be defined below what uses them: looked at when the whole file is read
+    let (mut start, mut cycle) = (None::<(usize, String)>, None::<(usize, String)>);
     for (idx, raw) in text.lines().enumerate() {
         let n = idx + 1;
         let line = strip_comment(raw).trim();
@@ -419,8 +520,18 @@ pub fn parse_full(text: &str) -> (Config, Vec<String>) {
             }
             section = line[1..line.len() - 1].trim().to_lowercase();
             known = matches!(section.as_str(), "style" | "system" | "segments" | "colors" | "git" | "prompt");
+            if let Some(name) = section.strip_prefix("bar.") {
+                known = !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '_');
+                if !known {
+                    warn(format!("\"{}\" is not a name for a bar (letters, numbers, - and _)", name));
+                    section = "?".to_string();
+                } else if !cfg.bars.custom.iter().any(|b| b.name == name) {
+                    cfg.bars.custom.push(Bar { name: name.to_string(), ..Bar::default() });
+                }
+                continue;
+            }
             if !known {
-                warn(format!("unknown section [{}] (the sections are [style], [system], [segments], [colors], [git] and [prompt])", section));
+                warn(format!("unknown section [{}] (the sections are [style], [system], [segments], [bar.NAME], [colors], [git] and [prompt])", section));
             }
             continue;
         }
@@ -436,6 +547,23 @@ pub fn parse_full(text: &str) -> (Config, Vec<String>) {
         }
         if !known {
             continue; // the unknown section was reported once, at its header
+        }
+
+        if let Some(name) = section.strip_prefix("bar.") {
+            let Some(bar) = cfg.bars.custom.iter_mut().find(|b| b.name == name) else { continue };
+            if let Some(i) = bar_keys().iter().position(|k| *k == key) {
+                bar.prompts[i] = Some(value.clone());
+                prompt_values.push((n, key, value));
+            } else if key == "mode" {
+                match (Mode::parse(&value), Mode::parse(name)) {
+                    (Some(m), Some(own)) if m != own => warn(format!("[bar.{name}] is the {name} mode: its mode cannot be another")),
+                    (Some(m), _) => bar.mode = Some(m),
+                    (None, _) => warn(format!("unknown mode \"{value}\" (full, simple, minimal or empty)")),
+                }
+            } else {
+                warn(format!("unknown key \"{key}\" in [bar.{name}] (mode and the bar_* prompts)"));
+            }
+            continue;
         }
 
         if section == "segments" {
@@ -531,7 +659,7 @@ pub fn parse_full(text: &str) -> (Config, Vec<String>) {
                         cfg.startup_cmd = Some(value.trim().to_string());
                     }
                 }
-                "banner" | "show_banner" | "mode" | "command_preview" | "theme" | "logo_fx" | "logo_fx_ms" | "bottom_margin" | "command_history" => {
+                "banner" | "show_banner" | "mode" | "cycle" | "shift_tab_mode" | "command_preview" | "theme" | "logo_fx" | "logo_fx_ms" | "bottom_margin" | "command_history" => {
                     warn(format!("\"{}\" belongs in [style], not in [system]", key))
                 }
                 _ => warn(format!("unknown key \"{}\" in [system] (the keys are shell, fixed_bar, select_hint, auto_upgrade, update_notice, selection, scrollback_lines, history_file, history_size and cmd)", key)),
@@ -555,12 +683,14 @@ pub fn parse_full(text: &str) -> (Config, Vec<String>) {
             },
             "mode" => {
                 if !value.is_empty() {
-                    match Mode::parse(&value) {
-                        Some(m) => cfg.mode = m,
-                        None => warn(format!("unknown mode \"{}\" (full, simple, minimal or empty); using full", value)),
-                    }
+                    start = Some((n, value.to_lowercase()));
                 }
             }
+            "cycle" => cycle = Some((n, value.to_lowercase())),
+            "shift_tab_mode" => match parse_bool_opt(&value) {
+                Some(b) => cfg.shift_tab_mode = b,
+                None => warn(format!("shift_tab_mode must be 0 or 1, not \"{}\"", value)),
+            },
             "logo_fx" => {
                 if !value.is_empty() {
                     if crate::fx::Fx::parse(&value).is_none() {
@@ -639,20 +769,25 @@ pub fn parse_full(text: &str) -> (Config, Vec<String>) {
             warnings.push(format!("{}: line {}: {}: {}", FILE, n, key, problem));
         }
     }
-    // empty mode has no rows at all: its one line carries the right-hand part instead
-    if cfg.mode == Mode::Empty {
-        cfg.bar_command_right.get_or_insert_with(|| ABOVE_RIGHT_ALONE.to_string());
-        cfg.bar_command.get_or_insert_with(|| EMPTY_COMMAND.to_string());
+    cfg.bars.base = cfg.bar_fields().map(|f| f.clone());
+    if let Some((n, list)) = cycle {
+        for name in list.split([',', ' ']).filter(|w| !w.is_empty()) {
+            if cfg.bars.exists(name) {
+                cfg.bars.cycle.push(name.to_string());
+            } else {
+                warnings.push(format!("{FILE}: line {n}: cycle: there is no bar called \"{name}\" (full, simple, minimal, empty or a [bar.NAME])"));
+            }
+        }
     }
-    let [al, ar, ul, ur] = cfg.mode.default_rows();
-    for (field, default) in [
-        (&mut cfg.bar_above_left, al),
-        (&mut cfg.bar_above_right, ar),
-        (&mut cfg.bar_under_left, ul),
-        (&mut cfg.bar_under_right, ur),
-    ] {
-        field.get_or_insert_with(|| default.to_string());
-    }
+    let start = match start {
+        Some((_, name)) if cfg.bars.exists(&name) => name,
+        Some((n, name)) => {
+            warnings.push(format!("{FILE}: line {n}: unknown mode \"{name}\" (full, simple, minimal, empty or a [bar.NAME]); using full"));
+            "full".to_string()
+        }
+        None => "full".to_string(),
+    };
+    cfg.set_bar(&start);
     warnings.sort_by_key(|w| {
         // keep them in the order of the file (messages start with "brash.conf: line N:")
         w.split("line ").nth(1).and_then(|r| r.split(':').next()).and_then(|n| n.parse::<usize>().ok()).unwrap_or(0)
@@ -662,6 +797,66 @@ pub fn parse_full(text: &str) -> (Config, Vec<String>) {
 
 #[cfg(test)]
 mod tests {
+    fn shown(c: &Config) -> [Option<String>; BAR_PROMPTS] {
+        c.clone().bar_fields().map(|f| f.clone())
+    }
+
+    #[test]
+    fn changing_the_bar_gives_what_the_file_would_have_given_starting_with_it() {
+        for written in ["", "bar_command = \"> \"\nbar_above_right = \"x\"\nbar_under_left = \"\"\n"] {
+            let mut c = parse_full(&format!("[style]\n{written}")).0;
+            for name in ["simple", "minimal", "empty", "full", "simple"] {
+                c.next_bar();
+                assert_eq!(c.bar_name(), name);
+                let direct = parse_full(&format!("[style]\nmode = {name}\n{written}")).0;
+                assert_eq!((c.mode, shown(&c)), (direct.mode, shown(&direct)), "{name} {written:?}");
+            }
+        }
+        assert!(parse_full("").0.shift_tab_mode && !parse_full("[style]\nshift_tab_mode = 0").0.shift_tab_mode);
+    }
+
+    #[test]
+    fn bars_with_names_take_their_own_prompts_then_those_of_style() {
+        let text = "[style]\nmode = work\nbar_command = \"> \"\nbar_above_left = \"base\"\n\
+                    [bar.work]\nmode = simple\nbar_above_right = \"mine\"\n\
+                    [bar.Focus]\nmode = empty\nbar_command = \"$ \"\n\
+                    [bar.full]\nbar_above_left = \"in full\"\n";
+        let (mut c, warnings) = parse_full(text);
+        assert_eq!(warnings, Vec::<String>::new());
+        let state = |c: &Config| (c.bar_name().to_string(), c.mode, c.bar_command.clone().unwrap(), c.bar_above_left.clone().unwrap());
+        let is = |n: &str, m, command: &str, above: &str| (n.to_string(), m, command.to_string(), above.to_string());
+        assert_eq!(state(&c), is("work", Mode::Simple, "> ", "base"));
+        assert_eq!(c.bar_above_right.as_deref(), Some("mine"));
+        // by default: the four modes, then the others in the order of the file
+        c.next_bar();
+        assert_eq!(state(&c), is("focus", Mode::Empty, "$ ", "base"));
+        c.next_bar();
+        assert_eq!(state(&c), is("full", Mode::Full, "> ", "in full"));
+    }
+
+    #[test]
+    fn the_cycle_is_the_one_written_and_unknown_names_are_told() {
+        let (mut c, warnings) = parse_full("[style]\ncycle = \"foco, nope, simple\"\n[bar.foco]\nmode = empty\n");
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].contains("line 2") && warnings[0].contains("\"nope\""), "{warnings:?}");
+        // full is not in the cycle: from it, the first
+        for name in ["foco", "simple", "foco"] {
+            c.next_bar();
+            assert_eq!(c.bar_name(), name);
+        }
+        for (text, said) in [
+            ("[bar.a b]\n", "not a name"),
+            ("[bar.x]\nmode = tiny\n", "unknown mode"),
+            ("[bar.x]\ntheme = nord\n", "unknown key"),
+            ("[bar.full]\nmode = empty\n", "cannot be another"),
+            ("[style]\nmode = nobar\n", "using full"),
+            ("[bar.x]\nbar_command = \"\\q\"\n", "bar_command"),
+        ] {
+            let w = parse_full(text).1;
+            assert!(w.len() == 1 && w[0].contains(said), "{text:?}: {w:?}");
+        }
+    }
+
     #[test]
     fn copy_names_the_segments_a_click_copies() {
         let (c, warnings) = parse_full("[segments]\nkube = \"echo a\"\nload = \"echo b\"\ncopy = \"kube, load nope\"\n");
