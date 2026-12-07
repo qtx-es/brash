@@ -1,5 +1,7 @@
 # brash
 
+> **Note:** brash has been developed with the help of AI.
+
 **A shell wrapper with an inline command bar**, in the style of the Claude Code CLI.
 Type in a bar anchored to the bottom of the terminal; command output flows from the top of
 the screen downwards and then into the real scrollback. It wraps the shell you already use,
