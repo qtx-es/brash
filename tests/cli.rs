@@ -146,3 +146,65 @@ fn a_shell_that_cannot_run_gives_the_shell_exit_codes() {
     let o = brash(&h, Some("/no/such/shell"), "/no/such/shell").args(["-c", "true"]).output().unwrap();
     assert_eq!(o.status.code(), Some(127), "{:?}", text(&o));
 }
+
+#[test]
+fn autostart_writes_the_code_of_the_installer_once_and_takes_it_out_again() {
+    let h = tmp("autostart");
+    let shells = ["bash", "zsh", "fish", "tcsh", "csh", "nu", "xonsh", "elvish", "pwsh"];
+    let own = "# my settings\nalias ll='ls -l'\n";
+    std::fs::write(h.join(".bashrc"), own).unwrap();
+    std::fs::write(h.join(".bash_profile"), own).unwrap();
+    // no PATH: the lines run this very binary
+    let run = |args: &[&str]| text(&brash(&h, None, "/bin/sh").env("PATH", "").args(args).output().unwrap());
+    let (out, err, code) = run(&[&["--autostart"][..], &shells].concat());
+    assert_eq!(code, Some(0), "{out}{err}");
+    let bash = h.join(if cfg!(target_os = "macos") { ".bash_profile" } else { ".bashrc" });
+    let added = std::fs::read_to_string(&bash).unwrap();
+    assert!(added.starts_with(own) && added.contains("# >>> brash >>>"), "{added}");
+    let (out, ..) = run(&["--autostart", "bash"]);
+    assert!(out.contains("already starts brash"), "{out}");
+    assert_eq!(std::fs::read_to_string(&bash).unwrap(), added);
+
+    // the same code as install.sh (not in the crate of crates.io: nothing to compare with there)
+    if let Ok(installer) = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("install.sh")) {
+        let from = installer.find("BEGIN_MARK=").unwrap();
+        let to = installer.find("# a yes/no question").unwrap();
+        let exe = Path::new(env!("CARGO_BIN_EXE_brash")).canonicalize().unwrap();
+        let code_of = |s: &str| {
+            let from = s.find("# >>> brash >>>").unwrap();
+            s[from..].lines().filter(|l| !l.starts_with("# ")).map(str::to_string).collect::<Vec<_>>()
+        };
+        let all: String = ["cfg/fish/config.fish", ".zshrc", ".tcshrc", ".cshrc", ".xonshrc", "cfg/elvish/rc.elv", "cfg/powershell/Microsoft.PowerShell_profile.ps1"]
+            .iter()
+            .map(|f| std::fs::read_to_string(h.join(f)).unwrap())
+            .collect();
+        assert!(all.contains(exe.to_str().unwrap()), "{all}");
+        for shell in shells {
+            let script = format!("DIR='{}'\n{}\nrc_block {shell}", exe.parent().unwrap().display(), &installer[from..to]);
+            let theirs = Command::new("/bin/sh").args(["-c", &script]).env("HOME", &h).output().unwrap();
+            let theirs = code_of(&String::from_utf8(theirs.stdout).unwrap());
+            let rc = match shell {
+                "bash" => bash.clone(),
+                "zsh" => h.join(".zshrc"),
+                "fish" => h.join("cfg/fish/config.fish"),
+                "tcsh" => h.join(".tcshrc"),
+                "csh" => h.join(".cshrc"),
+                "nu" => h.join("cfg/nushell/config.nu"),
+                "xonsh" => h.join(".xonshrc"),
+                "elvish" => h.join("cfg/elvish/rc.elv"),
+                _ => h.join("cfg/powershell/Microsoft.PowerShell_profile.ps1"),
+            };
+            assert_eq!(code_of(&std::fs::read_to_string(rc).unwrap()), theirs, "{shell}");
+        }
+    }
+
+    let (out, err, code) = run(&["--no-autostart"]);
+    assert_eq!(code, Some(0), "{out}{err}");
+    assert_eq!(std::fs::read_to_string(&bash).unwrap(), own);
+    assert_eq!(std::fs::read_to_string(h.join(".zshrc")).unwrap(), "");
+
+    // without names and without a terminal there is nobody to ask
+    let (_, err, code) = text(&brash(&h, None, "/bin/sh").arg("--autostart").output().unwrap());
+    assert_eq!(code, Some(2), "{err}");
+    assert_eq!(run(&["--autostart", "nope"]).2, Some(2));
+}

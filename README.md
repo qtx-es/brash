@@ -70,8 +70,8 @@ With Rust 1.88 or newer (the package is `brash-cli`, the command is `brash`):
 cargo install brash-cli
 ```
 
-Installed this way, brash does not update itself, nor add itself to your shells' startup files
-(see [how to do it](GUIDE.md#start-brash-automatically-and-leave-with-it)).
+Installed this way, brash does not update itself. To have it start with your terminal, as the
+installer offers, run `brash --autostart` (and `brash --no-autostart` to undo it).
 
 ### Uninstall
 

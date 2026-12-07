@@ -1,4 +1,5 @@
 mod app;
+mod autostart;
 mod banner;
 mod config;
 mod keys;
@@ -760,6 +761,9 @@ Options:
   --list-history-tokens  the tokens for command_history and command_result (the lines printed when a
                          command runs and when it ends; --list-result-tokens is the same)
   --list-logo-fx         the entrance effects for the logo (logo_fx)
+  --autostart [SHELL..]  start brash from your shells' startup files: asks for each shell found,
+                         or adds it to the ones you name (bash zsh fish tcsh csh nu xonsh elvish pwsh)
+  --no-autostart         take those lines out again
   --update               look for a new version, say what is new and offer to install it
                          (the same as typing brash-update in brash)
   --dump-config          the default brash.conf, all commented, to start your own from
@@ -789,6 +793,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if std::env::args().any(|a| a == "--version" || a == "-V") {
         println!("brash {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
+    }
+    {
+        let args: Vec<String> = std::env::args().collect();
+        if args.iter().any(|a| a == "--no-autostart") {
+            std::process::exit(autostart::disable());
+        }
+        if let Some(i) = args.iter().position(|a| a == "--autostart") {
+            std::process::exit(autostart::enable(&args[i + 1..]));
+        }
     }
     if std::env::args().any(|a| a == "--update") {
         std::process::exit(upgrade::interactive());

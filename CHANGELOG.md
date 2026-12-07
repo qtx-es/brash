@@ -3,6 +3,11 @@
 `brash-update` prints the entries of the versions after yours before it offers to update.
 The headings are the version numbers (`## 0.1.5`); keep them that way.
 
+## 0.1.11
+- `brash --autostart` adds to your shells' startup files the lines that start brash, and
+  `brash --no-autostart` takes them out: what `install.sh` offers, for a brash installed with
+  cargo or a package.
+
 ## 0.1.10
 - New ways to install: `cargo install brash-cli` (crates.io), and `.deb` and pacman packages in
   every release.

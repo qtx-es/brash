@@ -35,6 +35,8 @@ pub const OWN_OPTIONS: &[&str] = &[
     "--list-result-tokens",
     "--list-logo-fx",
     "--update",
+    "--autostart",
+    "--no-autostart",
 ];
 
 #[derive(Debug, PartialEq, Eq)]

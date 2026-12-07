@@ -117,7 +117,8 @@ With Rust 1.88 or newer, from crates.io (the package is `brash-cli`, the command
 cargo install brash-cli        # run it again to update; cargo uninstall brash-cli removes it
 ```
 
-These do not create `brash.conf` or touch your shells' startup files. For a configuration to
+These do not create `brash.conf` or touch your shells' startup files (`brash --autostart` does the
+latter, [see below](#start-brash-automatically-and-leave-with-it)). For a configuration to
 start from: `mkdir -p ~/.config/brash && brash --dump-config > ~/.config/brash/brash.conf`.
 
 ### Update
@@ -195,7 +196,17 @@ says why on the screen, and runs `$SHELL` (that shell does not start brash again
 set). Only if that shell cannot run either does brash end, with exit status 70. Nothing needs to be
 added to the startup file for this.
 
-The installer offers to do this for you, for the shells it finds:
+The installer offers to do this for you, for the shells it finds. A brash installed another way
+(cargo, a package, from source) does the same with:
+
+```sh
+brash --autostart              # asks for each shell found
+brash --autostart bash zsh     # adds it to those, without asking
+brash --no-autostart           # takes the lines out of every startup file
+```
+
+Run `brash --no-autostart` before uninstalling. (If you forget, the lines do nothing once the
+binary is gone.) The files:
 
 | Shell | File it edits |
 |---|---|
@@ -1304,6 +1315,9 @@ wraps with the same arguments (see *Is brash a shell?* above).
 | `--list-history-tokens` | the tokens for `command_history` and `command_result` (also `--list-result-tokens`) |
 | `--list-logo-fx` | the entrance animations for the logo |
 | `--dump-config` | the default `brash.conf`, all commented out |
+| `--autostart [SHELL...]` | add to the shells' startup files the lines that start brash: asks for each shell found, or adds it to the ones you name ([details](#start-brash-automatically-and-leave-with-it)) |
+| `--no-autostart` | take those lines out of every startup file |
+| `--update` | look for a new version ([Update](#update)) |
 | `-V`, `--version` | the version |
 | `-h`, `--help` | the help |
 
