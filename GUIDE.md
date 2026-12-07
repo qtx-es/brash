@@ -111,10 +111,10 @@ sudo pacman -U brash-0.1.10-1-x86_64.pkg.tar.zst
 There is no package repository: for a new version, download its package and install it the same
 way. Remove it with `sudo apt remove brash` or `sudo pacman -R brash`.
 
-With Rust 1.88 or newer, from crates.io (the package is `brash-bar`, the command is `brash`):
+With Rust 1.88 or newer, from crates.io (the package is `brash-cli`, the command is `brash`):
 
 ```sh
-cargo install brash-bar        # run it again to update; cargo uninstall brash-bar removes it
+cargo install brash-cli        # run it again to update; cargo uninstall brash-cli removes it
 ```
 
 These do not create `brash.conf` or touch your shells' startup files. For a configuration to

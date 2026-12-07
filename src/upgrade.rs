@@ -224,7 +224,7 @@ pub fn interactive() -> i32 {
     if !self_updates() {
         println!("this brash does not update itself (only one installed with install.sh, by curl, does):");
         println!("update it the way you installed it");
-        println!("(cargo install brash-bar, your package manager, or the package of the new release:");
+        println!("(cargo install brash-cli, your package manager, or the package of the new release:");
         println!(" https://github.com/{}/releases/tag/{})", repo(), tag);
         return 0;
     }

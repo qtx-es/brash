@@ -1,6 +1,6 @@
 [package]
-# "brash" is taken on crates.io: the package is brash-bar, the command is brash
-name = "brash-bar"
+# "brash" is taken on crates.io: the package is brash-cli, the command is brash
+name = "brash-cli"
 version = "0.1.10"
 edition = "2021"
 # the newest that a dependency asks for (checked: it builds and passes its tests on 1.88.0)

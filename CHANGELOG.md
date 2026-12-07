@@ -4,7 +4,7 @@
 The headings are the version numbers (`## 0.1.5`); keep them that way.
 
 ## 0.1.10
-- New ways to install: `cargo install brash-bar` (crates.io), and `.deb` and pacman packages in
+- New ways to install: `cargo install brash-cli` (crates.io), and `.deb` and pacman packages in
   every release.
 - Only a brash installed by `install.sh` updates itself. One built from source or installed by a
   package manager does not look for updates at startup, and `brash-update` says what is new

@@ -64,10 +64,10 @@ sudo apt install ./brash_*.deb              # Debian, Ubuntu...
 sudo pacman -U brash-*.pkg.tar.zst          # Arch...
 ```
 
-With Rust 1.88 or newer (the package is `brash-bar`, the command is `brash`):
+With Rust 1.88 or newer (the package is `brash-cli`, the command is `brash`):
 
 ```sh
-cargo install brash-bar
+cargo install brash-cli
 ```
 
 Installed this way, brash does not update itself, nor add itself to your shells' startup files
