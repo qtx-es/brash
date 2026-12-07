@@ -638,6 +638,98 @@ text. Find the code of an icon at [nerdfonts.com/cheat-sheet](https://www.nerdfo
 On the top and bottom **lines**, a plain space is see-through (the line shows through the
 text); use `\_` when you want a real, blank space.
 
+### Bars to copy
+
+Copy a block into `~/.config/brash/brash.conf` (replacing the sections with the same name) and start brash again. You need a [Nerd Font](https://www.nerdfonts.com) in your terminal; without one, here and in your terminal, the icons show as empty boxes.
+
+#### Developer
+
+Repository, git state, nearest tag and how long the last command took.
+
+![Developer](docs/img/bar-developer.svg)
+
+```ini
+[style]
+theme           = "tokyo-night"
+bar_command     = "❯ "
+bar_above_left  = " \N   \w"
+bar_above_right = " \g \b \S \C \U"
+bar_under_left  = " \L"
+bar_under_right = " \R   \A"
+```
+
+#### System monitor
+
+CPU, memory, processors and uptime (CPU and memory need Linux).
+
+![System monitor](docs/img/bar-system.svg)
+
+```ini
+[style]
+theme           = "gruvbox-dark"
+bar_command     = " "
+bar_above_left  = " \h   \u"
+bar_above_right = " \t"
+bar_under_left  = " \w"
+bar_under_right = " \P   \F   \Q   \k"
+```
+
+#### Everything on the lines
+
+The information sits inside the bar's two lines: no extra rows.
+
+![Everything on the lines](docs/img/bar-lines.svg)
+
+```ini
+[style]
+theme            = "catppuccin-mocha"
+bar_command      = " "
+bar_top_left     = "\_\_\u\_\_\_\h\_"
+bar_top_right    = "\_\_\D{%d/%m}\_\_\_\A\_"
+bar_bottom_left  = "\_\_\w\_"
+bar_bottom_right = "\_\_\g\_"
+bar_above_left   = ""
+bar_above_right  = ""
+bar_under_left   = ""
+bar_under_right  = ""
+```
+
+#### One line
+
+`empty` mode, with icons in the history and result lines too.
+
+![One line](docs/img/bar-one-line.svg)
+
+```ini
+[style]
+theme             = "rose-pine"
+mode              = "empty"
+bar_command       = " \W  \g ❯ "
+bar_command_right = " \A"
+command_history   = " \c"
+command_result    = "  \K   \R"
+```
+
+#### Your own data
+
+[Custom segments](#10-custom-segments) show the output of any command.
+
+![Your own data](docs/img/bar-segments.svg)
+
+```ini
+[segments]
+files = "ls | wc -l"
+todo  = "grep -c . notes.txt"
+
+[style]
+theme           = "synthwave-84"
+bar_command     = "❯ "
+bar_above_left  = " \w"
+bar_above_right = " \x{files} files   \x{todo} to do"
+bar_under_left  = " \!"
+bar_under_right = " \P   \F"
+```
+
 ---
 
 ## 6. Prompts and tokens
@@ -1308,6 +1400,14 @@ python3 scripts/screenshots.py
 
 The two fonts (both under the [SIL Open Font License](https://openfontlicense.org)) are
 downloaded the first time, into `scripts/fonts/`, which is not committed.
+
+The animation of the README, `docs/img/demo.gif`, is made the same way by `scripts/demo.py`, which
+types and moves the mouse in a real brash (it needs `pip install pillow` and `rsvg-convert` too, and
+the fonts that `screenshots.py` downloads):
+
+```sh
+python3 scripts/demo.py
+```
 
 ### Layout of the code
 

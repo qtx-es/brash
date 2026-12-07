@@ -196,6 +196,7 @@ def make_home(conf):
     git("init", "-q", "-b", "main")
     git("add", ".")
     git("commit", "-q", "-m", "init")
+    git("tag", "v1.2")
     open(os.path.join(proj, "src/main.rs"), "a").write("// changed\n")
     open(os.path.join(proj, "notes.txt"), "w").write("todo\n")
     return home, proj
@@ -266,6 +267,64 @@ ICONS = NO_BANNER + (
     'bar_under_right = "\uf0e4 \\P  \uf2db \\F"\n'
 )
 
+# The "bars to copy" of README.md and GUIDE.md: (image name, config without show_banner).
+# If you change one, change the same block in both documents.
+GALLERY = [
+    ("bar-developer", r"""[style]
+theme           = "tokyo-night"
+bar_command     = "❯ "
+bar_above_left  = " \N   \w"
+bar_above_right = " \g \b \S \C \U"
+bar_under_left  = " \L"
+bar_under_right = " \R   \A"
+"""),
+    ("bar-system", r"""[style]
+theme           = "gruvbox-dark"
+bar_command     = " "
+bar_above_left  = " \h   \u"
+bar_above_right = " \t"
+bar_under_left  = " \w"
+bar_under_right = " \P   \F   \Q   \k"
+"""),
+    ("bar-lines", r"""[style]
+theme            = "catppuccin-mocha"
+bar_command      = " "
+bar_top_left     = "\_\_\u\_\_\_\h\_"
+bar_top_right    = "\_\_\D{%d/%m}\_\_\_\A\_"
+bar_bottom_left  = "\_\_\w\_"
+bar_bottom_right = "\_\_\g\_"
+bar_above_left   = ""
+bar_above_right  = ""
+bar_under_left   = ""
+bar_under_right  = ""
+"""),
+    ("bar-one-line", r"""[style]
+theme             = "rose-pine"
+mode              = "empty"
+bar_command       = " \W  \g ❯ "
+bar_command_right = " \A"
+command_history   = " \c"
+command_result    = "  \K   \R"
+"""),
+    ("bar-segments", r"""[segments]
+files = "ls | wc -l"
+todo  = "grep -c . notes.txt"
+
+[style]
+theme           = "synthwave-84"
+bar_command     = "❯ "
+bar_above_left  = " \w"
+bar_above_right = " \x{files} files   \x{todo} to do"
+bar_under_left  = " \!"
+bar_under_right = " \P   \F"
+"""),
+]
+
+
+def gallery_conf(conf):
+    return conf.replace("[style]\n", "[style]\nshow_banner = 0\n")
+
+
 if __name__ == "__main__":
     os.makedirs(OUT, exist_ok=True)
     TYPED = [cmd("ls"), cmd("false"), typed("git sta")]
@@ -300,3 +359,5 @@ if __name__ == "__main__":
     shot("preview", NO_BANNER + "command_preview = 1\n", [cmd("ls"), typed("cat R")], rows=12)
     shot("completion", NO_BANNER, [typed("ca", 0.3), (b"\t", 0.6)], rows=12)
     preview("preview-theme", "nord")
+    for name, conf in GALLERY:
+        shot(name, gallery_conf(conf), TYPED, cols=90, rows=14)

@@ -5,7 +5,7 @@ Type in a bar anchored to the bottom of the terminal; command output flows from 
 the screen downwards and then into the real scrollback. It wraps the shell you already use,
 so your aliases and tools keep working.
 
-![brash, with Nerd Font icons in the prompt](docs/img/hero.svg)
+![brash in use: the bar stays at the bottom while the output scrolls, a click copies the git branch, sudo is painted red, and several themes](docs/img/demo.gif)
 
 * **A bar you can shape**: a line above and below the place you type, plus optional rows
   above and under it, showing the user, host, directory, git state, CPU and memory, the time,
@@ -102,7 +102,99 @@ line number, under a logo that turns red and shakes:
 ![Config errors](docs/img/config-error.svg)
 
 The icons in the pictures are plain characters of [Nerd Fonts](https://www.nerdfonts.com):
-put them in any prompt and use a Nerd Font in your terminal.
+put them in any prompt and use a Nerd Font in your terminal. See [bars to copy](#bars-to-copy).
+
+## Bars to copy
+
+Copy a block into `~/.config/brash/brash.conf` (replacing the sections with the same name) and start brash again. You need a [Nerd Font](https://www.nerdfonts.com) in your terminal; without one, here and in your terminal, the icons show as empty boxes.
+
+### Developer
+
+Repository, git state, nearest tag and how long the last command took.
+
+![Developer](docs/img/bar-developer.svg)
+
+```ini
+[style]
+theme           = "tokyo-night"
+bar_command     = "❯ "
+bar_above_left  = " \N   \w"
+bar_above_right = " \g \b \S \C \U"
+bar_under_left  = " \L"
+bar_under_right = " \R   \A"
+```
+
+### System monitor
+
+CPU, memory, processors and uptime (CPU and memory need Linux).
+
+![System monitor](docs/img/bar-system.svg)
+
+```ini
+[style]
+theme           = "gruvbox-dark"
+bar_command     = " "
+bar_above_left  = " \h   \u"
+bar_above_right = " \t"
+bar_under_left  = " \w"
+bar_under_right = " \P   \F   \Q   \k"
+```
+
+### Everything on the lines
+
+The information sits inside the bar's two lines: no extra rows.
+
+![Everything on the lines](docs/img/bar-lines.svg)
+
+```ini
+[style]
+theme            = "catppuccin-mocha"
+bar_command      = " "
+bar_top_left     = "\_\_\u\_\_\_\h\_"
+bar_top_right    = "\_\_\D{%d/%m}\_\_\_\A\_"
+bar_bottom_left  = "\_\_\w\_"
+bar_bottom_right = "\_\_\g\_"
+bar_above_left   = ""
+bar_above_right  = ""
+bar_under_left   = ""
+bar_under_right  = ""
+```
+
+### One line
+
+`empty` mode, with icons in the history and result lines too.
+
+![One line](docs/img/bar-one-line.svg)
+
+```ini
+[style]
+theme             = "rose-pine"
+mode              = "empty"
+bar_command       = " \W  \g ❯ "
+bar_command_right = " \A"
+command_history   = " \c"
+command_result    = "  \K   \R"
+```
+
+### Your own data
+
+[Custom segments](GUIDE.md#10-custom-segments) show the output of any command.
+
+![Your own data](docs/img/bar-segments.svg)
+
+```ini
+[segments]
+files = "ls | wc -l"
+todo  = "grep -c . notes.txt"
+
+[style]
+theme           = "synthwave-84"
+bar_command     = "❯ "
+bar_above_left  = " \w"
+bar_above_right = " \x{files} files   \x{todo} to do"
+bar_under_left  = " \!"
+bar_under_right = " \P   \F"
+```
 
 ## Documentation
 
