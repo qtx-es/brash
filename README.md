@@ -55,6 +55,24 @@ Then run:
 brash
 ```
 
+### Packages and crates.io
+
+From the [latest release](https://github.com/s-brue/brash/releases/latest), for x86-64 and ARM64:
+
+```sh
+sudo apt install ./brash_*.deb              # Debian, Ubuntu...
+sudo pacman -U brash-*.pkg.tar.zst          # Arch...
+```
+
+With Rust 1.88 or newer (the package is `brash-bar`, the command is `brash`):
+
+```sh
+cargo install brash-bar
+```
+
+Installed this way, brash does not update itself, nor add itself to your shells' startup files
+(see [how to do it](GUIDE.md#start-brash-automatically-and-leave-with-it)).
+
 ### Uninstall
 
 ```sh

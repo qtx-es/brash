@@ -73,5 +73,16 @@ jobs:
           sh -n install.sh
           sh -n uninstall.sh
           sh -n scripts/test-install.sh
+          sh -n scripts/package.sh
       - name: Install and uninstall, for real, against a local release
         run: sh scripts/test-install.sh
+      - name: Linux packages, with a stand-in binary
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libarchive-tools zstd
+          printf '#!/bin/sh\necho stand-in\n' > "$RUNNER_TEMP/brash"
+          sh scripts/package.sh "$RUNNER_TEMP/brash" 0.0.1 x86_64-unknown-linux-musl "$RUNNER_TEMP/pkg"
+          sudo dpkg -i "$RUNNER_TEMP"/pkg/*.deb
+          test "$(/usr/bin/brash)" = stand-in
+          sudo dpkg -r brash

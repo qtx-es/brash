@@ -98,7 +98,33 @@ The same can be set with the variables `BRASH_VERSION`, `BRASH_INSTALL_DIR` and
 binary and keeps your configuration. To see the options your new version has that your
 `brash.conf` does not mention yet, run `brash --dump-config`.
 
+### Packages and crates.io
+
+Every release also has a `.deb` and a pacman package, for x86-64 and ARM64, with the same
+static binary (in `/usr/bin`):
+
+```sh
+sudo apt install ./brash_0.1.10_amd64.deb
+sudo pacman -U brash-0.1.10-1-x86_64.pkg.tar.zst
+```
+
+There is no package repository: for a new version, download its package and install it the same
+way. Remove it with `sudo apt remove brash` or `sudo pacman -R brash`.
+
+With Rust 1.88 or newer, from crates.io (the package is `brash-bar`, the command is `brash`):
+
+```sh
+cargo install brash-bar        # run it again to update; cargo uninstall brash-bar removes it
+```
+
+These do not create `brash.conf` or touch your shells' startup files. For a configuration to
+start from: `mkdir -p ~/.config/brash && brash --dump-config > ~/.config/brash/brash.conf`.
+
 ### Update
+
+**Only a brash installed with `install.sh` updates itself.** One installed from a package or with
+cargo, or built from source, does not look for updates at startup, and its `brash-update` prints
+what is new without installing it. The rest of this section is about the one that does.
 
 Inside brash, `brash-update` looks for a newer release, prints its changelog and asks before
 installing it ([section 3](#3-using-brash)). Besides that, **at startup** brash looks by itself
@@ -492,7 +518,7 @@ Rules:
 |---|---|---|
 | `shell` | `$SHELL` | The shell commands run with: a path (`/bin/zsh`) or a name found in the `PATH` (`fish`). `~` is expanded. |
 | `fixed_bar` | `1` | `1`: **the bar stays still while the output scrolls.** The mouse wheel (and `Shift+PageUp` / `Shift+PageDown`) scroll the output above the bar, and the bar with the rows above and under it does not move; any key, a new command or a window resize bring the output back to its end, and output that arrives while you are looking at older lines waits (a `↓ N` mark in the corner says how far up you are). It keeps what has been printed in memory (the last 20000 lines). The price: brash takes the mouse from the terminal, so the terminal's own scrollback does not scroll and text is selected by brash itself where the terminal takes the copy (`selection`), and with `Shift` held (or `Alt` in some terminals) elsewhere. Full-screen programs (`vim`, `less`, `emacs`) get the mouse back while they run. With `0` the mouse stays with the terminal: the wheel scrolls its scrollback (the bar with it) and text is selected as usual. |
-| `auto_upgrade` | `1` | `0` or `1`: at startup, look for a newer release and install it in the background, telling how it goes at the right of the command line. `0` leaves that to you: run `brash-update`. |
+| `auto_upgrade` | `1` | `0` or `1`: at startup, look for a newer release and install it in the background, telling how it goes at the right of the command line. `0` leaves that to you: run `brash-update`. In a brash from a package, cargo or the source it has no effect, and writing `auto_upgrade = 1` there is reported at startup ([Update](#update)). |
 | `select_hint` | `1` | `0` or `1`: with `fixed_bar`, when the mouse tries to select text in a terminal where brash does not do it, say under the bar that `Shift` is needed (at most every 30 seconds). |
 | `selection` | `auto` | With `fixed_bar`, who selects text with the mouse: `auto` (brash does, in the terminals known to take the copy: kitty, WezTerm, Alacritty, foot, Ghostty, Windows Terminal), `1` (brash does, in any terminal) or `0` (never: `Shift`+drag). Copying is done by the terminal through OSC 52, which iTerm2 and tmux only accept if told to. |
 | `scrollback_lines` | `20000` | With `fixed_bar`, how many lines of output brash keeps to scroll back to. It can only be raised: less than 20000 is refused with a warning; the most is 1000000 (each line takes memory). |
@@ -1380,6 +1406,13 @@ The workflow checks that the tag matches `Cargo.toml`, builds and tests static b
 `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`, `x86_64-apple-darwin` and
 `aarch64-apple-darwin`, and publishes a GitHub release with, for each of them,
 `brash-<target>.tar.gz` and its `.sha256`, plus `install.sh`, `uninstall.sh` and `brash.conf`.
+For Linux it also makes a `.deb` and a pacman package ([`scripts/package.sh`](scripts/package.sh)).
+The workflow builds with `BRASH_SELF_UPDATE=1`: only those binaries update themselves.
+
+crates.io is published by hand, once the tag is pushed: `cargo publish` (it needs `cargo login`
+once). A published version can be yanked, never replaced.
+
+
 `install.sh` always installs the latest release.
 
 [`ci.yml`](.github/workflows/ci.yml) builds, tests and runs `clippy` on Linux and macOS for

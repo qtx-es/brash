@@ -1,8 +1,8 @@
 name: Release
 
 # Push a tag like v0.2.0 (the version in Cargo.toml must match) and a GitHub release is
-# built and published with a static binary for each system, their checksums, and the
-# install scripts.
+# built and published with a static binary for each system, .deb and pacman packages for
+# Linux, their checksums, and the install scripts.
 #
 #   git tag v0.2.0 && git push origin v0.2.0
 
@@ -36,6 +36,9 @@ jobs:
     name: build ${{ matrix.target }}
     needs: check
     runs-on: ${{ matrix.os }}
+    env:
+      # only the published binaries update themselves (src/upgrade.rs)
+      BRASH_SELF_UPDATE: "1"
     strategy:
       fail-fast: true
       matrix:
@@ -82,12 +85,25 @@ jobs:
           # standing where a shell is expected
           test "$(SHELL=/bin/sh ./smoke/brash -c 'echo ok')" = ok
           test "$(echo 'echo piped' | SHELL=/bin/sh ./smoke/brash)" = piped
+      - name: Linux packages (.deb and pacman)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libarchive-tools zstd
+          sh scripts/package.sh dist/brash "${GITHUB_REF_NAME#v}" "${{ matrix.target }}" .
+          sudo dpkg -i ./*.deb
+          test "$(/usr/bin/brash --version)" = "brash ${GITHUB_REF_NAME#v}"
+          sudo dpkg -r brash
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ${{ matrix.target }}
           path: |
             brash-${{ matrix.target }}.tar.gz
             brash-${{ matrix.target }}.tar.gz.sha256
+            *.deb
+            *.deb.sha256
+            *.pkg.tar.zst
+            *.pkg.tar.zst.sha256
 
   release:
     name: publish

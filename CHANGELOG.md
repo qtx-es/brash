@@ -3,6 +3,13 @@
 `brash-update` prints the entries of the versions after yours before it offers to update.
 The headings are the version numbers (`## 0.1.5`); keep them that way.
 
+## 0.1.10
+- New ways to install: `cargo install brash-bar` (crates.io), and `.deb` and pacman packages in
+  every release.
+- Only a brash installed by `install.sh` updates itself. One built from source or installed by a
+  package manager does not look for updates at startup, and `brash-update` says what is new
+  without installing it. Writing `auto_upgrade = 1` in one of those is reported at startup.
+
 ## 0.1.9
 - `command_preview` is on by default: the faint suggestion after the cursor (what `Tab` would
   complete, or the last similar command of your history). `command_preview = 0` turns it off.

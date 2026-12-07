@@ -306,6 +306,10 @@ impl App {
         crate::executor::warm_aliases();
         if cfg.auto_upgrade {
             crate::upgrade::start_auto();
+            // said only if it was asked for: it is also the default
+            if let Some(line) = cfg.auto_upgrade_line.filter(|_| !crate::upgrade::self_updates()) {
+                problems.push(crate::upgrade::cannot_update(line));
+            }
         }
         problems.extend(crate::theme::init(cfg.theme.as_deref(), &cfg.colors));
         let (banner_lines, banner_problems) = crate::banner::startup_lines(&cfg, &cwd, git_branch.as_deref());

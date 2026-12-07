@@ -195,7 +195,10 @@ pub struct Config {
     /// not, that `Shift` is needed.
     pub select_hint: bool,
     /// `[system] auto_upgrade` (default 1): at startup, look for a new release and install it.
+    /// Only for a brash installed from a release by itself (see `upgrade.rs`).
     pub auto_upgrade: bool,
+    /// The line of `brash.conf` that asks for it (`auto_upgrade = 1`), if one does.
+    pub auto_upgrade_line: Option<usize>,
     /// `[system] selection` (default auto): brash selects and copies text itself.
     pub selection: SelectionMode,
     /// `[system] scrollback_lines` (default 20000, never fewer): lines of output kept to scroll.
@@ -259,6 +262,7 @@ impl Default for Config {
             fixed_bar: true,
             select_hint: true,
             auto_upgrade: true,
+            auto_upgrade_line: None,
             selection: SelectionMode::Auto,
             scrollback_lines: MIN_SCROLLBACK,
             history_file: None,
@@ -477,7 +481,10 @@ pub fn parse_full(text: &str) -> (Config, Vec<String>) {
                     None => warn(format!("fixed_bar must be 0 or 1, not \"{}\"", value)),
                 },
                 "auto_upgrade" => match parse_bool_opt(&value) {
-                    Some(b) => cfg.auto_upgrade = b,
+                    Some(b) => {
+                        cfg.auto_upgrade = b;
+                        cfg.auto_upgrade_line = b.then_some(n);
+                    }
                     None => warn(format!("auto_upgrade must be 0 or 1, not \"{}\"", value)),
                 },
                 "select_hint" => match parse_bool_opt(&value) {

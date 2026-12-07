@@ -6,9 +6,14 @@
 //! binary is replaced in the directory it runs from; the running brash keeps going, and the new
 //! one is used from the next start.
 //!
+//! Only a brash that came from a release by itself (`install.sh`) replaces itself. One that was
+//! built from source (`cargo install`...) or installed by a package manager belongs to whoever
+//! installed it: no check at startup, and `brash-update` only says what is new.
+//!
 //! Two ways in: at startup (`start_auto`, in the background, told at the right of the bar), and
 //! `brash-update` (`interactive`, which runs in the real terminal: it prints what is new and asks).
 
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -27,6 +32,22 @@ static STATE: Mutex<(State, Option<Instant>)> = Mutex::new((State::Idle, None));
 
 fn set(s: State) {
     *STATE.lock().unwrap() = (s, Some(Instant::now()));
+}
+
+/// Set by the release workflow, and by nothing else, when it builds the published binaries.
+const RELEASE_BUILD: bool = option_env!("BRASH_SELF_UPDATE").is_some();
+
+/// Whether a binary at `exe` may replace itself: a release binary outside the places that a
+/// package manager owns (the .deb and pacman packages carry the release binary in /usr/bin).
+fn may_replace(release_build: bool, exe: &Path) -> bool {
+    let owned = ["/usr/bin", "/usr/sbin", "/bin", "/sbin"].iter().any(|d| exe.parent() == Some(Path::new(d)));
+    let path = exe.to_string_lossy();
+    let managed = ["/nix/store/", "/Cellar/", "/mise/installs/", "/.cargo/bin/"].iter().any(|d| path.contains(d));
+    release_build && !owned && !managed
+}
+
+pub fn self_updates() -> bool {
+    std::env::current_exe().is_ok_and(|exe| may_replace(RELEASE_BUILD, &exe.canonicalize().unwrap_or(exe)))
 }
 
 /// What the bar says about the upgrade, if anything: it goes at the right of the command line.
@@ -200,6 +221,13 @@ pub fn interactive() -> i32 {
         }
         Err(_) => println!("(the changelog could not be read: https://github.com/{}/releases/tag/{})", repo(), tag),
     }
+    if !self_updates() {
+        println!("this brash does not update itself (only one installed with install.sh, by curl, does):");
+        println!("update it the way you installed it");
+        println!("(cargo install brash-bar, your package manager, or the package of the new release:");
+        println!(" https://github.com/{}/releases/tag/{})", repo(), tag);
+        return 0;
+    }
     if !confirm(&format!("Update to brash {}?", tag.trim_start_matches('v'))) {
         println!("not updated");
         return 0;
@@ -234,9 +262,14 @@ fn run() {
     }
 }
 
+/// Said at startup when `brash.conf` asks (line `line`) for an update that cannot be.
+pub fn cannot_update(line: usize) -> String {
+    format!("brash.conf: line {line}: auto_upgrade = 1 has no effect: only a brash installed with install.sh (the curl command of the README) updates itself")
+}
+
 /// At startup (`[system] auto_upgrade`, on by default): look, and install if there is a new one.
 pub fn start_auto() {
-    if std::env::var_os("BRASH_NO_UPGRADE").is_some() {
+    if std::env::var_os("BRASH_NO_UPGRADE").is_some() || !self_updates() {
         return;
     }
     std::thread::spawn(run);
@@ -245,6 +278,20 @@ pub fn start_auto() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_release_binary_of_its_own_replaces_itself() {
+        let may = |release, exe: &str| may_replace(release, Path::new(exe));
+        assert!(may(true, "/home/u/.local/bin/brash"));
+        assert!(may(true, "/usr/local/bin/brash"));
+        // built from source, wherever it is
+        assert!(!may(false, "/home/u/.local/bin/brash"));
+        // owned by a package manager
+        assert!(!may(true, "/usr/bin/brash"));
+        assert!(!may(true, "/opt/homebrew/Cellar/brash/0.1.10/bin/brash"));
+        assert!(!may(true, "/nix/store/abc-brash/bin/brash"));
+        assert!(!may(true, "/home/u/.cargo/bin/brash"));
+    }
 
     #[test]
     fn versions_are_compared_as_numbers() {

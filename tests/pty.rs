@@ -925,6 +925,12 @@ fn brash_update_talks_on_the_terminal_and_not_at_the_right_of_the_bar() {
 }
 
 #[test]
+fn asking_a_brash_built_from_source_to_update_itself_is_told() {
+    let s = Session::start("noupdate", "[system]\nauto_upgrade = 1\n", &[], &[]);
+    assert!(s.wait_for("auto_upgrade = 1 has no effect", Duration::from_secs(10)), "{:?}", s.text());
+}
+
+#[test]
 fn brash_version_prints_the_version_and_the_internal_commands_are_completed() {
     let s = Session::start("version", "", &[], &[]);
     wait_ready(&s);
