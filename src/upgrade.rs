@@ -8,7 +8,10 @@
 //!
 //! Only a brash that came from a release by itself (`install.sh`) replaces itself. One that was
 //! built from source (`cargo install`...) or installed by a package manager belongs to whoever
-//! installed it: no check at startup, and `brash-update` only says what is new.
+//! installed it: nothing is installed at startup, and `brash-update` only says what is new.
+//!
+//! A brash that is not going to install it (one of those, or `auto_upgrade = 0`) only says, faintly
+//! and for a few seconds, that there is a new one (`start_check`, off with `update_notice = 0`).
 //!
 //! Two ways in: at startup (`start_auto`, in the background, told at the right of the bar), and
 //! `brash-update` (`interactive`, which runs in the real terminal: it prints what is new and asks).
@@ -29,6 +32,12 @@ enum State {
 }
 
 static STATE: Mutex<(State, Option<Instant>)> = Mutex::new((State::Idle, None));
+
+/// The newer release found at startup, and when: only to say it, nothing installs it.
+static AVAILABLE: Mutex<Option<(String, Instant)>> = Mutex::new(None);
+
+/// How long that is said for.
+const SAY_FOR: Duration = Duration::from_secs(15);
 
 fn set(s: State) {
     *STATE.lock().unwrap() = (s, Some(Instant::now()));
@@ -61,6 +70,33 @@ pub fn notice() -> Option<String> {
         State::Failed(e) if age < Duration::from_secs(30) => Some(format!("upgrade failed: {e}")),
         _ => None,
     }
+}
+
+/// What the bar says, faintly, about a release that is not going to be installed by itself.
+pub fn available() -> Option<String> {
+    let found = AVAILABLE.lock().unwrap();
+    let (tag, since) = found.as_ref()?;
+    (since.elapsed() < SAY_FOR).then(|| format!("brash {} available: brash-update", tag.trim_start_matches('v')))
+}
+
+/// `BRASH_NO_UPGRADE` (not empty): nothing is looked for at startup.
+fn turned_off() -> bool {
+    std::env::var_os("BRASH_NO_UPGRADE").is_some_and(|v| !v.is_empty())
+}
+
+/// At startup, when nothing will be installed: look, and remember a newer release to say it.
+pub fn start_check() {
+    if turned_off() {
+        return;
+    }
+    std::thread::spawn(|| {
+        // being offline is not worth a word
+        if let Ok(tag) = latest_tag() {
+            if is_newer(&tag, CURRENT) {
+                *AVAILABLE.lock().unwrap() = Some((tag, Instant::now()));
+            }
+        }
+    });
 }
 
 /// `1.2.3` / `v1.2.3` as numbers; anything else is not a version.
@@ -247,7 +283,7 @@ pub fn interactive() -> i32 {
 
 /// The check at startup: quiet unless there is something to install.
 fn run() {
-    if std::env::var_os("BRASH_NO_UPGRADE").is_some() {
+    if turned_off() {
         return;
     }
     // being offline is not worth a word
@@ -269,7 +305,7 @@ pub fn cannot_update(line: usize) -> String {
 
 /// At startup (`[system] auto_upgrade`, on by default): look, and install if there is a new one.
 pub fn start_auto() {
-    if std::env::var_os("BRASH_NO_UPGRADE").is_some() || !self_updates() {
+    if turned_off() {
         return;
     }
     std::thread::spawn(run);

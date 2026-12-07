@@ -314,6 +314,7 @@ fn view_signature(app: &App) -> u64 {
     app.preview_text().hash(&mut h);
     app.toast_text().hash(&mut h);
     crate::upgrade::notice().hash(&mut h);
+    crate::upgrade::available().hash(&mut h);
     app.term_cols.hash(&mut h);
     app.term_rows.hash(&mut h);
     app.is_running().hash(&mut h);

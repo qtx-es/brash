@@ -930,6 +930,34 @@ fn asking_a_brash_built_from_source_to_update_itself_is_told() {
     assert!(s.wait_for("auto_upgrade = 1 has no effect", Duration::from_secs(10)), "{:?}", s.text());
 }
 
+/// A `curl` that answers that the latest release is 9.9.9, for the `PATH` of a session.
+fn curl_with_a_new_release(tag: &str) -> (std::path::PathBuf, String) {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = std::env::temp_dir().join(format!("brash-curl-{}-{}", tag, std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let curl = dir.join("curl");
+    std::fs::write(&curl, "#!/bin/sh\nprintf https://github.com/x/y/releases/tag/v9.9.9\ntouch \"$0.asked\"\n").unwrap();
+    std::fs::set_permissions(&curl, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!("{}:{}", dir.display(), std::env::var("PATH").unwrap());
+    (dir, path)
+}
+
+#[test]
+fn a_new_release_that_will_not_be_installed_is_said_at_startup() {
+    let (_dir, path) = curl_with_a_new_release("said");
+    let s = Session::start("newrelease", "", &[], &[("PATH", &path), ("BRASH_NO_UPGRADE", "")]);
+    assert!(s.wait_for("9.9.9", Duration::from_secs(10)), "{:?}", s.text());
+}
+
+#[test]
+fn update_notice_0_does_not_even_look_for_a_new_release() {
+    let (dir, path) = curl_with_a_new_release("quiet");
+    let s = Session::start("nonotice", "[system]\nupdate_notice = 0\n", &[], &[("PATH", &path), ("BRASH_NO_UPGRADE", "")]);
+    wait_ready(&s);
+    std::thread::sleep(Duration::from_secs(1));
+    assert!(!dir.join("curl.asked").exists() && !s.text().contains("9.9.9"), "{:?}", s.text());
+}
+
 #[test]
 fn brash_version_prints_the_version_and_the_internal_commands_are_completed() {
     let s = Session::start("version", "", &[], &[]);

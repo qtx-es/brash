@@ -427,12 +427,7 @@ pub fn input_line(app: &App, with_preview: bool) -> Line<'static> {
         Vec::new()
     };
     if let Some(first) = rest.first() {
-        // the theme's color, and dimmed on top of it: it must stay in the background
-        let faint = match crate::theme::colors().by_key("preview") {
-            Some(c) => Style::default().fg(c),
-            None => Style::default(),
-        }
-        .add_modifier(Modifier::DIM);
+        let faint = faint_style();
         spans.push(Span::styled(first.to_string(), faint.add_modifier(Modifier::REVERSED)));
         spans.push(Span::styled(rest[1..].iter().collect::<String>(), faint));
         return Line::from(spans);
@@ -618,8 +613,10 @@ fn draw_command_right(frame: &mut Frame, app: &App, area: Rect, line_top: bool, 
     let toast = app.toast_text();
     // the upgrade's news is not a passing message: it stays while it is true
     let toast = toast.map(str::to_string).or_else(crate::upgrade::notice);
+    // a new release, said faintly where the right prompt goes, only if it fits whole
+    let news = crate::upgrade::available();
     let prompt = app.bar_command_right();
-    if toast.is_none() && prompt.is_none() {
+    if toast.is_none() && news.is_none() && prompt.is_none() {
         return;
     }
     let inner = area.height.saturating_sub(line_top as u16 + line_bottom as u16);
@@ -651,7 +648,24 @@ fn draw_command_right(frame: &mut Frame, app: &App, area: Rect, line_top: bool, 
         frame.render_widget(Paragraph::new(Span::styled(label, style)), at);
         return;
     }
+    if let Some(text) = news {
+        let len = Line::from(text.as_str()).width() as u16;
+        if len < room.width {
+            let at = Rect::new(room.x + room.width - len - 1, y, len, 1);
+            frame.render_widget(Paragraph::new(Span::styled(text, faint_style())), at);
+            return;
+        }
+    }
     draw_prompts(frame, app, room, &[(prompt, 2, y)]);
+}
+
+/// The theme's color of the suggestions, and dimmed on top of it: it stays in the background.
+fn faint_style() -> Style {
+    match crate::theme::colors().by_key("preview") {
+        Some(c) => Style::default().fg(c),
+        None => Style::default(),
+    }
+    .add_modifier(Modifier::DIM)
 }
 
 fn render_bar_body(frame: &mut Frame, app: &App, area: Rect, comp_area: Rect) {

@@ -124,15 +124,21 @@ start from: `mkdir -p ~/.config/brash && brash --dump-config > ~/.config/brash/b
 ### Update
 
 **Only a brash installed with `install.sh` updates itself.** One installed from a package or with
-cargo, or built from source, does not look for updates at startup, and its `brash-update` prints
+cargo, or built from source, never installs anything by itself, and its `brash-update` prints
 what is new without installing it. The rest of this section is about the one that does.
+
+**The notice.** A brash that is not going to install a new release by itself (those, or one with
+`auto_upgrade = 0`) looks for it at startup and, if there is one, says it faintly at the right of
+the command line for a few seconds: `brash 0.1.12 available: brash-update`. `update_notice = 0`
+turns it off (nothing is looked for).
 
 Inside brash, `brash-update` looks for a newer release, prints its changelog and asks before
 installing it ([section 3](#3-using-brash)). Besides that, **at startup** brash looks by itself
 (`[system] auto_upgrade`, on by default) and, if there is a newer release, installs it in the
 background: how it goes is told at the right end of the command line (`bar_command_right`), and
-the new version is used from the next start. `auto_upgrade = 0`, or the variable
-`BRASH_NO_UPGRADE`, turn the check at startup off; `brash-update` does not depend on them.
+the new version is used from the next start. `auto_upgrade = 0` stops the installing (the notice
+above remains); the variable `BRASH_NO_UPGRADE` stops looking at all. `brash-update` does not
+depend on them.
 `brash-update` never writes in that place: it asks and answers in the terminal.
 
 ### Uninstall
@@ -530,6 +536,7 @@ Rules:
 | `shell` | `$SHELL` | The shell commands run with: a path (`/bin/zsh`) or a name found in the `PATH` (`fish`). `~` is expanded. |
 | `fixed_bar` | `1` | `1`: **the bar stays still while the output scrolls.** The mouse wheel (and `Shift+PageUp` / `Shift+PageDown`) scroll the output above the bar, and the bar with the rows above and under it does not move; any key, a new command or a window resize bring the output back to its end, and output that arrives while you are looking at older lines waits (a `↓ N` mark in the corner says how far up you are). It keeps what has been printed in memory (the last 20000 lines). The price: brash takes the mouse from the terminal, so the terminal's own scrollback does not scroll and text is selected by brash itself where the terminal takes the copy (`selection`), and with `Shift` held (or `Alt` in some terminals) elsewhere. Full-screen programs (`vim`, `less`, `emacs`) get the mouse back while they run. With `0` the mouse stays with the terminal: the wheel scrolls its scrollback (the bar with it) and text is selected as usual. |
 | `auto_upgrade` | `1` | `0` or `1`: at startup, look for a newer release and install it in the background, telling how it goes at the right of the command line. `0` leaves that to you: run `brash-update`. In a brash from a package, cargo or the source it has no effect, and writing `auto_upgrade = 1` there is reported at startup ([Update](#update)). |
+| `update_notice` | `1` | `0` or `1`: at startup, when a new release is not going to be installed, say faintly that there is one ([Update](#update)). `0` does not even look. |
 | `select_hint` | `1` | `0` or `1`: with `fixed_bar`, when the mouse tries to select text in a terminal where brash does not do it, say under the bar that `Shift` is needed (at most every 30 seconds). |
 | `selection` | `auto` | With `fixed_bar`, who selects text with the mouse: `auto` (brash does, in the terminals known to take the copy: kitty, WezTerm, Alacritty, foot, Ghostty, Windows Terminal), `1` (brash does, in any terminal) or `0` (never: `Shift`+drag). Copying is done by the terminal through OSC 52, which iTerm2 and tmux only accept if told to. |
 | `scrollback_lines` | `20000` | With `fixed_bar`, how many lines of output brash keeps to scroll back to. It can only be raised: less than 20000 is refused with a warning; the most is 1000000 (each line takes memory). |

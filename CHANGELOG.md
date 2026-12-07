@@ -4,6 +4,9 @@
 The headings are the version numbers (`## 0.1.5`); keep them that way.
 
 ## 0.1.11
+- When there is a new release that brash is not going to install by itself (installed with cargo
+  or a package, or `auto_upgrade = 0`), it says so at startup, faintly and for a few seconds.
+  `update_notice = 0` turns it off.
 - `brash --autostart` adds to your shells' startup files the lines that start brash, and
   `brash --no-autostart` takes them out: what `install.sh` offers, for a brash installed with
   cargo or a package.

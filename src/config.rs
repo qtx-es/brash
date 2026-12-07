@@ -199,6 +199,9 @@ pub struct Config {
     pub auto_upgrade: bool,
     /// The line of `brash.conf` that asks for it (`auto_upgrade = 1`), if one does.
     pub auto_upgrade_line: Option<usize>,
+    /// `[system] update_notice` (default 1): at startup, when a new release is not going to be
+    /// installed, say that there is one.
+    pub update_notice: bool,
     /// `[system] selection` (default auto): brash selects and copies text itself.
     pub selection: SelectionMode,
     /// `[system] scrollback_lines` (default 20000, never fewer): lines of output kept to scroll.
@@ -263,6 +266,7 @@ impl Default for Config {
             select_hint: true,
             auto_upgrade: true,
             auto_upgrade_line: None,
+            update_notice: true,
             selection: SelectionMode::Auto,
             scrollback_lines: MIN_SCROLLBACK,
             history_file: None,
@@ -487,6 +491,10 @@ pub fn parse_full(text: &str) -> (Config, Vec<String>) {
                     }
                     None => warn(format!("auto_upgrade must be 0 or 1, not \"{}\"", value)),
                 },
+                "update_notice" => match parse_bool_opt(&value) {
+                    Some(b) => cfg.update_notice = b,
+                    None => warn(format!("update_notice must be 0 or 1, not \"{}\"", value)),
+                },
                 "select_hint" => match parse_bool_opt(&value) {
                     Some(b) => cfg.select_hint = b,
                     None => warn(format!("select_hint must be 0 or 1, not \"{}\"", value)),
@@ -526,7 +534,7 @@ pub fn parse_full(text: &str) -> (Config, Vec<String>) {
                 "banner" | "show_banner" | "mode" | "command_preview" | "theme" | "logo_fx" | "logo_fx_ms" | "bottom_margin" | "command_history" => {
                     warn(format!("\"{}\" belongs in [style], not in [system]", key))
                 }
-                _ => warn(format!("unknown key \"{}\" in [system] (the keys are shell, fixed_bar, select_hint, auto_upgrade, selection, scrollback_lines, history_file, history_size and cmd)", key)),
+                _ => warn(format!("unknown key \"{}\" in [system] (the keys are shell, fixed_bar, select_hint, auto_upgrade, update_notice, selection, scrollback_lines, history_file, history_size and cmd)", key)),
             }
             continue;
         }
@@ -912,6 +920,7 @@ mod mode_tests {
         assert_eq!((c.fixed_bar, w.len()), (true, 1)); // the default stays, and it is said
         // the hint, the selection and how much is kept
         assert!(parse("").auto_upgrade && !parse("[system]\nauto_upgrade = 0").auto_upgrade);
+        assert!(parse("").update_notice && !parse("[system]\nupdate_notice = 0").update_notice);
         assert!(parse("").select_hint && !parse("[system]\nselect_hint = 0").select_hint);
         assert_eq!(parse("").selection, SelectionMode::Auto);
         assert_eq!(parse("[system]\nselection = auto").selection, SelectionMode::Auto);
