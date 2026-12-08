@@ -434,6 +434,39 @@ fn pty_exit_code(status: &portable_pty::ExitStatus) -> u32 {
     status.exit_code()
 }
 
+/// While a program has the real terminal, Ctrl+C and Ctrl+\ are signals sent to it and to brash
+/// alike: they are for the program, and brash lets them go by. With a handler that does nothing
+/// and not by ignoring them, because an ignored signal stays ignored in the programs brash starts.
+struct KeysAreForTheProgram([(libc::c_int, libc::sigaction); 2]);
+
+extern "C" fn let_it_go_by(_: libc::c_int) {}
+
+impl KeysAreForTheProgram {
+    fn new() -> Self {
+        Self([libc::SIGINT, libc::SIGQUIT].map(|signal| unsafe {
+            let mut old: libc::sigaction = std::mem::zeroed();
+            libc::sigaction(signal, std::ptr::null(), &mut old);
+            // one that was already ignored when brash started stays that way
+            if old.sa_sigaction != libc::SIG_IGN {
+                let mut new: libc::sigaction = std::mem::zeroed();
+                new.sa_sigaction = let_it_go_by as extern "C" fn(libc::c_int) as libc::sighandler_t;
+                new.sa_flags = libc::SA_RESTART;
+                libc::sigemptyset(&mut new.sa_mask);
+                libc::sigaction(signal, &new, std::ptr::null_mut());
+            }
+            (signal, old)
+        }))
+    }
+}
+
+impl Drop for KeysAreForTheProgram {
+    fn drop(&mut self) {
+        for (signal, old) in &self.0 {
+            unsafe { libc::sigaction(*signal, old, std::ptr::null_mut()) };
+        }
+    }
+}
+
 pub fn run_passthrough(command: &str, cwd: &str) -> i32 {
     use crossterm::{cursor, execute};
     use std::io;
@@ -444,6 +477,7 @@ pub fn run_passthrough(command: &str, cwd: &str) -> i32 {
     execute!(io::stdout(), cursor::Show, crossterm::style::Print("\r\n")).ok();
 
     let shell = shell();
+    let keys = KeysAreForTheProgram::new();
     let exit_code = Command::new(&shell)
         .arg("-c")
         .arg(with_aliases(command))
@@ -459,6 +493,7 @@ pub fn run_passthrough(command: &str, cwd: &str) -> i32 {
             s.code().or_else(|| s.signal().map(|n| 128 + n)).unwrap_or(1)
         })
         .unwrap_or(1);
+    drop(keys);
 
     print!("\r\n");
     crossterm::terminal::enable_raw_mode().ok();
@@ -545,22 +580,15 @@ pub fn shell_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
 
-/// Does `command` need the real terminal? Looks through `sudo`/`doas` wrappers, so
-/// `sudo su`, `sudo -i`, `sudo -u bob bash` or `sudo vim x` all count as interactive.
-pub fn needs_passthrough(command: &str) -> bool {
-    let cmd = command.trim();
-    let mut toks = cmd.split_whitespace();
-    match toks.next() {
-        Some("sudo") | Some("doas") => {}
-        _ => return needs_passthrough_base(cmd),
-    }
-    let toks: Vec<&str> = toks.collect();
+/// What follows `sudo`/`doas`, past their options: where the program is in `toks` (`None` if
+/// there is none). `Err` if it is a shell that is asked for (`-i`, `-s`).
+fn after_sudo(toks: &[&str]) -> Result<Option<usize>, ()> {
     let mut i = 0;
     while i < toks.len() {
         let t = toks[i];
         if let Some(long) = t.strip_prefix("--") {
             if matches!(long, "login" | "shell") {
-                return true;
+                return Err(());
             }
             // long options that take a separate argument
             if !long.contains('=') && matches!(long, "user" | "group" | "host" | "prompt" | "chdir" | "chroot" | "role" | "type" | "close-from" | "command-timeout" | "other-user") {
@@ -573,7 +601,7 @@ pub fn needs_passthrough(command: &str) -> bool {
             let chars: Vec<char> = short.chars().collect();
             for (k, c) in chars.iter().enumerate() {
                 if matches!(c, 'i' | 's') {
-                    return true; // login shell / shell
+                    return Err(()); // login shell / shell
                 }
                 if "ugGhpCDRTUrt".contains(*c) {
                     if k + 1 == chars.len() {
@@ -585,11 +613,43 @@ pub fn needs_passthrough(command: &str) -> bool {
         } else if t.contains('=') && !t.starts_with('=') {
             // VAR=value assignment before the command
         } else {
-            return needs_passthrough_base(&toks[i..].join(" "));
+            return Ok(Some(i));
         }
         i += 1;
     }
-    false
+    Ok(None)
+}
+
+/// Does `command` need the real terminal? Looks through `sudo`/`doas` wrappers, so
+/// `sudo su`, `sudo -i`, `sudo -u bob bash` or `sudo vim x` all count as interactive.
+pub fn needs_passthrough(command: &str) -> bool {
+    let cmd = command.trim();
+    let mut toks = cmd.split_whitespace();
+    match toks.next() {
+        Some("sudo") | Some("doas") => {}
+        _ => return needs_passthrough_base(cmd),
+    }
+    let toks: Vec<&str> = toks.collect();
+    match after_sudo(&toks) {
+        Err(()) => true,
+        Ok(Some(i)) => needs_passthrough_base(&toks[i..].join(" ")),
+        Ok(None) => false,
+    }
+}
+
+/// The name of the program a command line runs first, without its directory: past `VAR=value`
+/// and `sudo`/`doas`. `None` if there is no program.
+pub fn program_name(command: &str) -> Option<&str> {
+    let toks: Vec<&str> = command.split_whitespace().collect();
+    let mut i = toks.iter().position(|t| !t.contains('=') || t.starts_with('='))?;
+    if matches!(toks[i], "sudo" | "doas") {
+        // (`sudo -i` runs no program of its own: it is sudo that is shown)
+        if let Ok(Some(k)) = after_sudo(&toks[i + 1..]) {
+            i += 1 + k;
+        }
+    }
+    let word = toks[i].trim_end_matches([';', '&', '|']);
+    word.rsplit('/').next().filter(|n| !n.is_empty())
 }
 
 #[cfg(test)]

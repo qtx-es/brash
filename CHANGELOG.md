@@ -3,6 +3,13 @@
 `brash-update` prints the entries of the versions after yours before it offers to update.
 The headings are the version numbers (`## 0.1.5`); keep them that way.
 
+## 0.1.14
+- Inside tmux, the window is named after the program brash is running (`◆ emacs`, and `◆ brash`
+  while it waits) instead of always `brash`. `tmux_mark` changes the diamond and `tmux_title = 0`
+  leaves the name alone. A window you named keeps its name.
+- `Ctrl+C` or `Ctrl+\` in a program that has the real terminal (`watch`, `sh -c`, a Python
+  prompt...) no longer closes brash.
+
 ## 0.1.13
 - Progress bars are shown: those of `pacman` and `yay` while they download, and of any program
   that redraws its line with `\r` (before, the line was erased before it could be seen).

@@ -19,6 +19,8 @@
 //! mode = "full"                # full (default), simple (no bottom line or under row) or minimal (only the `above` row and the input line), empty (only the input line), or the name of a [bar.NAME]
 //! cycle = "full, work"         # what Shift+Tab goes through; [bar.work] has `mode` and its own bar_* prompts
 //! command_preview = 1           # 0: do not show, faintly after the cursor, what Tab would complete
+//! tmux_title = 1                # 0: inside tmux, leave the window's name alone
+//! tmux_mark = "◆"               # what goes before the program's name in the tmux window
 //! logo_fx = "scroll"            # entrance effect (default scroll); brash --list-logo-fx shows them
 //! command_history = "\m \w\G \M \c"  # first line printed when a command runs (the default);
 //!                                # brash --list-history-tokens shows what it can contain
@@ -188,6 +190,10 @@ pub struct Config {
     pub(crate) bars: Bars,
     /// `command_preview = 1`: show, faintly after the cursor, what Tab would complete.
     pub preview: bool,
+    /// `[style] tmux_title` (default 1): inside tmux, name the window after the running program.
+    pub tmux_title: bool,
+    /// `[style] tmux_mark` (default `◆`): what goes before that name.
+    pub tmux_mark: String,
     /// Path of the banner file; `None` = use the embedded logo.
     pub banner: Option<String>,
     pub show_banner: bool,
@@ -265,6 +271,8 @@ impl Default for Config {
             shift_tab_mode: true,
             bars: Bars { current: "full".to_string(), ..Bars::default() },
             preview: true,
+            tmux_title: true,
+            tmux_mark: "◆".to_string(),
             banner: None,
             show_banner: true,
             shell: None,
@@ -659,7 +667,7 @@ pub fn parse_full(text: &str) -> (Config, Vec<String>) {
                         cfg.startup_cmd = Some(value.trim().to_string());
                     }
                 }
-                "banner" | "show_banner" | "mode" | "cycle" | "shift_tab_mode" | "command_preview" | "theme" | "logo_fx" | "logo_fx_ms" | "bottom_margin" | "command_history" => {
+                "banner" | "show_banner" | "mode" | "cycle" | "shift_tab_mode" | "command_preview" | "tmux_title" | "tmux_mark" | "theme" | "logo_fx" | "logo_fx_ms" | "bottom_margin" | "command_history" => {
                     warn(format!("\"{}\" belongs in [style], not in [system]", key))
                 }
                 _ => warn(format!("unknown key \"{}\" in [system] (the keys are shell, fixed_bar, select_hint, auto_upgrade, update_notice, selection, scrollback_lines, history_file, history_size and cmd)", key)),
@@ -681,6 +689,11 @@ pub fn parse_full(text: &str) -> (Config, Vec<String>) {
                 Some(b) => cfg.preview = b,
                 None => warn(format!("command_preview must be 0 or 1, not \"{}\"", value)),
             },
+            "tmux_title" => match parse_bool_opt(&value) {
+                Some(b) => cfg.tmux_title = b,
+                None => warn(format!("tmux_title must be 0 or 1, not \"{}\"", value)),
+            },
+            "tmux_mark" => cfg.tmux_mark = value.clone(),
             "mode" => {
                 if !value.is_empty() {
                     start = Some((n, value.to_lowercase()));
@@ -1096,6 +1109,10 @@ mod mode_tests {
     #[test]
     fn preview_is_a_switch() {
         assert!(parse("").preview);
+        assert!(parse("").tmux_title && !parse("[style]\ntmux_title = 0").tmux_title);
+        assert_eq!(parse("").tmux_mark, "◆");
+        assert_eq!(parse("[style]\ntmux_mark = \"#\"").tmux_mark, "#");
+        assert_eq!(parse("[style]\ntmux_mark = \"\"").tmux_mark, "");
         assert!(parse("[style]\ncommand_preview = 1").preview);
         assert!(!parse("[style]\ncommand_preview = 0").preview);
         let (c, w) = parse_full("[style]\ncommand_preview = maybe");

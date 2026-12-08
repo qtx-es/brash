@@ -18,6 +18,7 @@ mod selection;
 mod segments;
 mod sysinfo;
 mod theme;
+mod tmux;
 mod ui;
 mod upgrade;
 
@@ -1029,6 +1030,7 @@ fn run_loop(
     let mut pending_resize: Option<std::time::Instant> = None;
     let mut relay_top: u16 = 0; // where the bar was when a full-screen program took over
     let mut relay_resized = false;
+    let mut title = tmux::Title::new(app.config.tmux_title, &app.config.tmux_mark);
     // (debug builds only) lets the tests see what happens when brash fails
     if cfg!(debug_assertions) && std::env::var_os("BRASH_TEST_PANIC").is_some() {
         panic!("BRASH_TEST_PANIC");
@@ -1041,6 +1043,7 @@ fn run_loop(
             snap_to_live(terminal, app)?;
             terminal.clear()?;
             mouse_reporting(false);
+            title.show(Some(&p.exec));
             let start = std::time::Instant::now();
             let exit_code = run_passthrough(&p.exec, &p.run_cwd);
             if app.config.fixed_bar {
@@ -1066,6 +1069,8 @@ fn run_loop(
             last_sig = None;
             app.on_passthrough_done(p, exit_code, duration_ms);
         }
+
+        title.show(app.is_running().then_some(app.running_command.as_str()));
 
         // While a full-screen program owns the terminal we draw nothing ourselves.
         // repaint once the window stopped changing size (dragging sends a burst of events)

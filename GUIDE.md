@@ -562,6 +562,8 @@ is `\x{kube}`), `ttl` (seconds a result is reused) and `copy` (the segments a cl
 | `logo_fx` | `scroll` | Entrance animation of the logo: `none`, `scroll`, `scroll_right`, `reveal`, `lines`, `type`. |
 | `logo_fx_ms` | `700` | How long the animation lasts, 50-5000 ms. Any key skips it. |
 | `command_preview` | `1` | `0` turns off the suggestion shown, faintly after the cursor, for the rest of the command: what `Tab` would complete, or the last similar command of your history ([section 3](#3-using-brash)). |
+| `tmux_title` | `1` | `0` or `1`: inside tmux, name the window after the program brash is running (`◆ emacs`, and `◆ brash` while it waits). tmux must have `automatic-rename` on, as it has by default, so a window you named keeps its name. |
+| `tmux_mark` | `◆` | What goes before that name, to tell that the window is in brash. `""` for nothing. |
 | `shift_tab_mode` | `1` | `0` or `1`: `Shift+Tab` goes to the next [bar](#bars-of-your-own-and-shifttab). |
 | `cycle` | the modes, then your bars | The bars `Shift+Tab` goes through, by name. |
 | `bottom_margin` | `0` | Empty rows left under the bar (and under its `bar_under_*` row), 0 to 10. With `0` the bar ends on the last row of the terminal. Several completions need a row of their own: with `0` it appears under the bar while they are shown, and goes away after; with a margin of 1 or more they use the first of those rows. |
@@ -1570,4 +1572,5 @@ python3 scripts/demo.py
 | `src/config.rs` | `brash.conf` |
 | `src/executor.rs`, `src/builtins.rs` | running commands, interactive programs, built-ins |
 | `src/banner.rs`, `src/fx.rs` | the logo and its animations |
+| `src/tmux.rs` | the name of the tmux window |
 | `src/git.rs`, `src/sysinfo.rs`, `src/net.rs`, `src/segments.rs` | data for tokens |

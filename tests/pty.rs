@@ -359,6 +359,25 @@ fn a_program_killed_by_ctrl_c_reports_130() {
 }
 
 #[test]
+fn ctrl_c_in_a_program_on_the_real_terminal_does_not_end_brash() {
+    let mut s = Session::start("sigint-tty", "command_result = \"RC=\\?\"\n", &[], &[]);
+    wait_ready(&s);
+    // `sh` gets the real terminal: Ctrl+C is a signal for it and for brash alike
+    for key in [b"\x03", b"\x1c"] {
+        s.clear();
+        s.send(b"sh -c 'echo GO$((1+1)); exec sleep 100'\r");
+        assert!(s.wait_for("GO2", Duration::from_secs(10)), "{:?}", s.text());
+        std::thread::sleep(Duration::from_millis(300));
+        s.send(key);
+        std::thread::sleep(Duration::from_millis(800));
+        assert!(s.alive(), "brash ended with the program");
+    }
+    s.clear();
+    s.send(b"echo STILL$((20+22))\r");
+    assert!(s.wait_for("STILL42", Duration::from_secs(10)), "{:?}", s.text());
+}
+
+#[test]
 fn a_shell_whose_startup_never_ends_does_not_block_the_first_command() {
     use std::os::unix::fs::PermissionsExt;
     let d = scratch("hang");
