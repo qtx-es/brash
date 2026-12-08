@@ -1,35 +1,137 @@
-#[derive(Default)]
-pub struct LineBuffer {
-    partial: String,
+//! The output of a running command as lines of text, with as much of a terminal's cursor as
+//! progress bars need: `\r` goes back to the start of the line, and a program can go up to the
+//! lines it already printed and write them again (pacman's parallel downloads, docker pull).
+
+use std::collections::VecDeque;
+
+/// How far up a program can go back: more than any screen is tall.
+const REACH: usize = 500;
+/// Longest escape sequence that is waited for.
+const MAX_ESCAPE: usize = 4096;
+
+#[derive(Debug, PartialEq)]
+pub enum Output {
+    /// A finished line, after all the ones before.
+    Line(String),
+    /// A line already given is now this; `back` is 1 for the last one given.
+    Rewrite { back: usize, line: String },
 }
 
+#[derive(Default)]
+pub struct LineBuffer {
+    /// the line at the bottom, not finished yet
+    partial: String,
+    /// the lines given, the last REACH of them
+    done: VecDeque<String>,
+    /// how many lines above `partial` the cursor is
+    up: usize,
+    /// the cursor is at the start of the line: what is written next replaces it. Until then it
+    /// stays as it is (a progress bar is `text\r`, and has to be seen)
+    at_start: bool,
+    /// colors set while `at_start`, for the text that is coming
+    colors: String,
+    /// an escape sequence cut in two by the end of a chunk
+    escape: String,
+    /// the line the cursor is on (one already given) changed and was not told yet
+    dirty: bool,
+}
 
 impl LineBuffer {
-    pub fn process(&mut self, chunk: &[u8]) -> Vec<String> {
-        let mut lines = Vec::new();
-        let text = String::from_utf8_lossy(chunk);
-        let mut chars = text.chars().peekable();
-
-        while let Some(ch) = chars.next() {
+    pub fn process(&mut self, chunk: &[u8]) -> Vec<Output> {
+        let mut out = Vec::new();
+        for ch in String::from_utf8_lossy(chunk).chars() {
+            if !self.escape.is_empty() {
+                self.escape_char(ch, &mut out);
+                continue;
+            }
             match ch {
-                '\r' => {
-                    if chars.peek() == Some(&'\n') {
-                        chars.next();
-                        lines.push(std::mem::take(&mut self.partial));
-                    } else {
-                        self.partial.clear();
-                    }
-                }
-                '\n' => {
-                    lines.push(std::mem::take(&mut self.partial));
-                }
-                _ => {
-                    self.partial.push(ch);
-                }
+                '\x1b' => self.escape.push(ch),
+                '\r' => self.at_start = true,
+                '\n' => self.new_line(&mut out),
+                _ => self.write(ch),
             }
         }
+        self.tell(&mut out);
+        out
+    }
 
-        lines
+    fn current(&mut self) -> &mut String {
+        match self.up {
+            0 => &mut self.partial,
+            up => {
+                self.dirty = true;
+                let i = self.done.len() - up;
+                &mut self.done[i]
+            }
+        }
+    }
+
+    fn write(&mut self, ch: char) {
+        if std::mem::take(&mut self.at_start) {
+            let colors = std::mem::take(&mut self.colors);
+            *self.current() = colors;
+        }
+        self.current().push(ch);
+    }
+
+    fn new_line(&mut self, out: &mut Vec<Output>) {
+        if self.up == 0 {
+            let line = std::mem::take(&mut self.partial);
+            out.push(Output::Line(line.clone()));
+            self.done.push_back(line);
+            if self.done.len() > REACH {
+                self.done.pop_front();
+            }
+        } else {
+            self.tell(out);
+            self.up -= 1;
+        }
+        self.at_start = true;
+    }
+
+    /// Give the line the cursor is on, if it is an old one that changed.
+    fn tell(&mut self, out: &mut Vec<Output>) {
+        if std::mem::take(&mut self.dirty) {
+            out.push(Output::Rewrite { back: self.up, line: self.done[self.done.len() - self.up].clone() });
+        }
+    }
+
+    fn escape_char(&mut self, ch: char, out: &mut Vec<Output>) {
+        self.escape.push(ch);
+        let bytes = self.escape.as_bytes();
+        let csi = bytes.get(1) == Some(&b'[');
+        let ended = if csi {
+            bytes.len() > 2 && !('\x20'..='\x3f').contains(&ch)
+        } else {
+            // not a CSI: nothing here moves the cursor, so it goes into the text as it comes
+            true
+        };
+        if !ended && bytes.len() < MAX_ESCAPE {
+            return;
+        }
+        let seq = std::mem::take(&mut self.escape);
+        let params = if csi { &seq[2..seq.len() - ch.len_utf8()] } else { "" };
+        let n = params.parse::<usize>().unwrap_or(0);
+        match ch {
+            'A' | 'F' if csi => self.go(self.up.saturating_add(n.max(1)), out),
+            'B' | 'E' if csi => self.go(self.up.saturating_sub(n.max(1)), out),
+            'G' if csi && n <= 1 => self.at_start = true,
+            // erase the line (`2K`), or from the cursor on when the cursor is at its start
+            'K' if csi && (n == 2 || (n == 0 && self.at_start)) => self.current().clear(),
+            'K' if csi => {}
+            'm' if csi && self.at_start => self.colors.push_str(&seq),
+            // the rest is for whoever shows the line
+            _ => self.current().push_str(&seq),
+        }
+    }
+
+    fn go(&mut self, up: usize, out: &mut Vec<Output>) {
+        let up = up.min(self.done.len());
+        if up != self.up {
+            self.tell(out);
+            self.up = up;
+            self.at_start = true;
+        }
     }
 
     pub fn flush(&mut self) -> Vec<String> {
@@ -45,6 +147,61 @@ impl LineBuffer {
     }
 
     pub fn reset(&mut self) {
-        self.partial.clear();
+        *self = Self::default();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use Output::{Line, Rewrite};
+
+    fn line(s: &str) -> Output {
+        Line(s.into())
+    }
+
+    #[test]
+    fn a_progress_bar_that_ends_in_cr_is_seen() {
+        let mut b = LineBuffer::default();
+        assert_eq!(b.process(b"10%\r"), []);
+        assert_eq!(b.partial(), "10%");
+        assert_eq!(b.process(b"50%\r"), []);
+        assert_eq!(b.partial(), "50%");
+        assert_eq!(b.process(b"100%\n"), [line("100%")]);
+    }
+
+    #[test]
+    fn crlf_cut_in_two_keeps_the_line() {
+        let mut b = LineBuffer::default();
+        assert_eq!(b.process(b"hello\r"), []);
+        assert_eq!(b.process(b"\nworld\r\r\n"), [line("hello"), line("world")]);
+    }
+
+    #[test]
+    fn lines_above_are_written_again() {
+        let mut b = LineBuffer::default();
+        b.process(b"a 0%\r\nb 0%\r\n");
+        // as pacman does: up two lines, write, down to the end
+        assert_eq!(b.process(b"\x1b[2Fa 50%\x1b[2E"), [Rewrite { back: 2, line: "a 50%".into() }]);
+        // as docker does, with the sequence cut in two
+        assert_eq!(b.process(b"\x1b[1"), []);
+        assert_eq!(b.process(b"A\x1b[2K\rb 9%\r\x1b[1B"), [Rewrite { back: 1, line: "b 9%".into() }]);
+        assert_eq!(b.process(b"end\n"), [line("end")]);
+    }
+
+    #[test]
+    fn colors_stay_and_erasing_works() {
+        let mut b = LineBuffer::default();
+        b.process(b"old\r\x1b[32mnew\x1b[0m\x1b[K");
+        assert_eq!(b.partial(), "\x1b[32mnew\x1b[0m");
+        b.process(b"\r\x1b[K");
+        assert_eq!(b.partial(), "");
+    }
+
+    #[test]
+    fn nobody_goes_above_the_first_line() {
+        let mut b = LineBuffer::default();
+        assert_eq!(b.process(b"\x1b[9Fx"), []);
+        assert_eq!(b.partial(), "x");
     }
 }

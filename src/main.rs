@@ -121,6 +121,7 @@ fn flush_scrollback(
         app.scrollback = keep;
         if !startup {
             app.history.clear();
+            app.rewritten = 0;
         }
         let mut out = io::stdout();
         // clear the screen; only an explicit `clear` also wipes the scrollback
@@ -234,12 +235,35 @@ fn play_banner(
     Ok(())
 }
 
+/// Paint again the lines already on screen that a program has written over: the last
+/// `app.rewritten` of the history, which end where the next line would go.
+fn paint_rewritten(terminal: &mut Term, app: &mut App, fill_row: Option<u16>) -> io::Result<()> {
+    let n = std::mem::take(&mut app.rewritten).min(app.history.len());
+    if n == 0 {
+        return Ok(());
+    }
+    app.painted = None;
+    let width = terminal.size()?.width.max(1);
+    let end = fill_row.unwrap_or(terminal.get_frame().area().y);
+    let tail = &app.history[app.history.len() - n..];
+    let total: usize = tail.iter().map(|l| line_rows(l, width)).sum();
+    let h = total.min(end as usize) as u16; // what scrolled off the screen stays as it was
+    if h == 0 {
+        return Ok(());
+    }
+    let mut buf = Buffer::empty(Rect::new(0, 0, width, h));
+    let skip = (total - h as usize) as u16;
+    Paragraph::new(tail.to_vec()).wrap(Wrap { trim: false }).scroll((skip, 0)).render(buf.area, &mut buf);
+    draw_rows(terminal, &buf, end - h)
+}
+
 /// Write the queued lines above the bar (see `flush_scrollback`).
 fn write_scrollback(
     terminal: &mut Term,
     app: &mut App,
     fill_row: &mut Option<u16>,
 ) -> io::Result<()> {
+    paint_rewritten(terminal, app, *fill_row)?;
     if app.scrollback.is_empty() {
         return Ok(());
     }
@@ -1079,12 +1103,12 @@ fn run_loop(
                 app.scroll_off = 0;
             }
             // new lines move the screen: what was selected is no longer where it was
-            if app.selection.is_some() && app.scroll_off == 0 && (!app.scrollback.is_empty() || app.pending_clear) {
+            if app.selection.is_some() && app.scroll_off == 0 && (!app.scrollback.is_empty() || app.rewritten > 0 || app.pending_clear) {
                 snap_to_live(terminal, app)?;
             }
             // while the output is scrolled back, what is new waits (the screen would jump)
             let scrolled = app.scroll_off > 0;
-            let had_output = !scrolled && (!app.scrollback.is_empty() || app.pending_clear);
+            let had_output = !scrolled && (!app.scrollback.is_empty() || app.rewritten > 0 || app.pending_clear);
             if !scrolled {
                 flush_scrollback(terminal, app, &mut fill_row)?;
             }

@@ -3,6 +3,12 @@
 `brash-update` prints the entries of the versions after yours before it offers to update.
 The headings are the version numbers (`## 0.1.5`); keep them that way.
 
+## 0.1.13
+- Progress bars are shown: those of `pacman` and `yay` while they download, and of any program
+  that redraws its line with `\r` (before, the line was erased before it could be seen).
+- A program can go back up to lines it already printed and write them again, as `pacman` does
+  with parallel downloads.
+
 ## 0.1.12
 - `Shift+Tab` goes through the bars: the modes `full`, `simple`, `minimal`, `empty`; brash still
   starts with the one of `brash.conf`. With completions shown it goes back through them, as

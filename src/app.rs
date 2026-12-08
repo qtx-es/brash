@@ -7,7 +7,7 @@ use crate::builtins::{handle_builtin, BuiltinResult};
 use crate::completion::{common_prefix, complete, get_word_boundary, warm_command_cache};
 use crate::executor::{needs_passthrough, spawn_command, PtyHandle};
 use crate::history::should_record;
-use crate::line_buffer::LineBuffer;
+use crate::line_buffer::{LineBuffer, Output};
 use crate::prompt::{command_prompt, get_git_branch, title_prompt, GitInfo, GitState, LastRun, Prompt, PromptCtx};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -102,6 +102,9 @@ pub struct App {
     git_gen: Arc<AtomicUsize>,
     /// Lines waiting to be written above the live viewport (terminal scrollback).
     pub scrollback: Vec<Line<'static>>,
+    /// How many lines at the end of `history` changed after being written (a program went up to
+    /// them): they are painted again.
+    pub rewritten: usize,
     /// Everything already written to the screen (capped); used to repaint after a resize.
     pub history: Vec<Line<'static>>,
     /// `fixed_bar`: how many rows up from the end of the history the output is scrolled (0: live).
@@ -339,6 +342,7 @@ impl App {
             last: None,
             git_gen: Arc::new(AtomicUsize::new(0)),
             scrollback: Vec::new(),
+            rewritten: 0,
             startup_notes,
             history: Vec::new(),
             scroll_off: 0,
@@ -565,8 +569,12 @@ impl App {
             Some(i) => data.split_at(i),
             None => (&data[..], &data[..0]),
         };
-        let new_lines = self.running_line_buffer.process(before);
-        self.scrollback.extend(new_lines.iter().map(|l| ansi_line(l)));
+        for out in self.running_line_buffer.process(before) {
+            match out {
+                Output::Line(l) => self.scrollback.push(ansi_line(&l)),
+                Output::Rewrite { back, line } => self.rewrite_line(back, ansi_line(&line)),
+            }
+        }
         if enter.is_some() {
             self.relay.active = true;
             self.relay.starting = true;
@@ -574,6 +582,17 @@ impl App {
             self.relay.app_cursor = false;
             self.relay.scan(after);
             self.relay.out.extend_from_slice(after);
+        }
+    }
+
+    /// The line `back` lines from the end of the output is now `line`.
+    fn rewrite_line(&mut self, back: usize, line: Line<'static>) {
+        let waiting = self.scrollback.len();
+        if back <= waiting {
+            self.scrollback[waiting - back] = line;
+        } else if let Some(i) = self.history.len().checked_sub(back - waiting) {
+            self.history[i] = line;
+            self.rewritten = self.rewritten.max(back - waiting);
         }
     }
 
