@@ -1379,6 +1379,8 @@ fn what_ran_can_be_compared_shared_and_watched() {
     run("cat data", "after");
     run("brash-diff", "+ after");
     run("brash-share", "written:");
+    // and its text is sent to the clipboard (OSC 52; `<svg` in base64 begins so)
+    assert!(s.wait_for("52;cp;PHN2Z", Duration::from_secs(10)), "{:?}", s.text());
     let picture = std::fs::read_dir(&s.home).unwrap().flatten().find(|e| e.file_name().to_string_lossy().ends_with(".svg")).expect("a picture");
     let svg = std::fs::read_to_string(picture.path()).unwrap();
     assert!(svg.contains(">after</text>") && svg.contains("cat data"), "{svg}");

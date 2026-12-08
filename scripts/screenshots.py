@@ -144,6 +144,7 @@ def to_svg(screen, palette, rows):
         text = "".join(line[x].data for x in range(screen.columns))
         for old, new in SUBST:
             text = text.replace(old, new)
+        text = text.replace("\u21b5", "\u23ce")  # neither font has the arrow of a joined line
         py = PAD + y * LINE_H
         x = 0
         while x < screen.columns:

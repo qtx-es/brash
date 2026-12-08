@@ -819,7 +819,14 @@ fn block_key(terminal: &mut Term, app: &mut App, k: crossterm::event::KeyEvent, 
             }
         }
         KeyCode::Char('s') if !ctrl => match app.picture_of_block(i) {
-            Ok(path) => app.show_toast(format!("written: {path}")),
+            Ok(path) => {
+                // copied here, to say both things at once
+                let name = std::path::Path::new(&path).file_name().map_or(path.clone(), |n| n.to_string_lossy().into_owned());
+                if let Some((_, picture)) = app.clipboard.take() {
+                    let done = format!("{} · written: {name}", copied(app, "the SVG"));
+                    copy_text(app, picture, &done);
+                }
+            }
             Err(e) => app.show_toast(e),
         },
         KeyCode::Char('d') if !ctrl => match app.diff_block(i) {
@@ -1888,8 +1895,8 @@ fn run_loop(
 
         app.tick_spinner();
         app.tick_watch();
-        if let Some(text) = app.clipboard.take() {
-            let done = copied(app, "Markdown");
+        if let Some((what, text)) = app.clipboard.take() {
+            let done = copied(app, what);
             copy_text(app, text, &done);
         }
         if app.quit.is_some() {

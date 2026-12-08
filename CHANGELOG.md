@@ -3,6 +3,10 @@
 `brash-update` prints the entries of the versions after yours before it offers to update.
 The headings are the version numbers (`## 0.1.5`); keep them that way.
 
+## 0.1.20
+- Saving a command as a picture (`s` on a block, `brash-share`) also copies the SVG, to paste it
+  elsewhere.
+
 ## 0.1.19
 - `brash-tour`: a walk through what brash does, with a little demonstration on each page.
 

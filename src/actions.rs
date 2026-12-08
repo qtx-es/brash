@@ -27,15 +27,18 @@ impl App {
         Ok(if changes.is_empty() { vec!["the same output both times".to_string()] } else { changes })
     }
 
-    /// Write block `i` as a picture in the directory; returns where.
-    pub(crate) fn picture_of_block(&self, i: usize) -> Result<String, String> {
+    /// Write block `i` as a picture in the directory, and ask for its text (SVG) to be copied;
+    /// returns where.
+    pub(crate) fn picture_of_block(&mut self, i: usize) -> Result<String, String> {
         let lines = self.blocks.lines(i, &self.history).ok_or("that command is no longer remembered")?;
         let at = crate::recall::now();
         let path = (0..100)
             .map(|n| std::path::Path::new(&self.cwd).join(if n == 0 { format!("brash-{at}.svg") } else { format!("brash-{at}-{n}.svg") }))
             .find(|p| !p.exists())
             .ok_or("no name left for the picture")?;
-        std::fs::write(&path, crate::share::svg(&lines)).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+        let picture = crate::share::svg(&lines);
+        std::fs::write(&path, &picture).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+        self.clipboard = Some(("the picture (SVG)", picture));
         Ok(path.to_string_lossy().to_string())
     }
 
@@ -61,7 +64,7 @@ impl App {
                 ("" | "svg", Some(i)) => self.picture_of_block(i).map(|p| vec![format!("written: {p}")]),
                 ("md" | "markdown", Some(i)) => {
                     let text = self.markdown_of_block(i).unwrap_or_default();
-                    self.clipboard = Some(text);
+                    self.clipboard = Some(("Markdown", text));
                     Ok(vec!["copied as Markdown".to_string()])
                 }
                 _ => Err("brash-share [svg|md]".to_string()),

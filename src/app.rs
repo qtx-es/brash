@@ -229,8 +229,8 @@ pub struct App {
     pub table: Option<crate::table::Table>,
     /// `brash-tour` was asked for: the main loop shows it
     pub tour: bool,
-    /// text to put in the clipboard (the main loop does it)
-    pub clipboard: Option<String>,
+    /// text to put in the clipboard, and what to call it (the main loop does it)
+    pub clipboard: Option<(&'static str, String)>,
 
     // Passthrough pending (checked in main loop after draw)
     pub pending_passthrough: Option<PendingPassthrough>,

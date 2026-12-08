@@ -7,7 +7,7 @@ Type in a bar anchored to the bottom of the terminal; command output flows from 
 the screen downwards and then into the real scrollback. It wraps the shell you already use,
 so your aliases and tools keep working.
 
-![brash in use: the bar stays at the bottom while the output scrolls, a click copies the git branch, sudo is painted red, and several themes](docs/img/demo.gif)
+![brash in use: the bar stays at the bottom while the output scrolls, a click copies the git branch, sudo is painted red, a typo is put right, a command of several lines, command blocks, the output as a table, Alt+O, the tour and several themes](docs/img/demo.gif)
 
 * **A bar you can shape**: a line above and below the place you type, plus optional rows
   above and under it, showing the user, host, directory, git state, CPU and memory, the time,
@@ -65,7 +65,8 @@ Then run:
 brash
 ```
 
-and, inside it, `brash-tour` to see what it can do.
+and, inside it, `brash-tour` to see what it can do. The [guide](GUIDE.md#3-using-brash) shows each
+thing in motion.
 
 ### Packages and crates.io
 

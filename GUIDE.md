@@ -341,6 +341,8 @@ See [section 15](#15-building-releases-and-contributing).
 New here? Type `brash-tour`: a few pages, each with a little demonstration; `←` `→` move, `Enter`
 takes the example of the page to your line (nothing runs until you press `Enter` again), `q` leaves.
 
+![brash-tour: a page for each thing brash does, with a little demonstration](docs/img/tour.gif)
+
 You type a command and press Enter. brash:
 
 1. prints the command line (`command_history`), runs the command through your shell
@@ -403,6 +405,8 @@ what the first one had. The command and the environment go between the two in a 
 can read, in `$XDG_RUNTIME_DIR` (or `/tmp`), removed on leaving. Off by default: without it each
 command starts clean. In zsh the jobs are numbered from `[2]` (the first number is taken by the
 way brash hands zsh its commands), so use the number `jobs` shows, or `%%`.
+
+![Variables and functions stay, Ctrl+Z stops a program, bg and jobs work](docs/img/jobs.gif)
 
 ### Going to a directory you use
 
@@ -544,6 +548,8 @@ still writing a name that can become one, it has no color); options, strings and
 their own, files that exist are underlined. `highlight = 0` in `[style]` turns it off. A line with
 `sudo` keeps its warning colors.
 
+![Colors as you type, what you meant after a failure, Tab and the palette](docs/img/typing.gif)
+
 ### The palette
 
 `Alt+P` or `F1` opens a list of what brash can do, with the key or command of each, and your
@@ -557,6 +563,8 @@ between the lines, `Home`, `End`, `Ctrl+K` and `Ctrl+U` work on the line of the 
 keeps its lines. `Enter` on an empty last line runs it as it is. The history keeps them whole.
 (Some terminals keep `Alt+Enter` to themselves.)
 
+![A command of several lines, kept whole in the history and edited in nano](docs/img/multiline.gif)
+
 ### The editor
 
 `Ctrl+X Ctrl+E` opens the line in your editor; what you save takes its place, and runs when you
@@ -567,6 +575,8 @@ press `Enter`. `e` on a [block](#command-blocks) opens what the command printed.
 
 `Alt+O` lists the words of what the commands printed (paths, names, hashes, numbers), the newest
 first. Type to narrow, `Enter` puts one where the cursor is.
+
+![Alt+O takes a word of the output; the output as a table, sorted and filtered](docs/img/output.gif)
 
 ### Recipes
 
@@ -609,6 +619,8 @@ a space before it is kept in neither file.
 Each command and what it printed is a block. `Ctrl+↑` chooses the last one, marked with a bar at
 its left (green if the command worked, red if it failed), and then:
 
+![Choosing a block, folding and copying it, searching the output and the history panel](docs/img/blocks.gif)
+
 | Keys | Action |
 |---|---|
 | `↑` / `↓` | the block before / after, scrolling to it |
@@ -648,7 +660,8 @@ Each works from the [block](#command-blocks) keys, or as a command on the last o
 * `brash-diff`: what changed in the output since the run before of the same command (`-` gone,
   `+` new);
 * `brash-share`: a picture of the command and its output, with its colors, written as
-  `brash-NUMBER.svg` in the current directory; `brash-share md` copies it as Markdown instead.
+  `brash-NUMBER.svg` in the current directory. The SVG text is copied too, to paste it where SVG
+  is taken (an editor, a drawing program); `brash-share md` copies Markdown instead.
   Nothing is sent anywhere. Look at it before you pass it on: the output may have secrets;
 * `brash-watch [command]`: run it (or the last one) again every time a file under the current
   directory changes. `Esc` on the empty line stops, and so does running something else. Hidden
@@ -656,6 +669,8 @@ Each works from the [block](#command-blocks) keys, or as a command on the last o
   what changes while the command is running is not seen.
 
 They need what the command printed: full-screen programs leave nothing.
+
+![brash-diff, brash-watch, recipes and z](docs/img/actions.gif)
 
 ### Searching the output
 
@@ -1821,12 +1836,13 @@ python3 scripts/screenshots.py
 The two fonts (both under the [SIL Open Font License](https://openfontlicense.org)) are
 downloaded the first time, into `scripts/fonts/`, which is not committed.
 
-The animations, `docs/img/demo.gif` and `docs/img/bars.gif`, are made the same way by
-`scripts/demo.py`, which types and moves the mouse in a real brash (it needs `pip install pillow` and `rsvg-convert` too, and
-the fonts that `screenshots.py` downloads):
+The animations (`docs/img/*.gif`) are made the same way by `scripts/demo.py`, which types and
+moves the mouse in a real brash (it needs `pip install pillow`, `rsvg-convert`, bash, git and nano,
+and the fonts that `screenshots.py` downloads):
 
 ```sh
-python3 scripts/demo.py
+python3 scripts/demo.py                     # all of them
+python3 scripts/demo.py target/release/brash blocks output   # some of them
 ```
 
 ### Layout of the code
