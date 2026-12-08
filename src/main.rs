@@ -8,6 +8,7 @@ mod builtins;
 mod cli;
 mod completion;
 mod executor;
+mod external;
 mod find;
 mod fx;
 mod gallery;

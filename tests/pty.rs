@@ -31,7 +31,7 @@ impl Session {
         let home = std::env::temp_dir().join(format!("brash-pty-{}-{}", tag, std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
         std::fs::create_dir_all(home.join("cfg/brash")).unwrap();
-        std::fs::write(home.join("cfg/brash/brash.conf"), format!("[style]\nshow_banner = 0\n{}", conf)).unwrap();
+        std::fs::write(home.join("cfg/brash/brash.conf"), format!("[style]\nshow_banner = 0\ncompletion_from = none\n{}", conf)).unwrap();
 
         // fork() from several threads at once crashes the test process on musl (SIGSEGV, seen on the
         // release builds): spawn one at a time
@@ -1216,4 +1216,37 @@ fn the_completions_keep_what_they_share_and_put_first_what_you_use() {
     // and it is now the one proposed first
     run(&[b"printf '<%s>\\n' inf\t", b" x"], "<x>");
     assert!(s.text().contains("<informe-02>"), "{:?}", s.text());
+}
+
+#[test]
+fn the_arguments_of_a_program_are_asked_to_fish_or_to_bash() {
+    use std::os::unix::fs::PermissionsExt;
+    // stand-ins for both, so that the test does not depend on what is installed
+    let bin = std::env::temp_dir().join(format!("brash-pty-args-bin-{}", std::process::id()));
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::write(bin.join("fish"), "#!/bin/sh\nprintf 'checkout\\tSwitch branches\\ncherry\\tFind commits\\n'\n").unwrap();
+    std::fs::set_permissions(bin.join("fish"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let script = bin.join("bash_completion");
+    std::fs::write(&script, "_mine() { COMPREPLY=(zz-from-bash); }\n_comp_load() { complete -F _mine \"$1\"; }\n").unwrap();
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+
+    let s = Session::start("args-fish", "command_preview = 0\ncompletion_from = auto\n", &[], &[("PATH", &path)]);
+    wait_ready(&s);
+    std::thread::sleep(Duration::from_millis(700));
+    s.clear();
+    s.send(b"printf '<%s>\\n' che\t");
+    assert!(s.wait_for("Switch branches", Duration::from_secs(10)), "{:?}", s.text());
+    s.send(b"\r");
+    assert!(s.wait_for("<checkout>", Duration::from_secs(10)), "{:?}", s.text());
+
+    let script = script.to_string_lossy().to_string();
+    let s = Session::start("args-bash", "command_preview = 0\ncompletion_from = bash\n", &[], &[("BRASH_BASH_COMPLETION", &script)]);
+    wait_ready(&s);
+    std::thread::sleep(Duration::from_millis(700));
+    s.clear();
+    s.send(b"printf '<%s>\\n' zz\t");
+    std::thread::sleep(Duration::from_millis(700));
+    s.send(b"\r");
+    assert!(s.wait_for("<zz-from-bash>", Duration::from_secs(10)), "{:?}", s.text());
+    let _ = std::fs::remove_dir_all(&bin);
 }

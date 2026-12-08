@@ -173,6 +173,24 @@ pub fn complete_with(chars: &[char], cursor: usize, cwd: &str, anywhere: bool) -
         .collect()
 }
 
+/// What `Tab` offers: the arguments of a program as `from` knows them (with what each one is),
+/// and where it knows nothing, or for the name of a command, what `complete_with` finds.
+pub fn complete_for_tab(chars: &[char], cursor: usize, cwd: &str, anywhere: bool, from: crate::external::Source) -> (Vec<String>, std::collections::HashMap<String, String>) {
+    let start = get_word_boundary(chars, cursor);
+    let word: String = chars[start..cursor].iter().collect();
+    let is_first = chars[..start].iter().all(|c| c.is_whitespace());
+    // (a word begun with a quote, or in the home directory, is a file name: brash writes those)
+    if !is_first && !word.starts_with(['"', '\'', '~']) {
+        let line: String = chars[..cursor].iter().collect();
+        let found = crate::external::ask(from, &line, &word, cwd);
+        if !found.is_empty() {
+            let notes = found.iter().filter(|c| !c.note.is_empty()).map(|c| (c.word.clone(), c.note.clone())).collect();
+            return (found.into_iter().map(|c| c.word).collect(), notes);
+        }
+    }
+    (complete_with(chars, cursor, cwd, anywhere), Default::default())
+}
+
 /// The commands brash runs itself (`cd`, `brash-update`...) that complete `word`.
 fn builtin_matches(word: &str, anywhere: bool) -> Vec<String> {
     crate::builtins::NAMES.iter().filter(|n| !word.is_empty() && fits(n, word, anywhere)).map(|n| n.to_string()).collect()
@@ -180,7 +198,7 @@ fn builtin_matches(word: &str, anywhere: bool) -> Vec<String> {
 
 /// A path written so the shell reads it back as the same path (a leading `~/` is kept: it is the
 /// shell that turns it into the home directory).
-fn escape_path(path: &str) -> String {
+pub(crate) fn escape_path(path: &str) -> String {
     let (head, rest) = match path.strip_prefix("~/") {
         Some(r) => ("~/", r),
         None => ("", path),

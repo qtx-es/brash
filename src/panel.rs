@@ -13,6 +13,8 @@ use crate::app::App;
 /// The most entries shown at once.
 const COMPLETIONS: usize = 10;
 const HISTORY: usize = 12;
+/// The most of what a completion is.
+const NOTE: usize = 48;
 
 /// The first entry to show of `n`, with room for `room` and the `selected` one in sight.
 fn first(selected: usize, n: usize, room: usize) -> usize {
@@ -100,19 +102,36 @@ fn completions(app: &App, buf: &mut Buffer) -> Option<u16> {
         true => format!(" {}/{n} ", app.completion_idx + 1),
         false => format!(" {n} "),
     };
+    // what each one is goes in a column of its own, when somebody says
+    let about = app.completions.iter().filter_map(|c| app.completion_notes.get(c)).map(|n| width(n)).max().map_or(0, |n| n.min(NOTE) + 2);
     // borders and a space at each side
-    let w = (longest + 4).max(width(&footer) + 2).min(cols as usize) as u16;
+    let w = (longest + about + 4).max(width(&footer) + 2).min(cols as usize) as u16;
     // under the word being completed, as far as it fits
     let word: String = app.input_chars.iter().take(app.completion_base).collect();
     let column = (crate::ui::prompt_width(app) + width(&word)) % cols as usize;
     let x = (column.saturating_sub(2) as u16).min(cols - w);
     let accent = Style::default().fg(crate::theme::colors().accent).add_modifier(Modifier::REVERSED | Modifier::BOLD);
+    let inner = (w as usize).saturating_sub(4);
+    // (the names first: the notes get what is left)
+    let names = longest.min(inner);
     let rows = (from..from + room)
         .map(|i| {
-            let text = cut(&app.completions[i], w.saturating_sub(4) as usize);
-            let pad = (w as usize).saturating_sub(width(&text) + 3);
-            let style = if i == app.completion_idx && app.completion_chosen { accent } else { Style::default() };
-            Line::from(Span::styled(format!(" {text}{}", " ".repeat(pad)), style))
+            let name = cut(&app.completions[i], inner);
+            let note = app.completion_notes.get(&app.completions[i]).filter(|_| inner > names + 4).map(|n| cut(n, inner - names - 2));
+            let chosen = i == app.completion_idx && app.completion_chosen;
+            let style = if chosen { accent } else { Style::default() };
+            let mut text = format!(" {name}");
+            let mut spans = Vec::new();
+            if let Some(note) = note {
+                text.push_str(&" ".repeat(names.saturating_sub(width(&name)) + 2));
+                spans.push(Span::styled(text, style));
+                text = String::new();
+                spans.push(Span::styled(note, if chosen { style } else { style.dim() }));
+            }
+            let used = spans.iter().map(Span::width).sum::<usize>() + width(&text);
+            text.push_str(&" ".repeat((w as usize).saturating_sub(used + 2)));
+            spans.push(Span::styled(text, style));
+            Line::from(spans)
         })
         .collect();
     Some(boxed(buf, x, w, rows, footer))

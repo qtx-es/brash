@@ -23,6 +23,7 @@
 //! completion_accept = " ./-_"   # which characters, written after a proposal of Tab, take it (default: all
 //!                              # but letters and numbers; none: only the arrow does)
 //! completion_anywhere = 0       # 1: Tab also finds by the middle of a name, if none begins like that
+//! completion_from = auto        # who knows the arguments of programs: auto, fish, bash or none
 //! progress = 1                  # 0: the percentage of a running command is not shown on the bar
 //! tmux_title = 1                # 0: inside tmux, leave the window's name alone
 //! tmux_mark = "◆"               # what goes before the program's name in the tmux window
@@ -207,6 +208,8 @@ pub struct Config {
     /// `[style] completion_anywhere`: if no name begins with the word, `Tab` offers those that
     /// have it inside.
     pub completion_anywhere: bool,
+    /// `[style] completion_from`: who `Tab` asks for the arguments of programs.
+    pub completion_from: crate::external::Source,
     /// `[style] tmux_title` (default 1): inside tmux, name the window after the running program.
     pub tmux_title: bool,
     /// `[style] tmux_mark` (default `◆`): what goes before that name.
@@ -292,6 +295,7 @@ impl Default for Config {
             progress: true,
             completion_accept: None,
             completion_anywhere: false,
+            completion_from: Default::default(),
             tmux_title: true,
             tmux_mark: "◆".to_string(),
             banner: None,
@@ -698,7 +702,7 @@ pub fn parse_full(text: &str) -> (Config, Vec<String>) {
                         cfg.startup_cmd = Some(value.trim().to_string());
                     }
                 }
-                "banner" | "show_banner" | "mode" | "cycle" | "shift_tab_mode" | "command_preview" | "history_panel" | "progress" | "completion_accept" | "completion_anywhere" | "tmux_title" | "tmux_mark" | "theme" | "logo_fx" | "logo_fx_ms" | "bottom_margin" | "command_history" => {
+                "banner" | "show_banner" | "mode" | "cycle" | "shift_tab_mode" | "command_preview" | "history_panel" | "progress" | "completion_accept" | "completion_anywhere" | "completion_from" | "tmux_title" | "tmux_mark" | "theme" | "logo_fx" | "logo_fx_ms" | "bottom_margin" | "command_history" => {
                     warn(format!("\"{}\" belongs in [style], not in [system]", key))
                 }
                 _ => warn(format!("unknown key \"{}\" in [system] (the keys are shell, fixed_bar, select_hint, auto_upgrade, update_notice, selection, scrollback_lines, history_file, history_size and cmd)", key)),
@@ -736,6 +740,10 @@ pub fn parse_full(text: &str) -> (Config, Vec<String>) {
             "completion_anywhere" => match parse_bool_opt(&value) {
                 Some(b) => cfg.completion_anywhere = b,
                 None => warn(format!("completion_anywhere must be 0 or 1, not \"{}\"", value)),
+            },
+            "completion_from" => match crate::external::Source::parse(&value) {
+                Some(source) => cfg.completion_from = source,
+                None => warn(format!("completion_from must be auto, fish, bash or none, not \"{}\"", value)),
             },
             "completion_accept" => {
                 cfg.completion_accept = match value.to_lowercase().as_str() {

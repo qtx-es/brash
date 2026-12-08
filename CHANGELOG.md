@@ -3,6 +3,12 @@
 `brash-update` prints the entries of the versions after yours before it offers to update.
 The headings are the version numbers (`## 0.1.5`); keep them that way.
 
+## 0.1.16
+- `Tab` completes the options and subcommands of programs (`git che`, `ls --col`, packages,
+  services...), asking fish if it is installed (the list then says what each one is), or else
+  bash-completion. Your commands still run in your shell. `completion_from` chooses: `auto`,
+  `fish`, `bash` or `none`.
+
 ## 0.1.15
 - `Tab` proposes a match on the line, underlined, with the list floating above it (the bar no longer
   moves). `Backspace` takes the whole proposal away; letters narrow the list; a space or a sign takes

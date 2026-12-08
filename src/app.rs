@@ -4,7 +4,7 @@ use std::time::Instant;
 use ratatui::text::Line;
 
 use crate::builtins::{handle_builtin, BuiltinResult};
-use crate::completion::{common_prefix, complete_with, get_word_boundary, warm_command_cache};
+use crate::completion::{common_prefix, complete_for_tab, get_word_boundary, warm_command_cache};
 use crate::executor::{needs_passthrough, spawn_command, PtyHandle};
 use crate::history::should_record;
 use crate::line_buffer::{LineBuffer, Output};
@@ -179,6 +179,10 @@ pub struct App {
     completion_common: Vec<char>,
     /// what is known of past runs, read when the list opens (to order it)
     completion_runs: Vec<crate::recall::Run>,
+    /// what each completion is, when it is known
+    pub completion_notes: std::collections::HashMap<String, String>,
+    /// the last answer, and the line it was for: writing more of a word only narrows it
+    completion_pool: Option<(String, Vec<String>)>,
     /// `Alt+/`: searching the output
     pub find: Option<crate::find::Find>,
     /// how far along the running command says it is, and the lines printed since it said so
@@ -422,6 +426,8 @@ impl App {
             completion_typed: Vec::new(),
             completion_common: Vec::new(),
             completion_runs: Vec::new(),
+            completion_notes: Default::default(),
+            completion_pool: None,
             completion_chosen: false,
             completion_live: false,
             recall: None,
@@ -723,8 +729,26 @@ impl App {
     }
 
     /// What completes the word that begins at `start`, what you use first.
-    fn matches(&self, start: usize) -> Vec<String> {
-        let mut found = complete_with(&self.input_chars, self.input_cursor, &self.cwd, self.config.completion_anywhere);
+    fn matches(&mut self, start: usize) -> Vec<String> {
+        let line: String = self.input_chars[..self.input_cursor].iter().collect();
+        let word: String = self.input_chars[start..self.input_cursor].iter().collect();
+        // more letters of the same word: no need to ask again
+        let narrowed = self.completion_pool.as_ref().and_then(|(asked, pool)| {
+            let more = line.strip_prefix(asked.as_str()).filter(|more| more.chars().all(char::is_alphanumeric))?;
+            let begun = asked.chars().count() > start && !asked.ends_with(['/', '=']);
+            let left: Vec<String> = pool.iter().filter(|c| c.starts_with(&word)).cloned().collect();
+            (begun && !more.is_empty() && !left.is_empty()).then_some(left)
+        });
+        let mut found = match narrowed {
+            Some(left) => left,
+            None => {
+                let c = &self.config;
+                let (found, notes) = complete_for_tab(&self.input_chars, self.input_cursor, &self.cwd, c.completion_anywhere, c.completion_from);
+                self.completion_notes = notes;
+                self.completion_pool = Some((line, found.clone()));
+                found
+            }
+        };
         let command = self.input_chars[..start].iter().all(|c| c.is_whitespace());
         crate::rank::order(&mut found, command, &self.cmd_history, &self.completion_runs, &self.cwd);
         found
@@ -996,6 +1020,7 @@ impl App {
             return;
         }
         let word_start = get_word_boundary(&self.input_chars, self.input_cursor);
+        self.completion_pool = None;
         self.completion_runs = self.history_store().meta().load().iter().filter_map(|l| crate::recall::Run::parse(l)).collect();
         let found = self.matches(word_start);
         let word: String = self.input_chars[word_start..self.input_cursor].iter().collect();

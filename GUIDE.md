@@ -437,6 +437,13 @@ While the list is open it follows what you write and rub out: it hides when noth
 word, comes back when something does, and is over when you go on to another word. To narrow with
 a sign, press `Backspace` first; to stick letters on a proposal (`file1` to `file12`), `→` first.
 
+**Options, subcommands and the like** (`git che` → `checkout`, `ls --col` → `--color`, branches,
+packages) are asked to **fish** if it is installed, which also says what each one is, in the list;
+otherwise to **bash-completion** (the `bash-completion` package). Only asked: your commands still
+run in your shell. Where they know nothing, brash completes file names. `completion_from` in
+`[style]` chooses: `auto` (the default), `fish`, `bash` or `none`. The faint preview after the
+cursor does not ask them.
+
 With `completion_anywhere = 1` in `[style]`, when no name begins with the word, `Tab` offers those
 that have it inside: `compose` finds `docker-compose.yml` (small letters match capitals too).
 
@@ -678,6 +685,7 @@ is `\x{kube}`), `ttl` (seconds a result is reused) and `copy` (the segments a cl
 | `tmux_title` | `1` | `0` or `1`: inside tmux, name the window after the program brash is running (`◆ emacs`, and `◆ brash` while it waits). tmux must have `automatic-rename` on, as it has by default, so a window you named keeps its name. |
 | `tmux_mark` | `◆` | What goes before that name, to tell that the window is in brash. `""` for nothing. |
 | `history_panel` | `1` | `0` or `1`: `Ctrl+R` opens the [history panel](#the-history-panel); `0` keeps the incremental search of readline. |
+| `completion_from` | `auto` | Who [`Tab`](#completing-with-tab) asks for options and subcommands: `auto` (fish if installed, else bash-completion), `fish`, `bash` or `none`. |
 | `completion_anywhere` | `0` | `0` or `1`: if no name begins with the word, [`Tab`](#completing-with-tab) offers those that have it inside. |
 | `completion_accept` | all but letters and numbers | The characters that [take a proposed completion](#completing-with-tab); `none` for none. |
 | `progress` | `1` | `0` or `1`: show on the bar the [percentage](#progress) a running command prints. |
