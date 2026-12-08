@@ -3,6 +3,21 @@
 `brash-update` prints the entries of the versions after yours before it offers to update.
 The headings are the version numbers (`## 0.1.5`); keep them that way.
 
+## 0.1.15
+- `Tab` proposes a match on the line, underlined, with the list floating above it (the bar no longer
+  moves). `Backspace` takes the whole proposal away; letters narrow the list; a space or a sign takes
+  it and goes after it (`completion_accept`). The list follows what you write.
+- The completions you use come first: those of this directory, then those used anywhere.
+- `completion_anywhere = 1`: if no name begins with the word, `Tab` finds by the middle of it.
+- `Ctrl+R` opens a history panel, searched as you type, with the result, directory, branch, time
+  and age of each command (`history_panel = 0` keeps the incremental search).
+- Command blocks: `Ctrl+↑` chooses a command to copy its output, edit it or fold it.
+- `Alt+/` searches the output.
+- `Ctrl`+click opens a file (`src/main.rs:42`) in your editor, or a web address.
+- The bar fills up with the progress a command prints (`progress = 0` turns it off).
+- New tokens: `\Y`, network traffic, and `\X{cpu}`, small graphs (also `mem`, `net` or a segment).
+- `brash --themes` to choose a theme seeing it on your bar, and `brash --import-base16`.
+
 ## 0.1.14
 - Inside tmux, the window is named after the program brash is running (`◆ emacs`, and `◆ brash`
   while it waits) instead of always `brash`. `tmux_mark` changes the diamond and `tmux_title = 0`

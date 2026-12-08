@@ -30,6 +30,8 @@ pub const OWN_OPTIONS: &[&str] = &[
     "--dump-theme",
     "--preview-theme",
     "--list-themes",
+    "--themes",
+    "--import-base16",
     "--list-prompt-tokens",
     "--list-history-tokens",
     "--list-result-tokens",

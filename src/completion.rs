@@ -117,6 +117,24 @@ pub fn common_prefix(strings: &[String]) -> String {
 }
 
 pub fn complete(chars: &[char], cursor: usize, cwd: &str) -> Vec<String> {
+    complete_with(chars, cursor, cwd, false)
+}
+
+/// Does `name` complete what is written, `part`? It begins with it, or (`anywhere`) has it inside;
+/// there small letters stand for capitals too.
+fn fits(name: &str, part: &str, anywhere: bool) -> bool {
+    if !anywhere {
+        return name.starts_with(part);
+    }
+    if part.chars().any(char::is_uppercase) {
+        name.contains(part)
+    } else {
+        name.to_lowercase().contains(part)
+    }
+}
+
+/// `anywhere` (`completion_anywhere`): if nothing begins with the word, what has it inside.
+pub fn complete_with(chars: &[char], cursor: usize, cwd: &str, anywhere: bool) -> Vec<String> {
     let input: String = chars[..cursor].iter().collect();
     let start = get_word_boundary(chars, cursor);
     let is_first = input[..input.char_indices().nth(start).map_or(input.len(), |(i, _)| i)].trim().is_empty();
@@ -126,7 +144,7 @@ pub fn complete(chars: &[char], cursor: usize, cwd: &str) -> Vec<String> {
             if !found.is_empty() {
                 // fish knows nothing of the commands brash runs itself
                 if is_first {
-                    for name in builtin_matches(&chars[start..cursor].iter().collect::<String>()) {
+                    for name in builtin_matches(&chars[start..cursor].iter().collect::<String>(), false) {
                         if !found.contains(&name) {
                             found.push(name);
                         }
@@ -140,7 +158,11 @@ pub fn complete(chars: &[char], cursor: usize, cwd: &str) -> Vec<String> {
     let raw: String = chars[start..cursor].iter().collect();
     let (word, quote) = unquote(&raw);
 
-    let found = if is_first { complete_first_token(&word, cwd) } else { complete_file_path(&word, cwd, false) };
+    let search = |anywhere| if is_first { complete_first_token(&word, cwd, anywhere) } else { complete_file_path(&word, cwd, false, anywhere) };
+    let mut found = search(false);
+    if found.is_empty() && anywhere {
+        found = search(true);
+    }
     // each candidate replaces the word as typed: quoted the way it was begun, or with backslashes
     found
         .into_iter()
@@ -151,9 +173,9 @@ pub fn complete(chars: &[char], cursor: usize, cwd: &str) -> Vec<String> {
         .collect()
 }
 
-/// The commands brash runs itself (`cd`, `brash-update`...) that begin with `word`.
-fn builtin_matches(word: &str) -> Vec<String> {
-    crate::builtins::NAMES.iter().filter(|n| !word.is_empty() && n.starts_with(word)).map(|n| n.to_string()).collect()
+/// The commands brash runs itself (`cd`, `brash-update`...) that complete `word`.
+fn builtin_matches(word: &str, anywhere: bool) -> Vec<String> {
+    crate::builtins::NAMES.iter().filter(|n| !word.is_empty() && fits(n, word, anywhere)).map(|n| n.to_string()).collect()
 }
 
 /// A path written so the shell reads it back as the same path (a leading `~/` is kept: it is the
@@ -219,9 +241,9 @@ fn parse_fish_output(out: &str) -> Vec<String> {
         .collect()
 }
 
-fn complete_first_token(word: &str, cwd: &str) -> Vec<String> {
+fn complete_first_token(word: &str, cwd: &str, anywhere: bool) -> Vec<String> {
     if word.starts_with('.') || word.starts_with('/') || word.starts_with('~') {
-        return complete_file_path(word, cwd, true);
+        return complete_file_path(word, cwd, true, anywhere);
     }
 
     let mut matches: HashSet<String> = HashSet::new();
@@ -230,7 +252,7 @@ fn complete_first_token(word: &str, cwd: &str) -> Vec<String> {
         let guard = cache().lock().unwrap_or_else(|e| e.into_inner());
         if let Some(cmds) = guard.as_ref() {
             for cmd in cmds {
-                if cmd.starts_with(word) {
+                if fits(cmd, word, anywhere) {
                     matches.insert(cmd.clone());
                 }
             }
@@ -240,7 +262,7 @@ fn complete_first_token(word: &str, cwd: &str) -> Vec<String> {
                 if let Ok(entries) = fs::read_dir(dir) {
                     for entry in entries.flatten() {
                         if let Some(name) = entry.file_name().to_str() {
-                            if name.starts_with(word) {
+                            if fits(name, word, anywhere) {
                                 if let Ok(meta) = entry.metadata() {
                                     if meta.permissions().mode() & 0o111 != 0 {
                                         matches.insert(name.to_string());
@@ -254,17 +276,17 @@ fn complete_first_token(word: &str, cwd: &str) -> Vec<String> {
         }
     }
 
-    for p in complete_file_path(word, cwd, true) {
+    for p in complete_file_path(word, cwd, true, anywhere) {
         matches.insert(p);
     }
-    matches.extend(builtin_matches(word));
+    matches.extend(builtin_matches(word, anywhere));
 
     let mut v: Vec<String> = matches.into_iter().collect();
     v.sort();
     v
 }
 
-fn complete_file_path(word: &str, cwd: &str, executable_only: bool) -> Vec<String> {
+fn complete_file_path(word: &str, cwd: &str, executable_only: bool, anywhere: bool) -> Vec<String> {
     let home = dirs::home_dir().map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
 
     // what is typed up to the last `/` stays as it is in what is offered (`~/`, `./`, `../`)
@@ -299,7 +321,7 @@ fn complete_file_path(word: &str, cwd: &str, executable_only: bool) -> Vec<Strin
         let name = entry.file_name();
         let name_s = name.to_string_lossy();
 
-        if !name_s.starts_with(base_part) {
+        if !fits(&name_s, base_part, anywhere) {
             continue;
         }
         // hidden files are offered only to whoever started typing a dot
@@ -318,6 +340,30 @@ fn complete_file_path(word: &str, cwd: &str, executable_only: bool) -> Vec<Strin
 
     matches.sort();
     matches
+}
+
+#[cfg(test)]
+mod anywhere_tests {
+    use super::*;
+
+    #[test]
+    fn the_middle_of_a_name_only_when_nothing_begins_like_that() {
+        let d = std::env::temp_dir().join(format!("brash-anywhere-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        for name in ["docker-Compose.yml", "composer.json", "my-comp", ".hidden-comp"] {
+            std::fs::write(d.join(name), "").unwrap();
+        }
+        let of = |line: &str, anywhere| {
+            let chars: Vec<char> = line.chars().collect();
+            complete_with(&chars, chars.len(), &d.to_string_lossy(), anywhere)
+        };
+        assert_eq!(of("ls comp", true), ["composer.json"]);
+        assert_eq!(of("ls ompose", false), Vec::<String>::new());
+        assert_eq!(of("ls ompose", true), ["composer.json", "docker-Compose.yml"]);
+        assert_eq!(of("ls Compose", true), ["docker-Compose.yml"]);
+        assert_eq!(of("ls -comp", true), ["docker-Compose.yml", "my-comp"]);
+        let _ = std::fs::remove_dir_all(&d);
+    }
 }
 
 #[cfg(test)]

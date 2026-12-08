@@ -273,21 +273,33 @@ pub fn format_rate(bytes: u64) -> String {
 
 /// `↓1.2M ↑30K`: bytes per second received and sent between two samples `elapsed` apart.
 pub fn net_rates(before: (u64, u64), after: (u64, u64), elapsed: Duration) -> Option<String> {
+    let (down, up) = per_second(before, after, elapsed)?;
+    Some(format!("↓{} ↑{}", format_rate(down), format_rate(up)))
+}
+
+fn per_second(before: (u64, u64), after: (u64, u64), elapsed: Duration) -> Option<(u64, u64)> {
     let secs = elapsed.as_secs_f64();
     if secs <= 0.0 {
         return None;
     }
     // (counters that went backwards: another interface, or it was restarted)
-    let rate = |a: u64, b: u64| Some(format_rate((b.checked_sub(a)? as f64 / secs).round() as u64));
-    Some(format!("↓{} ↑{}", rate(before.0, after.0)?, rate(before.1, after.1)?))
+    let rate = |a: u64, b: u64| Some((b.checked_sub(a)? as f64 / secs).round() as u64);
+    Some((rate(before.0, after.0)?, rate(before.1, after.1)?))
 }
 
 struct NetState {
     prev: Option<(Option<String>, (u64, u64), Instant)>,
     text: String,
+    rates: Option<(u64, u64)>,
 }
 
-static NET: Mutex<NetState> = Mutex::new(NetState { prev: None, text: String::new() });
+static NET: Mutex<NetState> = Mutex::new(NetState { prev: None, text: String::new(), rates: None });
+
+/// Bytes per second received and sent, as last measured by `net_usage`.
+pub fn net_bytes() -> Option<(u64, u64)> {
+    net_usage();
+    NET.lock().unwrap_or_else(|e| e.into_inner()).rates
+}
 
 /// The traffic of the network since the last time (a sample is taken at most once a second).
 /// Like `cpu_usage`, empty for about a second at first, and where there is no `/proc`.
@@ -303,9 +315,14 @@ pub fn net_usage() -> String {
         Some((was, before, at)) if was == interface => {
             if let Some(text) = net_rates(before, now, at.elapsed()) {
                 st.text = text;
+                st.rates = per_second(before, now, at.elapsed());
             }
         }
-        Some(_) => st.text.clear(), // another interface: its counters say nothing yet
+        // another interface: its counters say nothing yet
+        Some(_) => {
+            st.text.clear();
+            st.rates = None;
+        }
         None => {
             // measure without waiting for the next redraw
             if !cfg!(test) {

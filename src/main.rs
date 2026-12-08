@@ -8,17 +8,23 @@ mod builtins;
 mod cli;
 mod completion;
 mod executor;
+mod find;
 mod fx;
+mod gallery;
 mod git;
 mod history;
 mod line_buffer;
+mod links;
 mod net;
 mod panel;
+mod progress;
+mod rank;
 mod prompt;
 mod recall;
 mod safe_backend;
 mod selection;
 mod segments;
+mod spark;
 mod sysinfo;
 mod theme;
 mod tmux;
@@ -338,6 +344,8 @@ fn view_signature(app: &App) -> u64 {
     }
     app.completions.hash(&mut h);
     app.completion_idx.hash(&mut h);
+    app.completion_chosen.hash(&mut h);
+    app.progress.hash(&mut h);
     app.bar_prompt().hash(&mut h); // changes when \t etc. tick over
     app.bar_titles().hash(&mut h);
     app.bar_around().hash(&mut h);
@@ -467,6 +475,14 @@ fn region(app: &App, cols: u16, avail: u16, offset: usize) -> Region {
                 mark_row(&mut buf, y, color);
             }
         }
+        if let Some(find) = &app.find {
+            let current = find_rows(app, cols);
+            let color = crate::theme::colors().warn;
+            for y in 0..avail {
+                let here = current.as_ref().is_some_and(|r| usize::try_from(top_end - y as i64).is_ok_and(|row| r.contains(&row)));
+                find.mark(&mut buf, y, here.then_some(color));
+            }
+        }
         covered = panel::draw(app, &mut buf);
         if offset > 0 {
             // where we are, in the corner where it gets in the way least
@@ -536,7 +552,7 @@ fn scroll_output(terminal: &mut Term, app: &mut App, delta: i64) -> io::Result<(
 /// full-screen program needs).
 fn snap_to_live(terminal: &mut Term, app: &mut App) -> io::Result<()> {
     // (what was selected goes with it: typing, or a new command, is the end of that)
-    let had_selection = app.selection.take().is_some() | app.blocks.selected.take().is_some();
+    let had_selection = app.selection.take().is_some() | app.blocks.selected.take().is_some() | app.find.take().is_some();
     app.selecting = false;
     app.drag_at = None;
     if app.scroll_off > 0 || had_selection {
@@ -550,11 +566,11 @@ fn snap_to_live(terminal: &mut Term, app: &mut App) -> io::Result<()> {
 /// What the floating panel shows now: when it changes, the screen is painted again.
 fn panel_signature(app: &App) -> Option<u64> {
     use std::hash::{Hash, Hasher};
-    if app.is_running() || (app.recall.is_none() && app.completions.len() < 2) {
+    if app.is_running() || (app.recall.is_none() && app.completions.is_empty()) {
         return None;
     }
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    (&app.completions, app.completion_idx, &app.input_chars, app.term_cols).hash(&mut h);
+    (&app.completions, app.completion_idx, app.completion_chosen, &app.input_chars, app.term_cols).hash(&mut h);
     if let Some(p) = &app.recall {
         (&p.query, p.selected, p.matches.len(), p.scope.name()).hash(&mut h);
     }
@@ -680,6 +696,114 @@ fn block_key(terminal: &mut Term, app: &mut App, k: crossterm::event::KeyEvent, 
     Ok(true)
 }
 
+/// The rows, counted up from the last of the output, of the line the search is at.
+fn find_rows(app: &App, cols: u16) -> Option<std::ops::Range<usize>> {
+    let i = app.find.as_ref()?.line()?;
+    let line = app.history.get(i)?;
+    let below: usize = app.history[i + 1..].iter().map(|l| line_rows(l, cols)).sum();
+    Some(below..below + line_rows(line, cols))
+}
+
+/// The screen with the line the search is at in sight.
+fn show_find(terminal: &mut Term, app: &mut App) -> io::Result<()> {
+    let (cols, avail) = (terminal.size()?.width.max(1), terminal.get_frame().area().y);
+    let want = match find_rows(app, cols) {
+        // already in sight: the screen stays still
+        Some(rows) if rows.start >= app.scroll_off && rows.end <= app.scroll_off + avail as usize => app.scroll_off,
+        Some(rows) => rows.start.saturating_sub(avail as usize / 2),
+        None => 0,
+    };
+    app.painted = None;
+    app.scroll_off = draw_region(terminal, app, want)?;
+    Ok(())
+}
+
+/// Look for what is written now.
+fn find_again(terminal: &mut Term, app: &mut App, change: impl FnOnce(&mut String)) -> io::Result<()> {
+    if let Some(find) = app.find.as_mut() {
+        change(&mut find.query);
+        find.search(&app.history);
+    }
+    show_find(terminal, app)
+}
+
+/// `Alt+/` (or `/` in block mode) and, once searching, its keys. False if the key is not for the
+/// search (and then it is over).
+fn find_key(terminal: &mut Term, app: &mut App, k: crossterm::event::KeyEvent, fill_row: &mut Option<u16>) -> io::Result<bool> {
+    use crossterm::event::{KeyCode, KeyModifiers};
+    if app.is_running() {
+        return Ok(false);
+    }
+    let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
+    let alt = k.modifiers.contains(KeyModifiers::ALT);
+    let opens = k.code == KeyCode::Char('/') && !ctrl && (alt || app.blocks.selected.is_some());
+    if app.find.is_none() {
+        if !opens || (app.blocks.selected.is_none() && app.search_view().is_some()) {
+            return Ok(false);
+        }
+        if !app.config.fixed_bar {
+            app.show_toast("Searching the output needs fixed_bar = 1");
+            return Ok(true);
+        }
+        snap_to_live(terminal, app)?;
+        close_panel(terminal, app)?;
+        flush_scrollback(terminal, app, fill_row)?;
+        app.find = Some(find::Find::default());
+        return Ok(true);
+    }
+    match k.code {
+        KeyCode::Esc => snap_to_live(terminal, app)?,
+        KeyCode::Char('c' | 'g') if ctrl => snap_to_live(terminal, app)?,
+        KeyCode::Up | KeyCode::Enter | KeyCode::Down => {
+            if let Some(find) = app.find.as_mut() {
+                find.step(k.code != KeyCode::Down);
+            }
+            show_find(terminal, app)?;
+        }
+        KeyCode::Char('/') if alt => {
+            if let Some(find) = app.find.as_mut() {
+                find.step(true);
+            }
+            show_find(terminal, app)?;
+        }
+        KeyCode::Char(c) if !ctrl && !alt => find_again(terminal, app, |q| q.push(c))?,
+        KeyCode::Backspace => find_again(terminal, app, |q| {
+            q.pop();
+        })?,
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+/// `Ctrl`+click on the output: a file is opened in the editor, a web address in the browser (or
+/// copied, where there is none).
+fn open_link(terminal: &mut Term, app: &mut App, col: u16, row: u16) -> io::Result<()> {
+    let (cols, avail) = (terminal.size()?.width.max(1), terminal.get_frame().area().y);
+    let reg = region(app, cols, avail, app.scroll_off);
+    let rows: Vec<_> = (0..avail).map(|y| selection::buffer_row(&reg.buf, y)).collect();
+    match links::word_at(&rows, row as usize, col as usize).and_then(|w| links::read(&w, &app.cwd)) {
+        Some(links::Link::Url(url)) => {
+            if links::can_open() && links::open(&url) {
+                app.show_toast(format!("Opening {url}"));
+            } else {
+                let done = copied(app, "the address");
+                copy_text(app, url, &done);
+            }
+        }
+        Some(links::Link::File { .. }) if app.is_running() => app.show_toast("A command is running: open it when it ends"),
+        Some(links::Link::File { path, line, column }) => {
+            let editor = ["VISUAL", "EDITOR"].iter().find_map(|v| std::env::var(v).ok().filter(|e| !e.trim().is_empty()));
+            let command = links::editor_command(editor.as_deref().unwrap_or("vi"), &path, line, column);
+            snap_to_live(terminal, app)?;
+            close_panel(terminal, app)?;
+            // (what is written on the line stays there)
+            app.run_command(command);
+        }
+        None => app.show_toast("No file or web address there"),
+    }
+    Ok(())
+}
+
 /// What to say after copying `what` (a terminal that does not take copies cannot be told apart).
 fn copied(app: &App, what: &str) -> String {
     if app.own_selection {
@@ -725,6 +849,9 @@ fn handle_mouse(terminal: &mut Term, app: &mut App, m: crossterm::event::MouseEv
                 let what = text.clone();
                 copy_text(app, text, &format!("Copied {what}"));
             }
+        }
+        MouseEventKind::Down(MouseButton::Left) if m.row < avail && m.modifiers.contains(crossterm::event::KeyModifiers::CONTROL) => {
+            open_link(terminal, app, m.column, m.row)?;
         }
         MouseEventKind::Down(MouseButton::Left) if m.row < avail => {
             // the mouse takes over: block mode ends where it is
@@ -983,6 +1110,9 @@ Options:
   --list-themes          the color themes (built-in and your .theme files)
   --preview-theme NAME   what theme NAME looks like, in its colors (\"all\": every theme)
   --dump-theme NAME      a complete .theme file with the colors of theme NAME
+  --themes               choose a theme, seeing each one on your bar
+  --import-base16 FILE [NAME]
+                         make a theme of a base16 scheme (a .yaml file)
   --list-prompt-tokens   the tokens for prompts, and the key of each one's color
   --list-history-tokens  the tokens for command_history and command_result (the lines printed when a
                          command runs and when it ends; --list-result-tokens is the same)
@@ -1053,6 +1183,35 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             println!("{}", n);
         }
         return Ok(());
+    }
+    {
+        let args: Vec<String> = std::env::args().collect();
+        if let Some(i) = args.iter().position(|a| a == "--import-base16") {
+            let Some(file) = args.get(i + 1) else {
+                eprintln!("brash: --import-base16 needs the file of a scheme");
+                std::process::exit(2);
+            };
+            match gallery::import(file, args.get(i + 2).map(String::as_str)) {
+                Ok(said) => println!("{said}"),
+                Err(why) => {
+                    eprintln!("brash: {why}");
+                    std::process::exit(1);
+                }
+            }
+            return Ok(());
+        }
+        if args.iter().any(|a| a == "--themes") {
+            if !cli::is_tty(0) || !cli::is_tty(1) {
+                eprintln!("brash: --themes needs a terminal (see: brash --list-themes)");
+                std::process::exit(2);
+            }
+            std::env::set_var("BRASH_NO_UPGRADE", "1"); // only looking
+            let (cols, rows) = crossterm::terminal::size()?;
+            let (tx, _rx) = mpsc::sync_channel::<BrashEvent>(PTY_QUEUE);
+            let mut app = App::new(cols, rows, tx);
+            println!("{}", gallery::run(&mut app)?);
+            return Ok(());
+        }
     }
     // --preview-theme NAME|all: what a theme looks like, painted with its colors
     {
@@ -1231,6 +1390,8 @@ fn run_loop(
     let mut relay_top: u16 = 0; // where the bar was when a full-screen program took over
     let mut relay_resized = false;
     let mut title = tmux::Title::new(app.config.tmux_title, &app.config.tmux_mark);
+    let shows_progress = progress::terminal_shows_it(&|k| std::env::var(k).ok());
+    let mut sent_progress: Option<u8> = None;
     // (debug builds only) lets the tests see what happens when brash fails
     if cfg!(debug_assertions) && std::env::var_os("BRASH_TEST_PANIC").is_some() {
         panic!("BRASH_TEST_PANIC");
@@ -1271,6 +1432,14 @@ fn run_loop(
         }
 
         title.show(app.is_running().then_some(app.running_command.as_str()));
+        // the terminals that can, show the progress on their tab or icon too
+        let progress = app.progress.filter(|_| shows_progress && app.is_running() && !app.relay.active);
+        if progress != sent_progress {
+            sent_progress = progress;
+            let mut out = io::stdout();
+            out.write_all(progress::sequence(progress).as_bytes())?;
+            out.flush()?;
+        }
 
         // While a full-screen program owns the terminal we draw nothing ourselves.
         // repaint once the window stopped changing size (dragging sends a burst of events)
@@ -1322,7 +1491,7 @@ fn run_loop(
                 snap_to_live(terminal, app)?;
             }
             // while the output is scrolled back, what is new waits (the screen would jump)
-            let scrolled = app.scroll_off > 0 || app.blocks.selected.is_some();
+            let scrolled = app.scroll_off > 0 || app.blocks.selected.is_some() || app.find.is_some();
             let had_output = !scrolled && (!app.scrollback.is_empty() || app.rewritten > 0 || app.pending_clear);
             if !scrolled {
                 flush_scrollback(terminal, app, &mut fill_row)?;
@@ -1485,13 +1654,16 @@ fn run_loop(
                         scroll_output(terminal, app, if k.code == KeyCode::PageUp { page } else { -page })?;
                         continue;
                     }
-                    if block_key(terminal, app, k, &mut fill_row)? {
+                    if find_key(terminal, app, k, &mut fill_row)? || block_key(terminal, app, k, &mut fill_row)? {
                         continue;
                     }
                     snap_to_live(terminal, app)?;
                     if app.handle_key(k) {
                         app.quit = Some(0); // Ctrl+D on an empty line
                     }
+                }
+                Event::Paste(text) if app.find.is_some() => {
+                    find_again(terminal, app, |q| q.extend(text.chars().filter(|c| !c.is_control())))?;
                 }
                 Event::Paste(text) => {
                     snap_to_live(terminal, app)?;
@@ -1503,6 +1675,7 @@ fn run_loop(
                 Event::Resize(new_cols, new_rows) => {
                     app.scroll_off = 0; // the repaint below shows the end
                     app.blocks.selected = None;
+                    app.find = None;
                     app.dismiss_completions();
                     app.close_recall(None);
                     (app.panel_sig, app.panel_top) = (None, None);

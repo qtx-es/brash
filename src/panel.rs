@@ -88,14 +88,18 @@ fn boxed(buf: &mut Buffer, x: u16, w: u16, rows: Vec<Line<'static>>, footer: Str
 
 fn completions(app: &App, buf: &mut Buffer) -> Option<u16> {
     let (cols, avail) = (buf.area.width, buf.area.height);
-    if app.completions.len() < 2 || avail < 3 || cols < 8 {
+    if !app.list_shown() || avail < 3 || cols < 8 {
         return None;
     }
     let n = app.completions.len();
     let room = COMPLETIONS.min(avail as usize - 2).min(n);
     let from = first(app.completion_idx, n, room);
     let longest = app.completions.iter().map(|c| width(c)).max().unwrap_or(0);
-    let footer = format!(" {}/{n} ", app.completion_idx + 1);
+    // (none is marked while the list only follows what is written)
+    let footer = match app.completion_chosen {
+        true => format!(" {}/{n} ", app.completion_idx + 1),
+        false => format!(" {n} "),
+    };
     // borders and a space at each side
     let w = (longest + 4).max(width(&footer) + 2).min(cols as usize) as u16;
     // under the word being completed, as far as it fits
@@ -107,7 +111,7 @@ fn completions(app: &App, buf: &mut Buffer) -> Option<u16> {
         .map(|i| {
             let text = cut(&app.completions[i], w.saturating_sub(4) as usize);
             let pad = (w as usize).saturating_sub(width(&text) + 3);
-            let style = if i == app.completion_idx { accent } else { Style::default() };
+            let style = if i == app.completion_idx && app.completion_chosen { accent } else { Style::default() };
             Line::from(Span::styled(format!(" {text}{}", " ".repeat(pad)), style))
         })
         .collect();

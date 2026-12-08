@@ -424,7 +424,15 @@ pub fn input_line(app: &App, with_preview: bool) -> Line<'static> {
     } else {
         typed
     };
-    spans.push(Span::styled(before, typed));
+    // what Tab proposes is underlined in the accent color: it is not yours yet
+    match app.proposal_start().filter(|&s| s < cursor && app.search_view().is_none() && !app.exiting) {
+        Some(start) => {
+            spans.push(Span::styled(chars[..start].iter().collect::<String>(), typed));
+            let proposed = typed.fg(crate::theme::colors().accent).add_modifier(Modifier::UNDERLINED);
+            spans.push(Span::styled(chars[start..cursor].iter().collect::<String>(), proposed));
+        }
+        None => spans.push(Span::styled(before, typed)),
+    }
     // the faint rest of the command: it starts under the cursor, which sits on its first letter
     let rest: Vec<char> = if with_preview && !app.exiting && cursor == chars.len() {
         app.preview_text().chars().collect()
@@ -540,6 +548,20 @@ pub fn render(frame: &mut Frame, app: &App) {
     render_bar(frame, app, bar);
 }
 
+/// The bar's upper line fills up as the running command advances.
+fn draw_progress(frame: &mut Frame, app: &App, area: Rect) {
+    let Some(p) = app.progress.filter(|_| app.is_running()) else { return };
+    if !app.config.mode.lines().0 || area.height < 2 {
+        return;
+    }
+    let color = crate::theme::colors().success;
+    for x in area.x..area.x + (u32::from(area.width) * u32::from(p) / 100) as u16 {
+        let cell = &mut frame.buffer_mut()[(x, area.y)];
+        cell.set_symbol("━");
+        cell.set_fg(color);
+    }
+}
+
 /// bar_top_* / bar_bottom_*: draw the prompts over the bar's border lines. Plain spaces
 /// are transparent (the border line stays visible); U+00A0 (`\\_`) is a real space.
 fn draw_titles(frame: &mut Frame, app: &App, area: Rect) {
@@ -608,6 +630,7 @@ fn draw_prompts(frame: &mut Frame, app: &App, area: Rect, items: &[(Option<crate
 
 fn render_bar(frame: &mut Frame, app: &App, area: Rect) {
     render_bar_body(frame, app, area);
+    draw_progress(frame, app, area);
     draw_titles(frame, app, area);
 }
 
@@ -695,6 +718,9 @@ fn render_bar_body(frame: &mut Frame, app: &App, area: Rect) {
         spans.push(Span::styled(app.spinner_char().to_string(), Style::default().fg(th.warn)));
         spans.push(Span::raw(" "));
         spans.push(Span::styled(app.running_command.clone(), Style::default().dim()));
+        if let Some(p) = app.progress {
+            spans.push(Span::styled(format!(" {p}%"), Style::default().fg(th.success)));
+        }
         frame.render_widget(
             Paragraph::new(Line::from(spans)).block(border),
             area,

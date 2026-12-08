@@ -1091,3 +1091,129 @@ fn nothing_is_left_empty_under_the_bar_unless_bottom_margin_says_so() {
     assert_eq!(row_of("", "margin0"), 30, "the under row is the last row of the screen");
     assert_eq!(row_of("bottom_margin = 2\n", "margin2"), 28);
 }
+
+#[test]
+fn the_output_is_searched_and_its_links_are_clicked() {
+    // (as over ssh: an address is copied, not opened in a browser, on macOS too)
+    let s = Session::start("find", "", &[], &[("SSH_CONNECTION", "test")]);
+    wait_ready(&s);
+    std::thread::sleep(Duration::from_millis(700));
+    s.send(b"printf 'nee%s\\n' dle dle; echo http://x.org/hi\r");
+    assert!(s.wait_for("needle", Duration::from_secs(10)), "{:?}", s.text());
+    std::thread::sleep(Duration::from_millis(700));
+    s.send(b"\x1b/");
+    std::thread::sleep(Duration::from_millis(300));
+    s.clear();
+    // (pasted in one go: written key by key, only the digits that change are sent again)
+    s.send(b"\x1b[200~needle\x1b[201~");
+    assert!(s.wait_for("1/2", Duration::from_secs(10)), "{:?}", s.text());
+    s.send(b"\x1b");
+    std::thread::sleep(Duration::from_millis(500));
+    // Ctrl+click: with no desktop the address is copied (OSC 52). Its row is not known: try them
+    s.clear();
+    for row in 1..15 {
+        s.send(format!("\x1b[<16;3;{row}M\x1b[<16;3;{row}m").as_bytes());
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(s.wait_for("]52;cp;aHR0cDovL3gub3JnL2hp", Duration::from_secs(10)), "{:?}", s.text());
+}
+
+#[test]
+fn the_bar_fills_up_with_the_progress_of_the_command() {
+    let s = Session::start("progress", "", &[], &[]);
+    wait_ready(&s);
+    std::thread::sleep(Duration::from_millis(700));
+    s.clear();
+    s.send(b"printf '\\rwork 45%%'; sleep 2; echo\r");
+    assert!(s.wait_for("━━━━━━━━", Duration::from_secs(10)), "{:?}", s.text());
+}
+
+#[test]
+fn the_list_of_completions_follows_what_is_written_and_rubbed_out() {
+    let s = Session::start("follow", "command_preview = 0\n", &[], &[]);
+    wait_ready(&s);
+    for name in ["zz-first", "zz-second", "zz-sx"] {
+        std::fs::write(s.home.join(name), "").unwrap();
+    }
+    std::thread::sleep(Duration::from_millis(700));
+    s.clear();
+    s.send(b"echo got zz-\t");
+    assert!(s.wait_for("1/3", Duration::from_secs(10)), "{:?}", s.text());
+    // one Backspace takes the whole proposal away (back to `zz-`), then `zz-s`: two are left, and
+    // Tab takes the first of them
+    s.send(b"\x7fs");
+    std::thread::sleep(Duration::from_millis(300));
+    s.clear();
+    s.send(b"\t");
+    assert!(s.wait_for("1/2", Duration::from_secs(10)), "{:?}", s.text());
+    s.send(b"\r");
+    assert!(s.wait_for("got zz-second", Duration::from_secs(10)), "{:?}", s.text());
+}
+
+#[test]
+fn a_theme_is_chosen_in_the_gallery() {
+    let s = Session::start("themes", "", &["--themes"], &[]);
+    assert!(s.wait_for("filter:", Duration::from_secs(10)), "{:?}", s.text());
+    s.send(b"dracu");
+    std::thread::sleep(Duration::from_millis(500));
+    s.send(b"\r");
+    assert!(s.wait_for("written in", Duration::from_secs(10)), "{:?}", s.text());
+    let conf = std::fs::read_to_string(s.home.join("cfg/brash/brash.conf")).unwrap();
+    assert!(conf.contains("theme = \"dracula\"") && conf.contains("show_banner = 0"), "{conf}");
+}
+
+#[test]
+fn a_proposed_completion_is_not_yours_until_you_take_it() {
+    let s = Session::start("propose", "command_preview = 0\n", &[], &[]);
+    wait_ready(&s);
+    for name in ["qq-conf", "qq-cors", "uni-only"] {
+        std::fs::write(s.home.join(name), "").unwrap();
+    }
+    std::thread::sleep(Duration::from_millis(700));
+    let run = |keys: &[&[u8]], want: &str| {
+        s.clear();
+        for k in keys {
+            s.send(k);
+            std::thread::sleep(Duration::from_millis(250));
+        }
+        s.send(b"\r");
+        assert!(s.wait_for(want, Duration::from_secs(10)), "{want}: {:?}", s.text());
+        std::thread::sleep(Duration::from_millis(700));
+    };
+    // (printed between brackets: the line with the command does not have it like that)
+    // a sign takes the proposal and goes after it
+    run(&[b"printf '<%s>\\n' q\t", b".bak"], "<qq-conf.bak>");
+    // Backspace takes the proposal away whole (what both share stays), also when there was only one
+    run(&[b"printf '<%s>\\n' q\t", b"\x7f"], "<qq-co>");
+    run(&[b"printf '<%s>\\n' uni\t", b"\x7f"], "<uni>");
+    // a letter goes in place of the proposal
+    run(&[b"printf '<%s>\\n' q\t", b"z"], "<qq-coz>");
+}
+
+#[test]
+fn the_completions_keep_what_they_share_and_put_first_what_you_use() {
+    let s = Session::start("ranked", "command_preview = 0\ncompletion_anywhere = 1\n", &[], &[]);
+    wait_ready(&s);
+    for name in ["informe-01", "informe-02"] {
+        std::fs::write(s.home.join(name), "").unwrap();
+    }
+    std::thread::sleep(Duration::from_millis(700));
+    let run = |keys: &[&[u8]], want: &str| {
+        s.clear();
+        for k in keys {
+            s.send(k);
+            std::thread::sleep(Duration::from_millis(250));
+        }
+        s.send(b"\r");
+        assert!(s.wait_for(want, Duration::from_secs(10)), "{want}: {:?}", s.text());
+        std::thread::sleep(Duration::from_millis(700));
+    };
+    // one Backspace leaves what both share, a second one what was written
+    run(&[b"printf '<%s>\\n' inf\t", b"\x7f"], "<informe-0>");
+    run(&[b"printf '<%s>\\n' inf\t", b"\x7f", b"\x7f"], "<inf>");
+    // by the middle of the name
+    run(&[b"printf '<%s>\\n' rme-02\t"], "<informe-02>");
+    // and it is now the one proposed first
+    run(&[b"printf '<%s>\\n' inf\t", b" x"], "<x>");
+    assert!(s.text().contains("<informe-02>"), "{:?}", s.text());
+}

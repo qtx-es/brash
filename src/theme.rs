@@ -8,7 +8,7 @@
 
 use ratatui::style::Color;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{RwLock};
 
 use crate::prompt::GitState;
 
@@ -246,6 +246,7 @@ pub const KEYS: &[(&str, &str, &str)] = &[
     ("prompt", "cpus", "\\Q  how many processors the machine has (follows uptime)"),
     ("prompt", "cpu", "\\P  how busy the processors are, `12%` (follows warn)"),
     ("prompt", "net", "\\Y  network traffic per second, `↓1.2M ↑30K` (follows ip)"),
+    ("prompt", "graph", "\\X  the small graphs, `▁▂▅▇` (follows cpu)"),
     ("prompt", "result_ok", "\\K  the check mark ✓ in the line printed when a command ends (follows success)"),
     ("prompt", "result_fail", "\\K  the \"✗ exit N\" of a command that failed, in that line (follows error)"),
     ("prompt", "result_time", "\\R  how long the command took, in that line (\"none\": dim)"),
@@ -264,7 +265,7 @@ pub const KEYS: &[(&str, &str, &str)] = &[
 /// Keys that have their own color only if you set one: otherwise they follow the color of
 /// their group (the second field; "" = no color, the terminal's own). In a theme file
 /// `"none"` or `"inherit"` goes back to that.
-pub const EXT_KEYS: [(&str, &str); 43] = [
+pub const EXT_KEYS: [(&str, &str); 44] = [
     ("host_full", "host"),
     ("version_full", "version"),
     ("history", "number"),
@@ -304,6 +305,7 @@ pub const EXT_KEYS: [(&str, &str); 43] = [
     ("cpus", "uptime"),
     ("cpu", "warn"),
     ("net", "ip"),
+    ("graph", "cpu"),
     ("input", "text"),
     ("preview", "line"),
     ("sudo", ""),
@@ -812,11 +814,11 @@ fn shades_from(accent: u32, true_color: bool) -> Shades {
     }
 }
 
-static LOGO: OnceLock<Option<u32>> = OnceLock::new();
+static LOGO: RwLock<Option<u32>> = RwLock::new(None);
 
 /// Shades for the built-in logo; `None` with no theme (the logo keeps its own colors).
 pub fn logo_shades() -> Option<Shades> {
-    LOGO.get().copied().flatten().map(|a| shades_from(a, truecolor()))
+    LOGO.read().unwrap_or_else(|e| e.into_inner()).map(|a| shades_from(a, truecolor()))
 }
 
 // ── theme files ─────────────────────────────────────────────────────────────
@@ -930,12 +932,33 @@ fn load_def(name: &str, dir: Option<&Path>, depth: u8, warnings: &mut Vec<String
     builtin_def(name).map(|d| (d, !matches!(normalize(name).as_str(), "terminal" | "ansi")))
 }
 
-static CURRENT: OnceLock<Colors> = OnceLock::new();
+static CURRENT: RwLock<Option<Colors>> = RwLock::new(None);
 
 /// Select the theme. Returns warnings (unknown theme, bad lines in a theme file); the
 /// default theme's colors are used for whatever could not be loaded.
 /// `overrides` are the colors written in `brash.conf` (line, key, value): they win over the theme.
 pub fn init(name: Option<&str>, overrides: &[(usize, String, String)]) -> Vec<String> {
+    // the first time counts
+    let chosen = CURRENT.read().unwrap_or_else(|e| e.into_inner()).is_some();
+    let (def, themed, warnings) = prepare(name, overrides);
+    if !chosen {
+        set(&def, themed);
+    }
+    warnings
+}
+
+/// Change to theme `name` (for `brash --themes`, which shows one after another).
+pub fn use_theme(name: &str, overrides: &[(usize, String, String)]) {
+    let (def, themed, _) = prepare(Some(name), overrides);
+    set(&def, themed);
+}
+
+fn set(def: &Def, themed: bool) {
+    *LOGO.write().unwrap_or_else(|e| e.into_inner()) = themed.then(|| spec_rgb(def.logo));
+    *CURRENT.write().unwrap_or_else(|e| e.into_inner()) = Some(resolve(def, truecolor()));
+}
+
+fn prepare(name: Option<&str>, overrides: &[(usize, String, String)]) -> (Def, bool, Vec<String>) {
     let dir = crate::config::config_dir();
     let mut warnings = Vec::new();
     let name = name.map(str::trim).filter(|n| !n.is_empty());
@@ -961,14 +984,20 @@ pub fn init(name: Option<&str>, overrides: &[(usize, String, String)]) -> Vec<St
             }
         }
     }
-    let _ = LOGO.set(if themed { Some(spec_rgb(def.logo)) } else { None });
-    let _ = CURRENT.set(resolve(&def, truecolor()));
-    warnings
+    (def, themed, warnings)
 }
 
 /// The active colors (the default theme if `init` was never called).
 pub fn colors() -> Colors {
-    *CURRENT.get_or_init(|| resolve(&default_def(), false))
+    if let Some(c) = *CURRENT.read().unwrap_or_else(|e| e.into_inner()) {
+        return c;
+    }
+    *CURRENT.write().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(|| resolve(&default_def(), false))
+}
+
+/// A theme file made from eight colors: accent, path, branch, success, error, warn, muted, text.
+pub fn file_from_palette(palette: &[u32; 8], from: &str) -> String {
+    render_file(&def_from_palette(palette), from)
 }
 
 /// Names for `--list-themes`: built-in themes, then the user's `.theme` files.
@@ -1139,6 +1168,7 @@ const SAMPLES: &[(&str, crate::prompt::Role, &str)] = {
         ("cpus", Cpus, "8"),
         ("cpu", CpuUsage, "12%"),
         ("net", Net, "↓1.2M ↑30K"),
+        ("graph", Graph, "▁▂▅▇"),
         ("result_ok", Result(true), "✓"),
         ("result_fail", Result(false), "✗ exit 1"),
         ("result_time", ResultTime, "50ms"),
@@ -1820,7 +1850,7 @@ mod tests {
             ("untracked_count", "modified"), ("stash", "branch"), ("operation", "error"), ("repo", "path"),
             ("repo_path", "dir"), ("tag", "branch"), ("remote", "dir"), ("pyenv", "shell"), ("ssh", "warn"),
             ("battery", "success"), ("battery_low", "error"), ("uptime", "version"),
-            ("result_ok", "success"), ("result_fail", "error"), ("memory", "tty"), ("cpus", "uptime"), ("cpu", "warn"), ("net", "ip"),
+            ("result_ok", "success"), ("result_fail", "error"), ("memory", "tty"), ("cpus", "uptime"), ("cpu", "warn"), ("net", "ip"), ("graph", "cpu"),
         ] {
             assert_eq!(d.get(key), d.get(parent), "{key} should follow {parent}");
             assert!(d.explicit(key).is_none(), "{key}");

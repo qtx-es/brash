@@ -163,6 +163,8 @@ def to_svg(screen, palette, rows):
                 if ch == " ":
                     continue
                 px = PAD + i * CHAR_W
+                if line[i].underscore:
+                    uses.append(f'<rect x="{px:.2f}" y="{py + baseline + 2:.2f}" width="{CHAR_W + 0.3:.2f}" height="1" fill="{f}"/>')
                 cp = ord(ch)
                 if 0x2800 <= cp <= 0x28FF:
                     uses.append(braille(cp, px, py, f))

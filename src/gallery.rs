@@ -1,0 +1,245 @@
+//! `brash --themes`: the themes in a list, each shown on your own bar as you move through them;
+//! `Enter` writes the chosen one in `brash.conf`. And `brash --import-base16`, which makes a theme
+//! of one of the many base16 schemes.
+
+use std::io;
+use std::path::PathBuf;
+
+use crossterm::event::{self, Event, KeyCode, KeyModifiers};
+use ratatui::backend::TestBackend;
+use ratatui::style::{Modifier, Style, Stylize};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::Paragraph;
+use ratatui::{layout::Rect, Terminal};
+
+use crate::app::App;
+
+/// `text` (a `brash.conf`) with `theme = "name"` in `[style]`: in place of the one there, or new.
+pub fn with_theme(text: &str, name: &str) -> String {
+    let entry = format!("theme = \"{name}\"");
+    let mut lines: Vec<String> = text.lines().map(String::from).collect();
+    let (mut in_style, mut header, mut found) = (false, None, false);
+    for (i, line) in lines.iter_mut().enumerate() {
+        let code = crate::config::strip_comment(line).trim().to_string();
+        if code.starts_with('[') {
+            in_style = code.eq_ignore_ascii_case("[style]");
+            if in_style {
+                header = Some(i);
+            }
+        } else if in_style && code.split_once('=').is_some_and(|(k, _)| k.trim().eq_ignore_ascii_case("theme")) {
+            *line = entry.clone();
+            found = true;
+        }
+    }
+    if !found {
+        match header {
+            Some(i) => lines.insert(i + 1, entry),
+            None => lines.extend(["[style]".to_string(), entry]),
+        }
+    }
+    lines.join("\n") + "\n"
+}
+
+fn save(name: &str) -> io::Result<PathBuf> {
+    let path = crate::config::config_path().ok_or_else(|| io::Error::other("there is no home directory"))?;
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(e),
+    };
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::write(&path, with_theme(&text, name))?;
+    Ok(path)
+}
+
+/// The names of the themes, the built-in ones and yours.
+fn names() -> Vec<String> {
+    crate::theme::list().iter().map(|n| n.split("  (").next().unwrap_or(n).to_string()).collect()
+}
+
+/// Your bar, as the theme in use paints it, with a command that worked and one that failed.
+fn sample(app: &App, width: u16) -> Vec<Line<'static>> {
+    let mut lines = Vec::new();
+    for (command, code, output) in [("git status --short", 0, " M src/main.rs"), ("make deploy", 2, "make: *** No rule to make target 'deploy'.")] {
+        let ctx = crate::prompt::PromptCtx {
+            cwd: &app.cwd,
+            history_len: 1,
+            git_branch: app.git_branch.as_deref(),
+            git_state: app.git_info().state,
+            git: app.git_info(),
+            last: Some(crate::prompt::LastRun { code, ms: 1200 }),
+            command: Some(command),
+            in_result: false,
+        };
+        lines.extend(crate::ui::header_lines(&app.config.command_history, &ctx));
+        lines.push(Line::from(output));
+        lines.extend(crate::ui::result_lines(&app.config.command_result, &ctx));
+    }
+    lines.push(Line::from(""));
+    let height = crate::ui::view_height(app, width, 40);
+    if let Ok(mut terminal) = Terminal::new(TestBackend::new(width, height)) {
+        if terminal.draw(|f| crate::ui::render(f, app)).is_ok() {
+            let buf = terminal.backend().buffer();
+            for y in 0..height {
+                let spans: Vec<Span> = (0..width).map(|x| Span::styled(buf[(x, y)].symbol().to_string(), buf[(x, y)].style())).collect();
+                lines.push(Line::from(spans));
+            }
+        }
+    }
+    lines
+}
+
+/// The gallery. Returns what to say when it closes.
+pub fn run(app: &mut App) -> io::Result<String> {
+    let all = names();
+    let configured = app.config.theme.clone().unwrap_or_else(|| "default".to_string());
+    let (mut filter, mut selected) = (String::new(), all.iter().position(|n| *n == configured).unwrap_or(0));
+    app.exiting = true; // (the bar is drawn without its cursor block)
+    let mut terminal = ratatui::init();
+    let result = loop {
+        let shown: Vec<&String> = all.iter().filter(|n| n.contains(&filter.to_lowercase())).collect();
+        selected = selected.min(shown.len().saturating_sub(1));
+        if let Some(name) = shown.get(selected) {
+            crate::theme::use_theme(name, &app.config.colors);
+        }
+        let width = terminal.size()?.width;
+        let list_width = (all.iter().map(|n| n.len()).max().unwrap_or(10) as u16 + 3).min(width / 2);
+        app.term_cols = width.saturating_sub(list_width + 1);
+        terminal.draw(|f| {
+            let area = f.area();
+            let room = area.height.saturating_sub(2) as usize;
+            let from = (selected + 1).saturating_sub(room);
+            let accent = Style::default().fg(crate::theme::colors().accent).add_modifier(Modifier::REVERSED | Modifier::BOLD);
+            let mut list = vec![Line::from(Span::styled(format!("filter: {filter}"), Style::default().dim()))];
+            list.extend(shown.iter().enumerate().skip(from).take(room).map(|(i, n)| {
+                Line::from(Span::styled(format!(" {n} "), if i == selected { accent } else { Style::default() }))
+            }));
+            f.render_widget(Paragraph::new(list), Rect::new(0, 0, list_width, area.height.saturating_sub(1)));
+            let right = Rect::new(list_width + 1, 0, area.width.saturating_sub(list_width + 1), area.height.saturating_sub(1));
+            f.render_widget(Paragraph::new(sample(app, right.width)), right);
+            let help = "↑↓ move · type to filter · Enter use it · Esc leave";
+            f.render_widget(Paragraph::new(help.dim()), Rect::new(0, area.height.saturating_sub(1), area.width, 1));
+        })?;
+        // (drawn again now and then: what git knows arrives later)
+        if !event::poll(std::time::Duration::from_millis(300))? {
+            continue;
+        }
+        if let Event::Key(k) = event::read()? {
+            match k.code {
+            KeyCode::Up => selected = selected.saturating_sub(1),
+            KeyCode::Down => selected += 1,
+            KeyCode::PageUp => selected = selected.saturating_sub(10),
+            KeyCode::PageDown => selected += 10,
+            KeyCode::Char('c') if k.modifiers.contains(KeyModifiers::CONTROL) => break None,
+            KeyCode::Char(c) => {
+                filter.push(c);
+                selected = 0;
+            }
+            KeyCode::Backspace => {
+                filter.pop();
+            }
+            KeyCode::Enter => break shown.get(selected).map(|n| n.to_string()),
+            KeyCode::Esc => break None,
+            _ => {}
+            }
+        }
+    };
+    ratatui::restore();
+    Ok(match result {
+        Some(name) => {
+            let path = save(&name)?;
+            let mut said = format!("theme \"{name}\" written in {}: the next brash has it", path.display());
+            if !app.config.colors.is_empty() {
+                said.push_str("\n(the colors written in brash.conf still win over those of the theme)");
+            }
+            said
+        }
+        None => "nothing changed".to_string(),
+    })
+}
+
+/// The colors of a base16 scheme (`base00: "1d2021"`, also under `palette:`), and its name.
+fn read_base16(text: &str) -> Result<([u32; 16], Option<String>), String> {
+    let mut colors = [None; 16];
+    let mut name = None;
+    for line in text.lines() {
+        let Some((key, value)) = line.trim().split_once(':') else { continue };
+        let value = value.trim();
+        // quoted, or up to a comment
+        let value = match value.chars().next() {
+            Some(q @ ('"' | '\'')) => value[1..].split(q).next().unwrap_or(""),
+            _ => value.split(" #").next().unwrap_or(""),
+        };
+        let key = key.trim().to_lowercase();
+        if matches!(key.as_str(), "scheme" | "name") {
+            name = name.or_else(|| Some(value.to_string()));
+        } else if let Some(n) = key.strip_prefix("base0").filter(|n| n.len() == 1) {
+            if let (Ok(i), hex) = (usize::from_str_radix(n, 16), value.trim_start_matches('#')) {
+                colors[i] = u32::from_str_radix(hex, 16).ok().filter(|_| hex.len() == 6);
+            }
+        }
+    }
+    let missing: Vec<String> = (0..16).filter(|&i| colors[i].is_none()).map(|i| format!("base0{i:X}")).collect();
+    if !missing.is_empty() {
+        return Err(format!("it is not a base16 scheme: missing {}", missing.join(", ")));
+    }
+    Ok((colors.map(Option::unwrap_or_default), name))
+}
+
+/// A name for a file: lower case, with `-` for what is not a letter or a number.
+fn slug(name: &str) -> String {
+    let s: String = name.chars().map(|c| if c.is_alphanumeric() { c.to_ascii_lowercase() } else { '-' }).collect();
+    s.split('-').filter(|p| !p.is_empty()).collect::<Vec<_>>().join("-")
+}
+
+/// `brash --import-base16 FILE [NAME]`: write `NAME.theme` in your themes.
+pub fn import(file: &str, name: Option<&str>) -> Result<String, String> {
+    let text = std::fs::read_to_string(file).map_err(|e| format!("cannot read {file}: {e}"))?;
+    let (c, scheme) = read_base16(&text)?;
+    let stem = std::path::Path::new(file).file_stem().map(|s| s.to_string_lossy().to_string());
+    let name = slug(&name.map(String::from).or(scheme).or(stem).unwrap_or_default());
+    if name.is_empty() {
+        return Err("the theme needs a name: brash --import-base16 FILE NAME".into());
+    }
+    let dir = crate::config::config_dir().ok_or("there is no home directory")?.join("themes");
+    let path = dir.join(format!("{name}.theme"));
+    if path.exists() {
+        return Err(format!("{} already exists", path.display()));
+    }
+    // accent, path, branch, success, error, warn, muted, text
+    let palette = [c[0xD], c[0xC], c[0xE], c[0xB], c[0x8], c[0x9], c[0x3], c[0x5]];
+    std::fs::create_dir_all(&dir)
+        .and_then(|()| std::fs::write(&path, crate::theme::file_from_palette(&palette, &name)))
+        .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+    Ok(format!("{} written: theme = \"{name}\", or choose it with brash --themes", path.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_theme_is_replaced_or_added_in_style() {
+        let t = "[system]\ntheme = \"x\"\n[style]\n# theme = \"no\"\n theme = nord # mine\nmode = full\n";
+        assert_eq!(with_theme(t, "dracula"), "[system]\ntheme = \"x\"\n[style]\n# theme = \"no\"\ntheme = \"dracula\"\nmode = full\n");
+        assert_eq!(with_theme("[style]\nmode = full\n", "nord"), "[style]\ntheme = \"nord\"\nmode = full\n");
+        assert_eq!(with_theme("[system]\ncmd = ls\n", "nord"), "[system]\ncmd = ls\n[style]\ntheme = \"nord\"\n");
+        assert_eq!(with_theme("", "nord"), "[style]\ntheme = \"nord\"\n");
+        // a key before any section is not a setting: it is left alone
+        assert_eq!(with_theme("theme = a\n", "nord"), "theme = a\n[style]\ntheme = \"nord\"\n");
+    }
+
+    #[test]
+    fn a_base16_scheme_is_read() {
+        let mut text = String::from("system: \"base16\"\nname: \"Gruvbox Dark, hard\"\npalette:\n");
+        for i in 0..16 {
+            text.push_str(&format!("  base0{i:X}: \"#0000{i:02x}\" # a color\n"));
+        }
+        let (c, name) = read_base16(&text).unwrap();
+        assert_eq!((c[0], c[15], name.as_deref()), (0, 15, Some("Gruvbox Dark, hard")));
+        assert_eq!(slug("Gruvbox Dark, hard"), "gruvbox-dark-hard");
+        assert!(read_base16("base00: 000000\n").unwrap_err().contains("base01"));
+    }
+}

@@ -5,6 +5,7 @@
 //! Yanking  : Ctrl+Y  Alt+Y (rotate)  Alt+. (last argument)
 //! Editing  : Ctrl+T Alt+T (transpose)  Alt+U/L/C (case)  Ctrl+D  Ctrl+H  Ctrl+_ (undo)
 //! History  : Up/Down Ctrl+P/N  Alt+< Alt+>  Ctrl+R (panel, see `recall`) / Ctrl+S (incremental search)
+//! Output   : Alt+/ (search it, see `find`)
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -156,11 +157,12 @@ impl App {
         if self.recall.is_some() && self.handle_recall_key(key) {
             return false;
         }
-        // with the list of completions open the arrows move in it, and Esc takes it back (Enter, as
-        // any other key, closes the list and does what it always does: it runs the line)
-        if self.completions.len() > 1 && key.modifiers.is_empty() {
+        // with the list of completions open the arrows move in it, and Esc takes it back. Writing
+        // and rubbing out change what it shows; any other key closes it and does what it always does
+        // (Enter runs the line)
+        if !self.completions.is_empty() && key.modifiers.is_empty() {
             match key.code {
-                KeyCode::Up | KeyCode::Down => {
+                KeyCode::Up | KeyCode::Down if self.list_shown() => {
                     self.step_completion(key.code == KeyCode::Up);
                     return false;
                 }
@@ -175,7 +177,7 @@ impl App {
         // Shift+Tab: the next bar of the cycle; with completions to choose from, it goes back
         // through them
         let shift_tab = key.code == KeyCode::BackTab || (key.code == KeyCode::Tab && key.modifiers.contains(KeyModifiers::SHIFT));
-        if shift_tab && self.config.shift_tab_mode && self.completions.is_empty() {
+        if shift_tab && self.config.shift_tab_mode && !self.list_shown() {
             self.config.next_bar();
             return false;
         }
@@ -187,6 +189,36 @@ impl App {
             self.handle_tab(key.modifiers.contains(KeyModifiers::SHIFT));
             return false;
         }
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let alt = key.modifiers.contains(KeyModifiers::ALT);
+        let edits = match key.code {
+            KeyCode::Backspace | KeyCode::Delete => true,
+            KeyCode::Char('h' | 'w') if ctrl => true,
+            KeyCode::Char(_) => !ctrl && !alt,
+            _ => false,
+        };
+        // with a proposal on the line: Backspace takes it away whole (and then what was filled in);
+        // what you write goes after your own text, unless it is one of the characters that take
+        // the proposal
+        if ((key.code == KeyCode::Backspace && !ctrl && !alt) || (ctrl && key.code == KeyCode::Char('h'))) && self.step_back() {
+            return false;
+        }
+        if self.proposes() {
+            if let KeyCode::Char(c) = key.code {
+                if !ctrl && !alt {
+                    if !self.config.takes_proposal(c) {
+                        self.withdraw_proposal();
+                    } else if c == '/' && self.input_chars[..self.input_cursor].ends_with(&['/']) {
+                        // a directory brings its own
+                        let base = self.completion_base;
+                        self.dismiss_completions();
+                        self.refresh_completions(base);
+                        return false;
+                    }
+                }
+            }
+        }
+        let list = (self.completion_live && edits).then_some(self.completion_base);
         self.dismiss_completions();
 
         // bookkeeping that depends on what the previous key did
@@ -194,8 +226,6 @@ impl App {
         self.ed.prev_yank = self.ed.yank_span.take();
         self.ed.prev_lastarg = self.ed.lastarg.take();
 
-        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
-        let alt = key.modifiers.contains(KeyModifiers::ALT);
         let before = (self.input_chars.clone(), self.input_cursor);
         let is_insert = matches!(key.code, KeyCode::Char(_)) && !ctrl && !alt;
 
@@ -224,6 +254,9 @@ impl App {
             self.ed.last_insert = is_insert;
         } else if !is_insert {
             self.ed.last_insert = false;
+        }
+        if let Some(base) = list {
+            self.refresh_completions(base);
         }
         exit
     }
@@ -706,6 +739,18 @@ impl App {
 
     /// What the bar shows while searching: (label, matched line, cursor offset).
     pub fn search_view(&self) -> Option<(String, Vec<char>, usize)> {
+        if let Some(find) = &self.find {
+            let query: Vec<char> = find.query.chars().collect();
+            let len = query.len();
+            let n = find.hits.len();
+            let label = match n {
+                0 if len == 0 => "find: ".to_string(),
+                0 => "find (nothing): ".to_string(),
+                // counted from the newest, which is where it starts
+                _ => format!("find {}/{n}: ", n - find.current),
+            };
+            return Some((label, query, len));
+        }
         if let Some(panel) = &self.recall {
             let query: Vec<char> = panel.query.chars().collect();
             let len = query.len();

@@ -173,6 +173,7 @@ pub enum Role {
     Cpus,
     CpuUsage,
     Net,
+    Graph,
     /// what you type in the bar (not a token)
     Input,
     /// the faint rest of the command that Tab would complete (`preview = 1`)
@@ -240,6 +241,7 @@ impl Role {
             Role::Cpus => "cpus",
             Role::CpuUsage => "cpu",
             Role::Net => "net",
+            Role::Graph => "graph",
             Role::Input => "input",
             Role::Preview => "preview",
             Role::Sudo => "sudo",
@@ -336,6 +338,7 @@ pub const PROMPT_TOKENS: &[(&str, &str, Role, &str)] = &[
     ("System", "\\Q", Role::Cpus, "how many processors the machine has: 8  [brash]"),
     ("System", "\\P", Role::CpuUsage, "how busy the processors are right now: 12% (empty for the first second, while it measures)  [brash]"),
     ("System", "\\Y", Role::Net, "network traffic per second, received and sent: ↓1.2M ↑30K (empty for the first second)  [brash]"),
+    ("System", "\\X{what}", Role::Graph, "a graph of the last values of cpu, mem, net, down, up or a segment: ▁▂▅▇ (\\X{cpu:20} for 20 columns)  [brash]"),
     ("System", "\\B", Role::Battery(false), "the battery: 87%, or 87%+ while charging; nothing without one  [brash]"),
     ("System", "\\z", Role::Ssh, "ssh, inside an SSH session  [brash]"),
     ("System", "\\y", Role::PyEnv, "the active Python environment (virtualenv, venv or conda)  [brash]"),
@@ -628,6 +631,15 @@ pub fn check_format(fmt: &str, allow_command: bool, segments: &[String]) -> Vec<
                         }
                         None => out.push("\\x needs the name of a segment between braces, like \\x{kube}".to_string()),
                     },
+                    'X' => match brace_arg(&chars, i).and_then(|(arg, next)| crate::spark::parse(&arg).map(|(what, _)| (what.to_string(), next))) {
+                        Some((what, next)) => {
+                            if !crate::spark::is_builtin(&what) && !segments.contains(&what) {
+                                out.push(format!("\\X{{{what}}}: it is not cpu, mem, net, down, up or a segment of [segments]"));
+                            }
+                            i = next;
+                        }
+                        None => out.push("\\X needs what to draw between braces, like \\X{cpu} or \\X{net:20}".to_string()),
+                    },
                     'D' => {
                         if chars.get(i) != Some(&'{') || !chars[i..].contains(&'}') {
                             out.push("\\D needs a format between braces, like \\D{%Y-%m-%d}".to_string());
@@ -876,6 +888,15 @@ fn expand_with(fmt: &str, ctx: &PromptCtx, banner: bool) -> Prompt {
                     b.push(&bat.text(), Role::Battery(bat.is_low()));
                 }
             }
+            // a graph: \X{what} (brash extension)
+            'X' if chars.get(i) == Some(&'{') => {
+                if let Some((arg, next)) = brace_arg(&chars, i) {
+                    if let Some((what, width)) = crate::spark::parse(&arg) {
+                        b.push(&crate::spark::graph(what, width, ctx.cwd), Role::Graph);
+                    }
+                    i = next;
+                }
+            }
             // a custom segment: \x{name}
             'x' if chars.get(i) == Some(&'{') => {
                 if let Some((name, next)) = brace_arg(&chars, i) {
@@ -1003,7 +1024,7 @@ mod tests {
                 "\\nnn" => "\\101".to_string(),
                 "\\[ \\]" | "$NAME ${NAME}" | "\\\\" | "\\n" => continue,
                 // network, hardware and environment dependent: tested on their own
-                "\\i" | "\\I" | "\\B" | "\\z" | "\\y" | "\\x{name}" | "\\P" | "\\Y" => continue,
+                "\\i" | "\\I" | "\\B" | "\\z" | "\\y" | "\\x{name}" | "\\P" | "\\Y" | "\\X{what}" => continue,
                 // they read /proc, so they print nothing outside Linux (tested on their own)
                 "\\k" | "\\F" if !cfg!(target_os = "linux") => continue,
                 other => other.to_string(),
@@ -1050,7 +1071,7 @@ mod tests {
                     "date", "date_format", "ip", "ip_public", "variable", "command", "mark", "arrow",
                     "exit_ok", "exit_fail", "duration", "path_short", "ahead_behind", "staged_count",
                     "changed_count", "untracked_count", "stash", "operation", "repo", "repo_path", "tag",
-                    "remote", "pyenv", "ssh", "battery", "uptime", "segment", "result_ok", "memory", "cpus", "cpu", "net"] {
+                    "remote", "pyenv", "ssh", "battery", "uptime", "segment", "result_ok", "memory", "cpus", "cpu", "net", "graph"] {
             assert!(used.contains(&key), "no token uses the color key {key}");
         }
     }

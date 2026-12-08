@@ -151,6 +151,7 @@ Quick commands:
 ```sh
 brash --list-themes              # the themes
 brash --preview-theme nord       # see one, in its colors
+brash --themes                   # choose one, seeing it on your bar
 brash --list-prompt-tokens       # every prompt token
 brash --dump-config              # the default brash.conf
 ```

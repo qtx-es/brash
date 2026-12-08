@@ -409,9 +409,44 @@ The bar is edited like bash's readline:
 | `↑` / `↓`, `Ctrl+P` / `Ctrl+N` | previous / next command in the history |
 | `Alt+<` / `Alt+>` | first / last entry of the history |
 | `Ctrl+R` | the [history panel](#the-history-panel) (with `history_panel = 0`, incremental search backwards) |
+| `Alt+/` | [search the output](#searching-the-output) |
 | `Ctrl+S` | incremental history search forwards (`Enter` accepts, `Esc` or `Ctrl+G` cancels) |
-| `Tab` | complete; with several matches a list floats above the line and the first is put on it: `Tab` and the arrows go to the others, `Enter` runs the line as it is, `Esc` brings back what you had typed, and typing goes on after it |
+| `Tab` | [complete](#completing-with-tab): proposes a match on the line, with a list of them above it |
 | `Shift+Tab` | with those matches shown, back through them; otherwise the next [bar](#bars-of-your-own-and-shifttab) (`shift_tab_mode`) |
+
+#### Completing with `Tab`
+
+`Tab` puts the first match on the line. What all the matches share is filled in; the rest, the part
+**underlined**, is a proposal, and with several matches the list floats above the line.
+
+The first is the one you are most likely to want: what you have used in this directory comes first,
+then what you have used anywhere (the more often and the more lately, the higher), then the rest in
+alphabetical order. So `c` and `Tab` offers `cargo` before a `cal` you never run.
+
+| With a proposal on the line | What happens |
+|---|---|
+| `Tab`, `Shift+Tab`, `↑`, `↓` | another one |
+| `Backspace` | the whole proposal goes, and the list stays; a second one also takes away what was filled in (`inf`, `informe-2026-0`, back to `inf`) |
+| a letter or a number | goes in place of the proposal, to narrow the list (nothing is proposed until the next `Tab`) |
+| a space or a sign (`.` `-` `_` `/` `:` `=` ...) | **takes** the proposal and goes after it: `config.yaml` then `.bak` |
+| `→` | takes it |
+| `Enter` | runs the line as you see it |
+| `Esc` | back to what you wrote, and the list closes |
+
+While the list is open it follows what you write and rub out: it hides when nothing completes the
+word, comes back when something does, and is over when you go on to another word. To narrow with
+a sign, press `Backspace` first; to stick letters on a proposal (`file1` to `file12`), `→` first.
+
+With `completion_anywhere = 1` in `[style]`, when no name begins with the word, `Tab` offers those
+that have it inside: `compose` finds `docker-compose.yml` (small letters match capitals too).
+
+Which characters take a proposal is `completion_accept` in `[style]`:
+
+```ini
+[style]
+completion_accept = " ./"     # only these
+completion_accept = none      # none: only → (and every character goes after what you wrote)
+```
 
 **Completion preview.** By default (`command_preview = 0` in `[style]` turns it off), brash shows, in a faint color after
 the cursor, what you are most likely to want next:
@@ -480,6 +515,7 @@ its left (green if the command worked, red if it failed), and then:
 | `↑` / `↓` | the block before / after, scrolling to it |
 | `c` | copy what the command printed (all of it, also what is off screen or folded) |
 | `y` | copy the command |
+| `/` | [search the output](#searching-the-output) |
 | `Enter` | put the command on the line, to edit it or run it again |
 | `Space`, `Tab` | fold the block into one line (`❯ cargo build   ▸ 214 lines folded   ✓  12s`, with the label in the theme's warning color), or unfold it |
 | `Esc`, `q` | back to the line; typing anything else does the same |
@@ -488,6 +524,40 @@ Nothing is folded unless you fold it. Blocks need `fixed_bar` (on by default), a
 `clear`. Full-screen programs leave no output to copy. Folding changes what brash paints, not
 what is already in your terminal's own scrollback. Copying travels as OSC 52, so it works over
 `ssh`; see **Selecting and copying** below for the terminals that take it.
+
+### Searching the output
+
+`Alt+/` searches what the commands printed: write, and every match is marked, with the one you are
+at in the theme's warning color and the screen scrolled to it. The bar says which it is, counting
+from the newest (`find 2/7:`).
+
+| Keys | Action |
+|---|---|
+| `↑`, `Enter`, `Alt+/` | the match before (older) |
+| `↓` | the match after (newer) |
+| `Esc`, `Ctrl+G` | back to the line |
+
+Small letters match capitals too; a capital in what you write asks for the case as it is. It needs
+`fixed_bar`, and looks in what brash remembers (the last `scrollback_lines` lines): not inside
+folded blocks, and a match cut in two by the end of a row of the screen is not marked.
+
+### Opening files and addresses
+
+`Ctrl`+click on the output (with `fixed_bar`):
+
+* on a **file** that exists, `src/ui.rs` or `src/ui.rs:42:7`, opens it in `$VISUAL` or `$EDITOR`
+  (else `vi`) at that line. Relative names are looked for from the current directory;
+* on a **web address**, opens it in the browser. Over `ssh`, or without a desktop, it is copied.
+
+Some terminals keep `Ctrl`+click for themselves and never send it to the program.
+
+### Progress
+
+While a command runs, a percentage it keeps rewriting (`pacman`, `yay`, `git`, `curl`, the
+`45/120` of `cargo`) fills the upper line of the bar, and is written after the command. Terminals
+known to show it on their tab or icon (Windows Terminal, WezTerm, Ghostty, ConEmu; not through
+tmux) are told too. `progress = 0` in `[style]` turns it off. Full-screen programs have the whole
+screen, so there is no bar to fill.
 
 ### The screen
 
@@ -608,6 +678,9 @@ is `\x{kube}`), `ttl` (seconds a result is reused) and `copy` (the segments a cl
 | `tmux_title` | `1` | `0` or `1`: inside tmux, name the window after the program brash is running (`◆ emacs`, and `◆ brash` while it waits). tmux must have `automatic-rename` on, as it has by default, so a window you named keeps its name. |
 | `tmux_mark` | `◆` | What goes before that name, to tell that the window is in brash. `""` for nothing. |
 | `history_panel` | `1` | `0` or `1`: `Ctrl+R` opens the [history panel](#the-history-panel); `0` keeps the incremental search of readline. |
+| `completion_anywhere` | `0` | `0` or `1`: if no name begins with the word, [`Tab`](#completing-with-tab) offers those that have it inside. |
+| `completion_accept` | all but letters and numbers | The characters that [take a proposed completion](#completing-with-tab); `none` for none. |
+| `progress` | `1` | `0` or `1`: show on the bar the [percentage](#progress) a running command prints. |
 | `shift_tab_mode` | `1` | `0` or `1`: `Shift+Tab` goes to the next [bar](#bars-of-your-own-and-shifttab). |
 | `cycle` | the modes, then your bars | The bars `Shift+Tab` goes through, by name. |
 | `bottom_margin` | `0` | Empty rows left under the bar (and under its `bar_under_*` row), 0 to 10. With `0` the bar ends on the last row of the terminal. Completions float above the line and take no row. |
@@ -1009,6 +1082,7 @@ bar_command = "\W (\g) \$ "     # → project (main) $
 | `\Q` | how many processors the machine has: 8 | `cpus` |
 | `\P` | how busy the processors are right now: 12% (empty for the first second, while it measures) | `cpu` |
 | `\Y` | network traffic per second, received and sent, of the interface of the default route: ↓1.2M ↑30K (empty for the first second) | `net` |
+| `\X{what}` | a graph of the last values, one a second: `▁▂▅▇`. `what` is `cpu`, `mem`, `net`, `down`, `up`, or the name of a [segment](#10-custom-segments) that prints a number. 8 columns wide; `\X{cpu:20}` for 20 (60 at most) | `graph` |
 | `\B` | the battery: 87%, or 87%+ while charging; nothing without one | `battery` |
 | `\z` | ssh, inside an SSH session | `ssh` |
 | `\y` | the active Python environment (virtualenv, venv or conda) | `pyenv` |
@@ -1206,6 +1280,16 @@ brash --preview-theme all
 
 ![preview](docs/img/preview-theme.svg)
 
+### Choosing one, and base16 schemes
+
+`brash --themes` lists them all and shows each on your own bar as you move: `↑` / `↓` to go
+through, write to filter, `Enter` writes `theme = "..."` in your `brash.conf` (the next brash has
+it), `Esc` leaves things as they were.
+
+`brash --import-base16 FILE [NAME]` makes a theme of a
+[base16](https://github.com/tinted-theming/schemes) scheme (a `.yaml` file you download), and
+saves it in `~/.config/brash/themes/`.
+
 ### Truecolor and 256 colors
 
 With `COLORTERM=truecolor` (or `24bit`) brash uses exact RGB colors. Otherwise it falls back
@@ -1363,6 +1447,7 @@ The values shown are those of the `default` theme.
 | `memory` | `#e6aff5` | \F  memory in use out of the total, `3.2G/15.5G` (follows tty) |
 | `cpus` | `#ab91f1` | \Q  how many processors the machine has (follows uptime) |
 | `cpu` | `#c792ea` | \P  how busy the processors are, `12%` (follows warn) |
+| `graph` | `none` | \X  the small graphs, `▁▂▅▇` (follows cpu) |
 | `result_ok` | `#5ccfe6` | \K  the check mark ✓ in the line printed when a command ends (follows success) |
 | `result_fail` | `#f06bd9` | \K  the "✗ exit N" of a command that failed, in that line (follows error) |
 | `result_time` | `none` | \R  how long the command took, in that line ("none": dim) |
@@ -1459,6 +1544,8 @@ wraps with the same arguments (see *Is brash a shell?* above).
 | `--list-themes` | list the built-in themes and your `.theme` files |
 | `--preview-theme NAME` | show what theme `NAME` looks like; `all` shows every theme |
 | `--dump-theme NAME` | print a complete `.theme` file with the colors of `NAME` |
+| `--themes` | [choose a theme](#choosing-one-and-base16-schemes), seeing each one on your bar |
+| `--import-base16 FILE [NAME]` | make a theme of a base16 scheme |
 | `--list-prompt-tokens` | the tokens for prompts, and the color key of each |
 | `--list-history-tokens` | the tokens for `command_history` and `command_result` (also `--list-result-tokens`) |
 | `--list-logo-fx` | the entrance animations for the logo |

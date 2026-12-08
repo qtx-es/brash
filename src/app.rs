@@ -4,7 +4,7 @@ use std::time::Instant;
 use ratatui::text::Line;
 
 use crate::builtins::{handle_builtin, BuiltinResult};
-use crate::completion::{common_prefix, complete, get_word_boundary, warm_command_cache};
+use crate::completion::{common_prefix, complete_with, get_word_boundary, warm_command_cache};
 use crate::executor::{needs_passthrough, spawn_command, PtyHandle};
 use crate::history::should_record;
 use crate::line_buffer::{LineBuffer, Output};
@@ -89,6 +89,11 @@ pub struct PendingPassthrough {
     pub last: Option<LastRun>,
 }
 
+fn percent_of(line: &Line) -> Option<u8> {
+    let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
+    crate::progress::percent(&text)
+}
+
 pub struct App {
     pub cwd: String,
     /// where `cd -` goes: the directory before the last `cd`
@@ -163,8 +168,22 @@ pub struct App {
     pub completions: Vec<String>,
     pub completion_idx: usize,
     pub completion_base: usize,
+    /// one of the list is on the line (not while it is only following what you write)
+    pub completion_chosen: bool,
+    /// the list was asked for and the same word is still being written: it comes back whenever
+    /// there is something to show
+    pub(crate) completion_live: bool,
     /// the word as it was before the list of completions put one in its place (what `Esc` brings back)
     completion_typed: Vec<char>,
+    /// what all the matches begin with: it stays on the line when the proposal is taken away
+    completion_common: Vec<char>,
+    /// what is known of past runs, read when the list opens (to order it)
+    completion_runs: Vec<crate::recall::Run>,
+    /// `Alt+/`: searching the output
+    pub find: Option<crate::find::Find>,
+    /// how far along the running command says it is, and the lines printed since it said so
+    pub progress: Option<u8>,
+    progress_age: usize,
     /// `Ctrl+R`: the history panel
     pub recall: Option<crate::recall::Panel>,
     /// What the floating panel showed when it was painted, and the first row it covered.
@@ -401,10 +420,17 @@ impl App {
             completion_idx: 0,
             completion_base: 0,
             completion_typed: Vec::new(),
+            completion_common: Vec::new(),
+            completion_runs: Vec::new(),
+            completion_chosen: false,
+            completion_live: false,
             recall: None,
             panel_sig: None,
             panel_top: None,
             pending_run: None,
+            find: None,
+            progress: None,
+            progress_age: 0,
             pty_handle: None,
             running_command: String::new(),
             running_cwd: String::new(),
@@ -629,20 +655,94 @@ impl App {
         if n == 0 {
             return;
         }
-        self.completion_idx = (self.completion_idx + if back { n - 1 } else { 1 }) % n;
+        self.completion_idx = match (self.completion_chosen, back) {
+            // none yet: the first, or the last
+            (false, false) => 0,
+            (false, true) => n - 1,
+            (true, _) => (self.completion_idx + if back { n - 1 } else { 1 }) % n,
+        };
         self.insert_completion();
+    }
+
+    /// Is there on the line something proposed that you did not write?
+    pub(crate) fn proposes(&self) -> bool {
+        self.completion_chosen && self.input_chars.get(self.completion_base..self.input_cursor).is_some_and(|word| word != self.completion_common)
+    }
+
+    /// Where what is proposed begins (it ends at the cursor): after what all the matches share, if it
+    /// goes on from there.
+    pub(crate) fn proposal_start(&self) -> Option<usize> {
+        let word = self.input_chars.get(self.completion_base..self.input_cursor).filter(|_| self.proposes())?;
+        let yours = if word.starts_with(&self.completion_common) { self.completion_common.len() } else { 0 };
+        Some(self.completion_base + yours)
+    }
+
+    /// Take the proposal off the line: what the matches share is left, and the list stays.
+    pub(crate) fn withdraw_proposal(&mut self) {
+        self.replace_word(self.completion_common.clone());
+        (self.completion_chosen, self.completion_idx) = (false, 0);
+    }
+
+    /// `Backspace` with the list open: first the proposal goes, then what was filled in because all
+    /// the matches share it. False when only your own text is left (to be rubbed out as usual).
+    pub(crate) fn step_back(&mut self) -> bool {
+        if self.proposes() {
+            self.withdraw_proposal();
+            return true;
+        }
+        let word = self.input_chars.get(self.completion_base..self.input_cursor);
+        if self.completions.is_empty() || self.completion_common == self.completion_typed || word != Some(&self.completion_common[..]) {
+            return false;
+        }
+        self.completion_common = self.completion_typed.clone();
+        self.withdraw_proposal();
+        true
+    }
+
+    /// Is the box with the list on screen? (Not for the only match once it is on the line.)
+    pub fn list_shown(&self) -> bool {
+        !self.completions.is_empty() && !(self.completion_chosen && self.completions.len() == 1)
+    }
+
+    /// The word of the list was written on or rubbed out: show what completes it now.
+    pub(crate) fn refresh_completions(&mut self, base: usize) {
+        let start = get_word_boundary(&self.input_chars, self.input_cursor);
+        if start != base || self.input_cursor == 0 {
+            return; // another word: that list is over
+        }
+        (self.completion_live, self.completion_base) = (true, base);
+        let found = self.matches(start);
+        let word: String = self.input_chars[start..self.input_cursor].iter().collect();
+        // (offering what is already written is offering nothing)
+        if found.is_empty() || found == [word.as_str()] {
+            return;
+        }
+        self.completions = found;
+        self.completion_typed = word.chars().collect();
+        self.completion_common = self.completion_typed.clone();
+    }
+
+    /// What completes the word that begins at `start`, what you use first.
+    fn matches(&self, start: usize) -> Vec<String> {
+        let mut found = complete_with(&self.input_chars, self.input_cursor, &self.cwd, self.config.completion_anywhere);
+        let command = self.input_chars[..start].iter().all(|c| c.is_whitespace());
+        crate::rank::order(&mut found, command, &self.cmd_history, &self.completion_runs, &self.cwd);
+        found
     }
 
     /// Put the chosen completion in place of the word.
     fn insert_completion(&mut self) {
         let Some(word) = self.completions.get(self.completion_idx) else { return };
         self.replace_word(word.chars().collect());
+        self.completion_chosen = true;
     }
 
-    /// Close the list and put the word back as it was.
+    /// Close the list, and put the word back as it was if one of the list took its place.
     pub(crate) fn cancel_completion(&mut self) {
-        let typed = std::mem::take(&mut self.completion_typed);
-        self.replace_word(typed);
+        if self.completion_chosen || self.completion_common != self.completion_typed {
+            let typed = std::mem::take(&mut self.completion_typed);
+            self.replace_word(typed);
+        }
         self.dismiss_completions();
     }
 
@@ -670,11 +770,28 @@ impl App {
             Some(i) => data.split_at(i),
             None => (&data[..], &data[..0]),
         };
+        // only a line that is written over, or not ended yet, says how far along it is: the `80%`
+        // in the output of `df` is not progress
+        let (mut said, mut ended) = (None, 0);
         for out in self.running_line_buffer.process(before) {
             match out {
-                Output::Line(l) => self.scrollback.push(ansi_line(&l)),
-                Output::Rewrite { back, line } => self.rewrite_line(back, ansi_line(&line)),
+                Output::Line(l) => {
+                    self.scrollback.push(ansi_line(&l));
+                    ended += 1;
+                }
+                Output::Rewrite { back, line } => {
+                    let line = ansi_line(&line);
+                    said = percent_of(&line).or(said);
+                    self.rewrite_line(back, line);
+                }
             }
+        }
+        let partial = self.running_line_buffer.partial();
+        if !partial.is_empty() {
+            said = percent_of(&ansi_line(partial)).or(said);
+        }
+        if self.config.progress {
+            self.note_progress(said, ended);
         }
         if enter.is_some() {
             self.relay.active = true;
@@ -683,6 +800,18 @@ impl App {
             self.relay.app_cursor = false;
             self.relay.scan(after);
             self.relay.out.extend_from_slice(after);
+        }
+    }
+
+    fn note_progress(&mut self, said: Option<u8>, ended: usize) {
+        if said.is_some() {
+            (self.progress, self.progress_age) = (said, 0);
+        } else if self.progress.is_some() {
+            // some lines later without a word of it: that was over
+            self.progress_age += ended;
+            if self.progress_age > 3 {
+                self.progress = None;
+            }
         }
     }
 
@@ -698,6 +827,7 @@ impl App {
     }
 
     pub fn on_pty_exit(&mut self, exit_code: u32) {
+        self.progress = None;
         let remaining = self.running_line_buffer.flush();
         self.scrollback.extend(remaining.iter().map(|l| ansi_line(l)));
 
@@ -852,35 +982,42 @@ impl App {
     pub(crate) fn dismiss_completions(&mut self) {
         self.completions.clear();
         self.completion_idx = 0;
+        self.completion_chosen = false;
+        self.completion_live = false;
     }
 
     pub(crate) fn handle_tab(&mut self, shift: bool) {
-        if self.completions.is_empty() {
-            let word_start = get_word_boundary(&self.input_chars, self.input_cursor);
-            let result = complete(&self.input_chars, self.input_cursor, &self.cwd);
-            if result.is_empty() { return; }
-
-            if result.len() == 1 {
-                let inserted: Vec<char> = result[0].chars().collect();
-                let len = inserted.len();
-                self.input_chars.splice(word_start..self.input_cursor, inserted);
-                self.input_cursor = word_start + len;
-                return;
-            }
-
-            let prefix: Vec<char> = common_prefix(&result).chars().collect();
-            let plen = prefix.len();
-            self.input_chars.splice(word_start..self.input_cursor, prefix);
-            self.input_cursor = word_start + plen;
-            self.completion_base = word_start;
-            self.completions = result;
-            self.completion_idx = 0;
-            // the first one goes on the line straight away
-            self.completion_typed = self.input_chars[word_start..self.input_cursor].to_vec();
-            self.insert_completion();
-        } else {
-            self.step_completion(shift);
+        // the only match is on the line: this Tab takes it and goes on from there (into a directory)
+        if self.completion_chosen && self.completions.len() == 1 {
+            self.dismiss_completions();
         }
+        if !self.completions.is_empty() {
+            self.step_completion(shift);
+            return;
+        }
+        let word_start = get_word_boundary(&self.input_chars, self.input_cursor);
+        self.completion_runs = self.history_store().meta().load().iter().filter_map(|l| crate::recall::Run::parse(l)).collect();
+        let found = self.matches(word_start);
+        let word: String = self.input_chars[word_start..self.input_cursor].iter().collect();
+        if found.is_empty() || found == [word.as_str()] {
+            return;
+        }
+        // what they all begin with is filled in for good (if it goes on from what is written, and
+        // does not end in the middle of an escape)
+        let mut common = common_prefix(&found);
+        if common.chars().rev().take_while(|&c| c == '\\').count() % 2 == 1 {
+            common.pop();
+        }
+        // (with a single match all of it is a proposal)
+        let filled = found.len() > 1 && common.starts_with(&word);
+        self.completion_common = if filled { common.chars().collect() } else { word.chars().collect() };
+        self.completions = found;
+        self.completion_base = word_start;
+        self.completion_idx = 0;
+        self.completion_live = true;
+        self.completion_typed = word.chars().collect();
+        // the first one is proposed on the line straight away
+        self.insert_completion();
     }
 
     /// Run `[system] cmd`: like a typed command, but only its output is shown (no line before
@@ -928,6 +1065,7 @@ impl App {
 
         // a command typed with a space before it (a secret), or the same as the last, is not kept
         // what the history panel will know of this run (nothing of a command kept secret)
+        self.progress = None;
         self.pending_run = (!cmd.starts_with([' ', '\t'])).then(|| (trimmed.clone(), self.cwd.clone(), self.git_branch.clone()));
 
         if should_record(&cmd, self.cmd_history.last().map(String::as_str)) {

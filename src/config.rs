@@ -20,6 +20,10 @@
 //! cycle = "full, work"         # what Shift+Tab goes through; [bar.work] has `mode` and its own bar_* prompts
 //! command_preview = 1           # 0: do not show, faintly after the cursor, what Tab would complete
 //! history_panel = 1             # 0: Ctrl+R is the incremental search, not the history panel
+//! completion_accept = " ./-_"   # which characters, written after a proposal of Tab, take it (default: all
+//!                              # but letters and numbers; none: only the arrow does)
+//! completion_anywhere = 0       # 1: Tab also finds by the middle of a name, if none begins like that
+//! progress = 1                  # 0: the percentage of a running command is not shown on the bar
 //! tmux_title = 1                # 0: inside tmux, leave the window's name alone
 //! tmux_mark = "◆"               # what goes before the program's name in the tmux window
 //! logo_fx = "scroll"            # entrance effect (default scroll); brash --list-logo-fx shows them
@@ -77,6 +81,7 @@
 //!   `\P` how busy they are (`12%`), `\z` ssh, `\y` Python environment, `\i` the private IP and
 //!   `\I` the public one (looked up in the background on first use, only if a prompt or banner
 //!   contains it);
+//! * `\X{what}`: a graph (`▁▂▅▇`) of `cpu`, `mem`, `net`, `down`, `up` or a segment;
 //! * `\x{name}`: the output of a `[segments]` command. It never makes the prompt wait: it runs in
 //!   the background (3 s at most), shows its last result, and runs again when that is older than
 //!   `ttl` or you change directory.
@@ -194,6 +199,14 @@ pub struct Config {
     /// `[style] history_panel` (default 1): `Ctrl+R` opens the history panel; 0 is the
     /// incremental search of readline.
     pub history_panel: bool,
+    /// `[style] progress` (default 1): show on the bar how far along a command says it is.
+    pub progress: bool,
+    /// `[style] completion_accept`: the characters that take the completion proposed on the line
+    /// and go after it (the others go after what you had written). `None`: all but letters and numbers.
+    pub completion_accept: Option<String>,
+    /// `[style] completion_anywhere`: if no name begins with the word, `Tab` offers those that
+    /// have it inside.
+    pub completion_anywhere: bool,
     /// `[style] tmux_title` (default 1): inside tmux, name the window after the running program.
     pub tmux_title: bool,
     /// `[style] tmux_mark` (default `◆`): what goes before that name.
@@ -276,6 +289,9 @@ impl Default for Config {
             bars: Bars { current: "full".to_string(), ..Bars::default() },
             preview: true,
             history_panel: true,
+            progress: true,
+            completion_accept: None,
+            completion_anywhere: false,
             tmux_title: true,
             tmux_mark: "◆".to_string(),
             banner: None,
@@ -398,6 +414,16 @@ const PROMPT_KEYS: [&str; 16] = [
     "bar_under_center",
     "bar_under_right",
 ];
+
+impl Config {
+    /// Does writing `c` after a proposed completion take it? (see `completion_accept`)
+    pub fn takes_proposal(&self, c: char) -> bool {
+        match &self.completion_accept {
+            Some(list) => list.contains(c),
+            None => !c.is_alphanumeric(),
+        }
+    }
+}
 
 fn parse_bool_opt(v: &str) -> Option<bool> {
     match v.to_lowercase().as_str() {
@@ -672,7 +698,7 @@ pub fn parse_full(text: &str) -> (Config, Vec<String>) {
                         cfg.startup_cmd = Some(value.trim().to_string());
                     }
                 }
-                "banner" | "show_banner" | "mode" | "cycle" | "shift_tab_mode" | "command_preview" | "history_panel" | "tmux_title" | "tmux_mark" | "theme" | "logo_fx" | "logo_fx_ms" | "bottom_margin" | "command_history" => {
+                "banner" | "show_banner" | "mode" | "cycle" | "shift_tab_mode" | "command_preview" | "history_panel" | "progress" | "completion_accept" | "completion_anywhere" | "tmux_title" | "tmux_mark" | "theme" | "logo_fx" | "logo_fx_ms" | "bottom_margin" | "command_history" => {
                     warn(format!("\"{}\" belongs in [style], not in [system]", key))
                 }
                 _ => warn(format!("unknown key \"{}\" in [system] (the keys are shell, fixed_bar, select_hint, auto_upgrade, update_notice, selection, scrollback_lines, history_file, history_size and cmd)", key)),
@@ -694,6 +720,10 @@ pub fn parse_full(text: &str) -> (Config, Vec<String>) {
                 Some(b) => cfg.preview = b,
                 None => warn(format!("command_preview must be 0 or 1, not \"{}\"", value)),
             },
+            "progress" => match parse_bool_opt(&value) {
+                Some(b) => cfg.progress = b,
+                None => warn(format!("progress must be 0 or 1, not \"{}\"", value)),
+            },
             "history_panel" => match parse_bool_opt(&value) {
                 Some(b) => cfg.history_panel = b,
                 None => warn(format!("history_panel must be 0 or 1, not \"{}\"", value)),
@@ -703,6 +733,17 @@ pub fn parse_full(text: &str) -> (Config, Vec<String>) {
                 None => warn(format!("tmux_title must be 0 or 1, not \"{}\"", value)),
             },
             "tmux_mark" => cfg.tmux_mark = value.clone(),
+            "completion_anywhere" => match parse_bool_opt(&value) {
+                Some(b) => cfg.completion_anywhere = b,
+                None => warn(format!("completion_anywhere must be 0 or 1, not \"{}\"", value)),
+            },
+            "completion_accept" => {
+                cfg.completion_accept = match value.to_lowercase().as_str() {
+                    "default" => None,
+                    "none" | "0" | "" => Some(String::new()),
+                    _ => Some(value.clone()),
+                }
+            }
             "mode" => {
                 if !value.is_empty() {
                     start = Some((n, value.to_lowercase()));
@@ -1114,6 +1155,20 @@ mod tests {
 #[cfg(test)]
 mod mode_tests {
     use super::*;
+
+    #[test]
+    fn what_takes_a_proposed_completion() {
+        let takes = |text: &str, c: char| parse(text).takes_proposal(c);
+        for c in ['.', ' ', '/', '-', '_', ':', '='] {
+            assert!(takes("", c), "{c:?}");
+        }
+        assert!(!takes("", 'a') && !takes("", '7') && !takes("", 'ñ'));
+        assert!(takes("[style]\ncompletion_accept = \" .\"", ' ') && takes("[style]\ncompletion_accept = \" .\"", '.'));
+        assert!(!takes("[style]\ncompletion_accept = \" .\"", '-'));
+        assert!(takes("[style]\ncompletion_accept = \"#;\"", '#'));
+        assert!(!takes("[style]\ncompletion_accept = none", '.'));
+        assert!(takes("[style]\ncompletion_accept = default", '.'));
+    }
 
     #[test]
     fn preview_is_a_switch() {
