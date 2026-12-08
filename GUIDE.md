@@ -383,12 +383,12 @@ brash does not change directory.
 
 ### The persistent shell and its jobs
 
-With `persistent_shell = 1` in `[system]`, and bash as your shell, one bash stays for the whole
-session and runs every command:
+With `persistent_shell = 1` in `[system]`, and bash or zsh as your shell, one shell stays for the
+whole session and runs every command:
 
-* variables, functions, `source venv/bin/activate`, `shopt` and the like stay from one command to
-  the next, and your `.bashrc` is read as any interactive bash reads it (with its `PROMPT_COMMAND`
-  hooks, so zoxide or direnv work);
+* variables, functions, `source venv/bin/activate`, `shopt`/`setopt` and the like stay from one
+  command to the next, and your `.bashrc` or `.zshrc` is read as any interactive shell reads it
+  (with its `PROMPT_COMMAND` or `precmd` hooks, so zoxide or direnv work);
 * `Ctrl+Z` stops what runs, `fg` brings it back, `bg` lets it go on behind, `command &` starts it
   there and `jobs` lists them. `\j` in a prompt says how many there are. Leaving with jobs has to
   be asked twice;
@@ -397,7 +397,8 @@ session and runs every command:
 If the shell ends (`kill $$`, `set -e` and a failure), the next command starts another, without
 what the first one had. The command and the environment go between the two in a directory only you
 can read, in `$XDG_RUNTIME_DIR` (or `/tmp`), removed on leaving. Off by default: without it each
-command starts clean.
+command starts clean. In zsh the jobs are numbered from `[2]` (the first number is taken by the
+way brash hands zsh its commands), so use the number `jobs` shows, or `%%`.
 
 ### Going to a directory you use
 
@@ -540,6 +541,25 @@ their own, files that exist are underlined. `highlight = 0` in `[style]` turns i
 `Alt+P` or `F1` opens a list of what brash can do, with the key or command of each, and your
 recipes. Type to find, `Enter` to do it, `Esc` to leave.
 
+### Commands of several lines
+
+`Enter` on an unfinished command (an open quote or block, `|`, `&&` or `\` at the end, a here
+document) goes to the next line instead of running it; `Alt+Enter` does it anywhere. `↑`/`↓` move
+between the lines, `Home`, `End`, `Ctrl+K` and `Ctrl+U` work on the line of the cursor, and a paste
+keeps its lines. `Enter` on an empty last line runs it as it is. The history keeps them whole.
+(Some terminals keep `Alt+Enter` to themselves.)
+
+### The editor
+
+`Ctrl+X Ctrl+E` opens the line in your editor; what you save takes its place, and runs when you
+press `Enter`. `e` on a [block](#command-blocks) opens what the command printed. The editor is
+`editor` in `[system]`, else `$VISUAL`, `$EDITOR` or `vi`; your shell runs it, so an alias works.
+
+### Taking things from the output
+
+`Alt+O` lists the words of what the commands printed (paths, names, hashes, numbers), the newest
+first. Type to narrow, `Enter` puts one where the cursor is.
+
 ### Recipes
 
 A recipe is a command you keep, with holes to fill:
@@ -586,6 +606,8 @@ its left (green if the command worked, red if it failed), and then:
 | `↑` / `↓` | the block before / after, scrolling to it |
 | `c` | copy what the command printed (all of it, also what is off screen or folded) |
 | `y` | copy the command |
+| `e` | open the output in [your editor](#the-editor) |
+| `t` | see the output [as a table](#tables) |
 | `m` | copy the command and its output as Markdown |
 | `s` | save the block as a picture, [SVG](#compare-share-and-watch) |
 | `d` | [compare](#compare-share-and-watch) with the run before of the same command |
@@ -599,6 +621,17 @@ Nothing is folded unless you fold it. Blocks need `fixed_bar` (on by default), a
 `clear`. Full-screen programs leave no output to copy. Folding changes what brash paints, not
 what is already in your terminal's own scrollback. Copying travels as OSC 52, so it works over
 `ssh`; see **Selecting and copying** below for the terminals that take it.
+
+While you are among the blocks, a box over the bar lists these keys.
+
+### Tables
+
+`t` on a block, or `brash-table` for the last command (`brash-table file.csv` for a file), shows it
+as a table on a screen of its own: CSV, TSV, `a | b`, or the columns of `ps`, `docker ps`, `df`,
+`ls -l`, `kubectl`... Arrows (or `h j k l`) move, `s` sorts by the column (again: the other way;
+sizes and percentages sort as numbers), `/` keeps the rows that have what you type, `Enter` puts
+the cell on your line, `q` leaves. Columns separated only by blanks are a guess: check them when
+a value has spaces.
 
 ### Compare, share and watch
 
@@ -636,8 +669,8 @@ folded blocks, and a match cut in two by the end of a row of the screen is not m
 
 `Ctrl`+click on the output (with `fixed_bar`):
 
-* on a **file** that exists, `src/ui.rs` or `src/ui.rs:42:7`, opens it in `$VISUAL` or `$EDITOR`
-  (else `vi`) at that line. Relative names are looked for from the current directory;
+* on a **file** that exists, `src/ui.rs` or `src/ui.rs:42:7`, opens it in [your editor](#the-editor)
+  at that line. Relative names are looked for from the current directory;
 * on a **web address**, opens it in the browser. Over `ssh`, or without a desktop, it is copied.
 
 Some terminals keep `Ctrl`+click for themselves and never send it to the program.
@@ -740,7 +773,8 @@ Rules:
 | Key | Default | Meaning |
 |---|---|---|
 | `shell` | `$SHELL` | The shell commands run with: a path (`/bin/zsh`) or a name found in the `PATH` (`fish`). `~` is expanded. |
-| `persistent_shell` | `0` | `0` or `1`: with bash, [one shell runs every command](#the-persistent-shell-and-its-jobs): variables, functions and jobs stay. |
+| `persistent_shell` | `0` | `0` or `1`: with bash or zsh, [one shell runs every command](#the-persistent-shell-and-its-jobs): variables, functions and jobs stay. |
+| `editor` | `$VISUAL`, `$EDITOR`, `vi` | What [opens the line and outputs](#the-editor), and files with `Ctrl`+click. |
 | `fixed_bar` | `1` | `1`: **the bar stays still while the output scrolls.** The mouse wheel (and `Shift+PageUp` / `Shift+PageDown`) scroll the output above the bar, and the bar with the rows above and under it does not move; any key, a new command or a window resize bring the output back to its end, and output that arrives while you are looking at older lines waits (a `↓ N` mark in the corner says how far up you are). It keeps what has been printed in memory (the last 20000 lines). The price: brash takes the mouse from the terminal, so the terminal's own scrollback does not scroll and text is selected by brash itself where the terminal takes the copy (`selection`), and with `Shift` held (or `Alt` in some terminals) elsewhere. Full-screen programs (`vim`, `less`, `emacs`) get the mouse back while they run. With `0` the mouse stays with the terminal: the wheel scrolls its scrollback (the bar with it) and text is selected as usual. |
 | `auto_upgrade` | `1` | `0` or `1`: at startup, look for a newer release and install it in the background, telling how it goes at the right of the command line. `0` leaves that to you: run `brash-update`. In a brash from a package, cargo or the source it has no effect, and writing `auto_upgrade = 1` there is reported at startup ([Update](#update)). |
 | `update_notice` | `1` | `0` or `1`: at startup, when a new release is not going to be installed, say faintly that there is one ([Update](#update)). `0` does not even look. |
@@ -1804,6 +1838,7 @@ python3 scripts/demo.py
 | `src/highlight.rs`, `src/suggest.rs`, `src/jump.rs` | colors as you type, what you meant, `z` |
 | `src/actions.rs`, `src/palette.rs`, `src/recipes.rs` | brash's commands on what ran, the palette, recipes |
 | `src/diff.rs`, `src/share.rs`, `src/watch.rs` | comparing, pictures and Markdown, watching files |
+| `src/multiline.rs`, `src/editor.rs`, `src/table.rs` | commands of several lines, the editor, tables |
 | `src/blocks.rs` | command blocks: which lines are of which command, folding |
 | `src/panel.rs`, `src/recall.rs` | the floating panel, and the history panel's search |
 | `src/git.rs`, `src/sysinfo.rs`, `src/net.rs`, `src/segments.rs` | data for tokens |

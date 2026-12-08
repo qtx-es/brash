@@ -246,7 +246,7 @@ fn a_paste_with_line_breaks_is_not_run_until_enter() {
     s.send(b"\x1b[200~echo PASTED > pasted\necho second\x1b[201~");
     std::thread::sleep(Duration::from_secs(1));
     assert!(!marker.exists(), "the first pasted line ran by itself");
-    // it is on the line, as one line; Enter runs it
+    // it is on the line, its lines as they were; Enter runs it
     s.send(b"\r");
     for _ in 0..100 {
         if marker.exists() {
@@ -254,7 +254,7 @@ fn a_paste_with_line_breaks_is_not_run_until_enter() {
         }
         std::thread::sleep(Duration::from_millis(100));
     }
-    assert_eq!(std::fs::read_to_string(&marker).unwrap_or_default().trim(), "PASTED echo second");
+    assert_eq!(std::fs::read_to_string(&marker).unwrap_or_default().trim(), "PASTED");
 }
 
 #[test]
@@ -1329,6 +1329,34 @@ fn z_jumps_to_a_directory_that_was_used() {
     run("z nowhere-at-all", "among those you have used");
 }
 
+#[test]
+fn the_persistent_shell_can_be_zsh() {
+    let Some(zsh) = ["/bin/zsh", "/usr/bin/zsh"].into_iter().find(|p| std::path::Path::new(p).exists()) else { return };
+    let s = Session::start("zshpersist", "command_preview = 0\nhighlight = 0\n[system]\npersistent_shell = 1\n", &[], &[("SHELL", zsh)]);
+    std::fs::write(s.home.join(".zshrc"), "from_rc() { echo rc-$((6*7)); }\n").unwrap();
+    wait_ready(&s);
+    let run = runner(&s);
+    run("from_rc", "rc-42");
+    run("X=41; plus() { echo \"sum=$((X+1))\"; mkdir -p sub; cd sub }", "✓");
+    run("plus", "sum=42");
+    run("printf 'at=%s\\n' \"${PWD##*/}\"", "at=sub");
+    run("false", "exit 1");
+    run("echo \"was=$?\"", "was=1");
+    run("no-such-thing", "zsh: command not found");
+    std::thread::sleep(Duration::from_millis(700));
+    s.send(b"sleep 30\r");
+    std::thread::sleep(Duration::from_millis(900));
+    s.clear();
+    s.send(b"\x1a");
+    assert!(s.wait_for("suspended", Duration::from_secs(10)), "{:?}", s.text());
+    std::thread::sleep(Duration::from_millis(700));
+    s.clear();
+    s.send(b"fg\r");
+    std::thread::sleep(Duration::from_millis(900));
+    s.send(b"\x03");
+    assert!(s.wait_for("exit 130", Duration::from_secs(10)), "{:?}", s.text());
+}
+
 fn runner(s: &Session) -> impl Fn(&str, &str) + '_ {
     move |line: &str, want: &str| {
         std::thread::sleep(Duration::from_millis(700));
@@ -1393,4 +1421,118 @@ fn recipes_the_palette_and_what_you_meant() {
     std::thread::sleep(Duration::from_millis(500));
     s.send(b"\x1b[C");
     run("", "xokx");
+}
+
+#[test]
+fn commands_of_several_lines() {
+    let s = Session::start("multiline", "command_preview = 0\nhighlight = 0\n", &[], &[]);
+    wait_ready(&s);
+    let run = runner(&s);
+    // unfinished: Enter goes to the next line
+    std::thread::sleep(Duration::from_millis(500));
+    s.send(b"for i in one two; do\r");
+    std::thread::sleep(Duration::from_millis(500));
+    s.send(b"printf '<%s>\\n' \"$i\"\r");
+    std::thread::sleep(Duration::from_millis(500));
+    s.clear();
+    s.send(b"done\r");
+    assert!(s.wait_for("<two>", Duration::from_secs(10)), "{:?}", s.text());
+    // Alt+Enter makes a line; ↑ goes back up in it to correct
+    std::thread::sleep(Duration::from_millis(500));
+    s.send(b"echo [A\x1b\recho [B]");
+    std::thread::sleep(Duration::from_millis(500));
+    s.send(b"\x1b[A");
+    std::thread::sleep(Duration::from_millis(500));
+    s.send(b"\x05]");
+    run("", "[A]");
+    // what was run comes back from the history whole
+    std::thread::sleep(Duration::from_millis(500));
+    s.clear();
+    s.send(b"\x1b[A");
+    std::thread::sleep(Duration::from_millis(300));
+    run("", "[B]");
+    let history = std::fs::read_to_string(s.home.join(".brash_history")).unwrap();
+    assert!(history.lines().any(|l| l == "echo [A]\u{2028}echo [B]"), "{history:?}");
+}
+
+#[test]
+fn the_editor_things_of_the_output_and_tables() {
+    let s = Session::start("editpick", "command_preview = 0\nhighlight = 0\n", &[], &[]);
+    // a stand-in editor: it writes the line itself
+    let editor = s.home.join("ed.sh");
+    std::fs::write(&editor, "#!/bin/sh\nprintf 'echo from-the-%s\\n' editor > \"$1\"\n").unwrap();
+    std::fs::set_permissions(&editor, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    wait_ready(&s);
+    let run = runner(&s);
+    run(&format!("export EDITOR={}", editor.display()), "✓");
+    std::thread::sleep(Duration::from_millis(700));
+    s.send(b"\x18\x05");
+    std::thread::sleep(Duration::from_millis(900));
+    run("", "from-the-editor");
+    // something printed before, taken with Alt+O
+    run("printf 'id: %s\\n' abc$((100+23))xyz", "abc123xyz");
+    std::thread::sleep(Duration::from_millis(700));
+    s.send(b"printf '[%s]\\n' ");
+    s.send(b"\x1bo");
+    std::thread::sleep(Duration::from_millis(500));
+    s.send(b"xyz");
+    std::thread::sleep(Duration::from_millis(500));
+    s.send(b"\r");
+    std::thread::sleep(Duration::from_millis(300));
+    run("", "[abc123xyz]");
+    // a table: sort by the second column and take a cell
+    run("printf 'name,size\\nbig,300\\nsmall,%s\\n' 4", "small,4");
+    std::thread::sleep(Duration::from_millis(700));
+    s.clear();
+    s.send(b"brash-table\r");
+    assert!(s.wait_for("take the cell", Duration::from_secs(10)), "{:?}", s.text());
+    std::thread::sleep(Duration::from_millis(300));
+    s.send(b"\x1b[C");
+    s.send(b"s");
+    std::thread::sleep(Duration::from_millis(300));
+    s.send(b"\x1b[D");
+    std::thread::sleep(Duration::from_millis(300));
+    s.send(b"\r");
+    std::thread::sleep(Duration::from_millis(700));
+    s.send(b"\x01printf '{%s}\\n' ");
+    run("", "{small}");
+}
+
+/// The screen as a terminal would show it: `brash` in tmux, if there is one.
+#[test]
+fn after_block_mode_what_comes_next_does_not_write_over_the_output() {
+    let tmux = |args: &[&str]| std::process::Command::new("tmux").args(["-L", "brash-test-blocks"]).args(args).output();
+    if tmux(&["-V"]).is_err() {
+        return;
+    }
+    let home = std::env::temp_dir().join(format!("brash-blockscreen-{}", std::process::id()));
+    std::fs::create_dir_all(home.join("brash")).unwrap();
+    std::fs::write(home.join("brash/brash.conf"), "[style]\nshow_banner = 0\ncommand_preview = 0\n[system]\nauto_upgrade = 0\nupdate_notice = 0\n").unwrap();
+    let h = home.to_string_lossy().to_string();
+    let start = format!("env HOME={h} XDG_CONFIG_HOME={h} SHELL=/bin/sh BRASH_NO_UPGRADE=1 {}", env!("CARGO_BIN_EXE_brash"));
+    let _ = tmux(&["kill-server"]);
+    tmux(&["-f", "/dev/null", "new-session", "-d", "-x", "80", "-y", "24", "-c", &h, &start]).unwrap();
+    let pause = |ms| std::thread::sleep(Duration::from_millis(ms));
+    let keys = |k: &[&str]| {
+        tmux(&[&["send-keys"], k].concat()).unwrap();
+        pause(700);
+    };
+    let run = |line: &str| {
+        keys(&["-l", line]);
+        keys(&["Enter"]);
+    };
+    pause(2000);
+    run("seq 30");
+    run("seq 101 105");
+    keys(&["C-Up"]);
+    keys(&["Escape"]);
+    // a command that makes the bar grow, and shrink when it runs
+    run(&format!("echo {}", "y".repeat(170)));
+    pause(700);
+    let screen = String::from_utf8_lossy(&tmux(&["capture-pane", "-p"]).unwrap().stdout).into_owned();
+    let _ = tmux(&["kill-server"]);
+    let _ = std::fs::remove_dir_all(&home);
+    for line in ["101", "105", "yyyy"] {
+        assert!(screen.lines().any(|l| l.starts_with(line)), "{line}: {screen}");
+    }
 }

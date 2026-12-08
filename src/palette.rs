@@ -9,6 +9,10 @@ pub enum Action {
     Key(KeyCode, KeyModifiers),
     /// put this on the line
     Line(String),
+    /// add this where the cursor is
+    Insert(String),
+    /// open the line in the editor
+    Edit,
     Run(String),
 }
 
@@ -26,6 +30,8 @@ pub struct Palette {
     /// those that match, as positions in `entries`
     pub shown: Vec<usize>,
     pub selected: usize,
+    /// what `Enter` does, to say it
+    pub verb: &'static str,
 }
 
 fn entries(recipes: &[crate::recipes::Recipe]) -> Vec<Entry> {
@@ -39,6 +45,9 @@ fn entries(recipes: &[crate::recipes::Recipe]) -> Vec<Entry> {
         key("Command blocks: copy, fold, compare, share", "Ctrl+Up", KeyCode::Up, ctrl),
         key("Change the bar", "Shift+Tab", KeyCode::BackTab, none),
         key("Clear the screen", "Ctrl+L", KeyCode::Char('l'), ctrl),
+        Entry { title: "Edit the line in your editor".into(), how: "Ctrl+X Ctrl+E".into(), action: Edit },
+        key("Take something from the output", "Alt+O", KeyCode::Char('o'), alt),
+        run("See the last output as a table", "brash-table"),
         run("Compare the last command with its run before", "brash-diff"),
         run("Save the last command as a picture (SVG)", "brash-share"),
         run("Copy the last command as Markdown", "brash-share md"),
@@ -56,7 +65,14 @@ impl Palette {
     pub fn new(recipes: &[crate::recipes::Recipe]) -> Palette {
         let entries = entries(recipes);
         let shown = (0..entries.len()).collect();
-        Palette { query: String::new(), entries, shown, selected: 0 }
+        Palette { query: String::new(), entries, shown, selected: 0, verb: "do it" }
+    }
+
+    /// The things in `lines` (the newest first), to put one on the line.
+    pub fn picker(lines: &[String]) -> Palette {
+        let entries: Vec<Entry> = things(lines).into_iter().map(|t| Entry { title: t.clone(), how: String::new(), action: Action::Insert(t) }).collect();
+        let shown = (0..entries.len()).collect();
+        Palette { query: String::new(), entries, shown, selected: 0, verb: "take it" }
     }
 
     /// Those that have every word of what is typed.
@@ -80,9 +96,42 @@ impl Palette {
     }
 }
 
+/// The most things offered.
+const MOST: usize = 3000;
+
+/// The words of `lines` that may be wanted again (paths, names, hashes, numbers...), each once,
+/// without the punctuation around them. The value of a `name=value` comes too.
+fn things(lines: &[String]) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for line in lines {
+        for word in line.split_whitespace() {
+            let trimmed = word.trim_start_matches(|c: char| "\"'`([{<,;|".contains(c)).trim_end_matches(|c: char| "\"'`)]}>,;|:.".contains(c));
+            let value = trimmed.split_once('=').map(|(_, v)| v.trim_matches(|c: char| "\"'".contains(c)));
+            // (of `name="value"`, only the value is whole)
+            let whole = (!trimmed.contains("=\"") && !trimmed.contains("='")).then_some(trimmed);
+            for thing in [whole, value].into_iter().flatten() {
+                if thing.chars().count() >= 2 && thing.chars().any(char::is_alphanumeric) && seen.insert(thing.to_string()) {
+                    out.push(thing.to_string());
+                }
+            }
+            if out.len() >= MOST {
+                return out;
+            }
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_things_of_the_output() {
+        let lines = ["error: see (src/ui.rs:42).".to_string(), "id=\"abc123\" ◆ ❯ x src/ui.rs:42".to_string()];
+        assert_eq!(things(&lines), ["error", "see", "src/ui.rs:42", "abc123"]);
+    }
 
     #[test]
     fn found_by_any_of_its_words() {

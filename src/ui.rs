@@ -2,7 +2,7 @@ use ratatui::{
     Frame,
     layout::{Constraint, Layout, Rect},
     style::{Color, Modifier, Style, Stylize},
-    text::{Line, Span},
+    text::{Line, Span, Text},
     widgets::{Block as UiBlock, BorderType, Borders, Paragraph, Wrap},
 };
 
@@ -392,7 +392,7 @@ pub fn block_lines(block: &Block, fmt: &Option<String>, result_fmt: &Option<Stri
 
 /// The input row: prompt (last line of it) followed by the text being typed with its
 /// cursor cell, or the Ctrl+R search label and the matched line while searching.
-pub fn input_line(app: &App, with_preview: bool) -> Line<'static> {
+pub fn input_line(app: &App, with_preview: bool) -> Text<'static> {
     let (mut spans, chars, cursor): (Vec<Span<'static>>, Vec<char>, usize) =
         if let Some((label, line, off)) = app.search_view() {
             (vec![Span::styled(label, Style::default().dim())], line, off)
@@ -406,7 +406,9 @@ pub fn input_line(app: &App, with_preview: bool) -> Line<'static> {
         };
 
     let cursor = cursor.min(chars.len());
-    let at_cursor = chars.get(cursor).copied().unwrap_or(' ');
+    // on a line break the cursor is a blank at the end of its line
+    let on_break = chars.get(cursor) == Some(&'\n');
+    let at_cursor = chars.get(cursor).copied().filter(|_| !on_break).unwrap_or(' ');
 
     // what you type has the theme's `input` color
     let typed = match crate::theme::colors().by_key("input") {
@@ -441,7 +443,7 @@ pub fn input_line(app: &App, with_preview: bool) -> Line<'static> {
         let faint = faint_style();
         spans.push(Span::styled(first.to_string(), faint.add_modifier(Modifier::REVERSED)));
         spans.push(Span::styled(rest[1..].iter().collect::<String>(), faint));
-        return Line::from(spans);
+        return in_lines(spans);
     }
     let under = styles.get(cursor).copied().unwrap_or(typed);
     spans.push(if app.exiting {
@@ -449,10 +451,47 @@ pub fn input_line(app: &App, with_preview: bool) -> Line<'static> {
     } else {
         Span::styled(at_cursor.to_string(), under.add_modifier(Modifier::REVERSED))
     });
+    if on_break {
+        spans.push(Span::raw("\n"));
+    }
     if cursor + 1 < chars.len() {
         push_runs(&mut spans, &chars[cursor + 1..], &styles[cursor + 1..]);
     }
-    Line::from(spans)
+    in_lines(spans)
+}
+
+/// What marks the lines after the first of a command.
+pub const MORE: &str = "> ";
+
+/// `spans` as lines, cut where they have line breaks.
+fn in_lines(spans: Vec<Span<'static>>) -> Text<'static> {
+    if !spans.iter().any(|s| s.content.contains('\n')) {
+        return Text::from(Line::from(spans));
+    }
+    let mut lines: Vec<Vec<Span<'static>>> = vec![Vec::new()];
+    for span in spans {
+        for (i, part) in span.content.split('\n').enumerate() {
+            if i > 0 {
+                lines.push(vec![Span::styled(MORE, Style::default().dim())]);
+            }
+            if let (false, Some(line)) = (part.is_empty(), lines.last_mut()) {
+                line.push(Span::styled(part.to_string(), span.style));
+            }
+        }
+    }
+    Text::from(lines.into_iter().map(Line::from).collect::<Vec<_>>())
+}
+
+/// How many rows to scroll the input so that the cursor is among the `height` shown.
+fn input_scroll(app: &App, width: u16, height: u16) -> u16 {
+    if !app.input_chars.contains(&'\n') || height == 0 {
+        return 0;
+    }
+    let text = input_line(app, false);
+    let line = app.input_chars[..app.input_cursor.min(app.input_chars.len())].iter().filter(|&&c| c == '\n').count();
+    let upto = Text::from(text.lines.into_iter().take(line + 1).collect::<Vec<_>>());
+    let row = Paragraph::new(upto).wrap(Wrap { trim: false }).line_count(width.max(1)) as u16;
+    row.saturating_sub(height)
 }
 
 fn kind_style(typed: Style, kind: crate::highlight::Kind) -> Style {
@@ -745,7 +784,7 @@ fn render_bar_body(frame: &mut Frame, app: &App, area: Rect) {
         let mut spans = prompt_spans(&crate::prompt::split_last_line(&app.bar_prompt()).1);
         spans.push(Span::styled(app.spinner_char().to_string(), Style::default().fg(th.warn)));
         spans.push(Span::raw(" "));
-        spans.push(Span::styled(app.running_command.clone(), Style::default().dim()));
+        spans.push(Span::styled(crate::multiline::one_line(&app.running_command), Style::default().dim()));
         if let Some(p) = app.progress {
             spans.push(Span::styled(format!(" {p}%"), Style::default().fg(th.success)));
         }
@@ -756,7 +795,11 @@ fn render_bar_body(frame: &mut Frame, app: &App, area: Rect) {
         draw_command_right(frame, app, area, line_top, line_bottom);
     } else {
         frame.render_widget(
-            Paragraph::new(input_line(app, true)).wrap(Wrap { trim: false }).block(border),
+            {
+                let inner = border.inner(area);
+                let scroll = input_scroll(app, inner.width, inner.height);
+                Paragraph::new(input_line(app, true)).wrap(Wrap { trim: false }).scroll((scroll, 0)).block(border)
+            },
             area,
         );
         draw_command_right(frame, app, area, line_top, line_bottom);

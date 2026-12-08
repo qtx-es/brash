@@ -396,7 +396,7 @@ pub fn spawn_command(
 }
 
 /// The shell that stays (`persistent_shell`, see `session`).
-pub fn spawn_shell(args: &[String], cwd: &str, cols: u16, rows: u16, tx: SyncSender<BrashEvent>) -> Result<PtyHandle, Box<dyn std::error::Error>> {
+pub fn spawn_shell(args: &[String], variables: &[(&str, String)], cwd: &str, cols: u16, rows: u16, tx: SyncSender<BrashEvent>) -> Result<PtyHandle, Box<dyn std::error::Error>> {
     let shell = shell();
     let mut cmd = CommandBuilder::new(&shell);
     for a in args {
@@ -407,6 +407,9 @@ pub fn spawn_shell(args: &[String], cwd: &str, cols: u16, rows: u16, tx: SyncSen
         cmd.env(k, v);
     }
     cmd.env("SHELL", &shell);
+    for (name, value) in variables {
+        cmd.env(name, value);
+    }
     spawn_pty(cmd, cols, rows, tx, true, BrashEvent::ShellOutput, BrashEvent::ShellExit)
 }
 

@@ -26,8 +26,8 @@ impl Run {
     /// The line of the file; `None` if it cannot be written in one.
     pub fn line(&self) -> Option<String> {
         let clean = |s: &str| !s.contains(['\t', '\n', '\r']);
-        (clean(&self.cwd) && clean(&self.branch) && !self.command.contains(['\n', '\r']))
-            .then(|| format!("{}\t{}\t{}\t{}\t{}\t{}", self.at, self.code, self.ms, self.branch, self.cwd, self.command))
+        (clean(&self.cwd) && clean(&self.branch) && !self.command.contains('\r'))
+            .then(|| format!("{}\t{}\t{}\t{}\t{}\t{}", self.at, self.code, self.ms, self.branch, self.cwd, crate::multiline::kept(&self.command)))
     }
 
     pub fn parse(line: &str) -> Option<Run> {
@@ -39,7 +39,7 @@ impl Run {
             ms: f.next()?.parse().ok()?,
             branch: f.next()?.to_string(),
             cwd: f.next()?.to_string(),
-            command: f.next()?.to_string(),
+            command: crate::multiline::restored(f.next()?),
         })
     }
 }
@@ -268,7 +268,10 @@ mod tests {
     fn a_run_is_written_and_read_back() {
         let r = run("printf 'a\tb'", "/x y", 130);
         assert_eq!(Run::parse(&r.line().unwrap()), Some(r));
-        assert_eq!(run("a\nb", "/x", 0).line(), None);
+        // several lines are kept on one
+        let r = run("a\nb", "/x", 0);
+        assert!(!r.line().unwrap().contains('\n'));
+        assert_eq!(Run::parse(&r.line().unwrap()), Some(r));
         assert_eq!(Run::parse("garbage"), None);
     }
 }

@@ -78,7 +78,7 @@ pub fn get_word_boundary(chars: &[char], cursor: usize) -> usize {
             }
         } else if c == '\'' || c == '"' {
             quote = Some(c);
-        } else if c == ' ' || c == '\t' {
+        } else if c == ' ' || c == '\t' || c == '\n' {
             start = i + 1;
         }
     }
@@ -154,6 +154,9 @@ fn fits(name: &str, part: &str, anywhere: bool) -> bool {
 
 /// `anywhere` (`completion_anywhere`): if nothing begins with the word, what has it inside.
 pub fn complete_with(chars: &[char], cursor: usize, cwd: &str, anywhere: bool) -> Vec<String> {
+    // each line of a command of several is completed on its own
+    let from = chars[..cursor].iter().rposition(|&c| c == '\n').map_or(0, |i| i + 1);
+    let (chars, cursor) = (&chars[from..], cursor - from);
     let input: String = chars[..cursor].iter().collect();
     let start = get_word_boundary(chars, cursor);
     let is_first = input[..input.char_indices().nth(start).map_or(input.len(), |(i, _)| i)].trim().is_empty();
@@ -195,6 +198,8 @@ pub fn complete_with(chars: &[char], cursor: usize, cwd: &str, anywhere: bool) -
 /// What `Tab` offers: the arguments of a program as `from` knows them (with what each one is),
 /// and where it knows nothing, or for the name of a command, what `complete_with` finds.
 pub fn complete_for_tab(chars: &[char], cursor: usize, cwd: &str, anywhere: bool, from: crate::external::Source) -> (Vec<String>, std::collections::HashMap<String, String>) {
+    let line_start = chars[..cursor].iter().rposition(|&c| c == '\n').map_or(0, |i| i + 1);
+    let (chars, cursor) = (&chars[line_start..], cursor - line_start);
     let start = get_word_boundary(chars, cursor);
     let word: String = chars[start..cursor].iter().collect();
     let is_first = chars[..start].iter().all(|c| c.is_whitespace());

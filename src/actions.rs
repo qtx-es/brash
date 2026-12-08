@@ -8,6 +8,8 @@ use crate::palette::Action;
 
 /// The most lines of output looked at to guess what you meant.
 const LOOKED_AT: usize = 60;
+/// The most lines of output `Alt+O` takes things from.
+const PICKED_FROM: usize = 500;
 
 impl App {
     /// The block of the last command that is not one of these.
@@ -42,7 +44,13 @@ impl App {
         Some(crate::share::markdown(&b.command, &self.blocks.output(i, &self.history).unwrap_or_default()))
     }
 
-    /// `brash-diff`, `brash-share`, `brash-watch` and `recipe`: true if `line` was one of them.
+    /// The table in what block `i` printed.
+    pub(crate) fn table_of_block(&self, i: usize) -> Result<crate::table::Table, String> {
+        let output = self.blocks.output(i, &self.history).ok_or("that command left no output")?;
+        crate::table::parse(&output).ok_or_else(|| "there are no columns in that output".to_string())
+    }
+
+    /// `brash-diff`, `brash-share`, `brash-watch`, `brash-table` and `recipe`: true if `line` was one of them.
     pub(crate) fn own_command(&mut self, line: &str) -> bool {
         let (name, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
         let rest = rest.trim();
@@ -59,6 +67,21 @@ impl App {
                 _ => Err("brash-share [svg|md]".to_string()),
             },
             "brash-watch" => return self.start_watch(rest),
+            "brash-table" => {
+                let found = match rest {
+                    "" => self.last_block().ok_or_else(|| "there is no command to look at".to_string()).and_then(|i| self.table_of_block(i)),
+                    file => std::fs::read_to_string(std::path::Path::new(&self.cwd).join(file))
+                        .map_err(|e| format!("cannot read {file}: {e}"))
+                        .and_then(|text| crate::table::parse(&text).ok_or_else(|| format!("there are no columns in {file}"))),
+                };
+                match found {
+                    Ok(table) => {
+                        self.table = Some(table);
+                        return true;
+                    }
+                    Err(e) => Err(e),
+                }
+            }
             // (yours, if you have one, wins)
             "recipe" if !crate::executor::is_alias("recipe") && !crate::session::has_name("recipe") && !crate::completion::on_path("recipe") => match self.recipe(rest) {
                 Ok(Some(lines)) => Ok(lines),
@@ -147,7 +170,35 @@ impl App {
     /// What the bar says while it watches.
     pub fn watch_hint(&self) -> Option<String> {
         let w = self.watch.as_ref()?;
-        (!self.is_running() && self.input_chars.is_empty()).then(|| format!("watching: {} · esc", w.command))
+        (!self.is_running() && self.input_chars.is_empty()).then(|| format!("watching: {} · esc", crate::multiline::one_line(&w.command)))
+    }
+
+    /// `Alt+O`: choose something of what was printed, to put it on the line.
+    pub(crate) fn open_picker(&mut self) {
+        // what the commands printed (not the lines brash puts around), the newest first
+        let mut lines: Vec<String> = Vec::new();
+        for i in (0..self.blocks.len()).rev() {
+            if let Some(output) = self.blocks.output(i, &self.history) {
+                lines.extend(output.lines().rev().map(String::from));
+            }
+            if lines.len() >= PICKED_FROM {
+                lines.truncate(PICKED_FROM);
+                break;
+            }
+        }
+        self.dismiss_completions();
+        self.palette = Some(crate::palette::Palette::picker(&lines));
+    }
+
+    /// Put `thing` where the cursor is, apart from the word before and written for the shell.
+    pub(crate) fn insert_thing(&mut self, thing: &str) {
+        let special = |c: char| c.is_whitespace() || "\"'$&;|<>()`*?[]{}!#\\".contains(c);
+        let thing = if thing.contains(special) { crate::completion::escape_path(thing) } else { thing.to_string() };
+        let at = self.input_cursor.min(self.input_chars.len());
+        let apart = at > 0 && !matches!(self.input_chars[at - 1], ' ' | '\n' | '=' | '/' | '"' | '\'' | ':');
+        let text: Vec<char> = if apart { format!(" {thing}") } else { thing }.chars().collect();
+        self.input_cursor = at + text.len();
+        self.input_chars.splice(at..at, text);
     }
 
     pub(crate) fn open_palette(&mut self) {
@@ -188,6 +239,8 @@ impl App {
                         }
                     }
                     Action::Run(command) => self.run_command(command),
+                    Action::Insert(thing) => self.insert_thing(&thing),
+                    Action::Edit => self.edit = Some(crate::editor::Edit::Line),
                 }
             }
             _ => {}

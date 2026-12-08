@@ -223,6 +223,10 @@ pub struct App {
     pub(crate) suggestion: Option<String>,
     pub watch: Option<crate::watch::Watch>,
     pub palette: Option<crate::palette::Palette>,
+    /// something to open in the editor (the main loop does it)
+    pub edit: Option<crate::editor::Edit>,
+    /// a table to show (the main loop does it)
+    pub table: Option<crate::table::Table>,
     /// text to put in the clipboard (the main loop does it)
     pub clipboard: Option<String>,
 
@@ -274,7 +278,7 @@ fn preview_rest(chars: &[char], cursor: usize, cwd: &str, history: &[String]) ->
     // nothing more in common (`ca` → cal, capsh, cargo...): the last command that began like
     // this line, and otherwise the first match
     let line: String = chars[..cursor].iter().collect();
-    if let Some(h) = history.iter().rev().find(|h| h.len() > line.len() && h.starts_with(line.as_str())) {
+    if let Some(h) = history.iter().rev().find(|h| h.len() > line.len() && h.starts_with(line.as_str()) && !h.contains('\n')) {
         return h[line.len()..].to_string();
     }
     match found.first() {
@@ -312,7 +316,7 @@ impl App {
             && self.ed.search.is_none()
             && self.completions.is_empty()
             && self.input_cursor == self.input_chars.len()
-            && self.input_chars.iter().any(|c| !c.is_whitespace())
+            && self.input_chars.rsplit(|&c| c == '\n').next().is_some_and(|line| line.iter().any(|c| !c.is_whitespace()))
     }
 
     /// `→`, `End`, `Ctrl+E` and `Ctrl+F` at the end of the line take the faint text as typed.
@@ -364,6 +368,7 @@ impl App {
         let cmd_history = crate::history::Store::new(cfg.history_file.as_deref(), cfg.history_size).load();
         // the shell must be known before anything runs it (the alias lookup does)
         problems.extend(crate::executor::init_shell(cfg.shell.as_deref()));
+        crate::editor::configure(cfg.editor.as_deref());
         crate::segments::init(&cfg.segments, cfg.segment_ttl, &cfg.segment_copy);
         crate::executor::warm_aliases();
         if cfg.auto_upgrade && crate::upgrade::self_updates() {
@@ -470,6 +475,8 @@ impl App {
             suggestion: None,
             watch: None,
             palette: None,
+            edit: None,
+            table: None,
             clipboard: None,
             running_command: String::new(),
             running_cwd: String::new(),
@@ -648,7 +655,7 @@ impl App {
     /// What block mode says next to the line.
     pub fn block_hint(&self) -> Option<String> {
         let i = self.blocks.selected?;
-        Some(format!("block {}/{} · c y m copy · s svg · d diff · w watch · ⏎ edit · ␣ fold", i + 1, self.blocks.len()))
+        Some(format!("block {}/{}", i + 1, self.blocks.len()))
     }
 
     /// Show what one of brash's own commands says, as the output of a command.
@@ -1173,12 +1180,13 @@ impl App {
         let old_git = self.git_info();
         let prev_last = self.last;
 
-        if self.own_command(&trimmed) {
+        if !trimmed.contains('\n') && self.own_command(&trimmed) {
             return;
         }
 
         // `z words` is a `cd` to a directory you use
-        let line = match self.jump(&trimmed) {
+        let several = trimmed.contains('\n');
+        let line = match self.jump(&trimmed).filter(|_| !several) {
             Some(Ok(line)) => line,
             Some(Err(error)) => {
                 self.push_block(Block {
@@ -1205,7 +1213,8 @@ impl App {
         // the shell that stays does `cd`, `export` and the like itself: brash follows it
         let first = line.split_whitespace().next().unwrap_or("");
         let ours = !self.wants_session() || matches!(first, "clear" | "exit" | "quit" | "brash-update" | "brash-upgrade" | "brash-version" | "brash-themes");
-        let builtin = if ours {
+        // (of several lines, all of it is the shell's)
+        let builtin = if ours && !several {
             handle_builtin(&crate::executor::expand_builtin_alias(&line), &old_cwd, self.prev_cwd.as_deref(), &mut self.dir_stack)
         } else {
             BuiltinResult::None
@@ -1382,7 +1391,7 @@ impl App {
     // ── the shell that stays (`persistent_shell`) ───────────────────────────
 
     fn wants_session(&self) -> bool {
-        self.config.persistent_shell && !self.session_failed && std::path::Path::new(&crate::executor::shell()).file_name().is_some_and(|n| n == "bash")
+        self.config.persistent_shell && !self.session_failed && crate::session::Kind::of(&crate::executor::shell()).is_some()
     }
 
     fn note(&mut self, text: &str) {
@@ -1404,8 +1413,9 @@ impl App {
         if !self.wants_session() || self.session.is_some() {
             return;
         }
-        let started = crate::session::Shell::new().map_err(|e| e.to_string()).and_then(|mut shell| {
-            let handle = crate::executor::spawn_shell(&shell.arguments(), &self.cwd, self.term_cols, self.term_rows, self.event_tx.clone()).map_err(|e| e.to_string())?;
+        let Some(kind) = crate::session::Kind::of(&crate::executor::shell()) else { return };
+        let started = crate::session::Shell::new(kind).map_err(|e| e.to_string()).and_then(|mut shell| {
+            let handle = crate::executor::spawn_shell(&shell.arguments(), &shell.variables(), &self.cwd, self.term_cols, self.term_rows, self.event_tx.clone()).map_err(|e| e.to_string())?;
             shell.idle = Some(handle);
             Ok(shell)
         });

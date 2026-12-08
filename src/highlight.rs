@@ -24,7 +24,7 @@ const SHELL_WORDS: &[&str] = &[
     "fi", "for", "function", "getopts", "hash", "help", "history", "if", "in", "jobs", "kill", "let", "local", "logout", "popd", "printf",
     "pushd", "pwd", "read", "readonly", "return", "select", "set", "shift", "shopt", "source", "suspend", "test", "then", "time", "times",
     "trap", "true", "type", "typeset", "ulimit", "umask", "unalias", "unset", "until", "wait", "while", "quit", "clear", "z",
-    "brash-version", "brash-update", "brash-themes", "brash-diff", "brash-share", "brash-watch", "recipe",
+    "brash-version", "brash-update", "brash-themes", "brash-diff", "brash-share", "brash-watch", "brash-table", "recipe",
 ];
 
 /// After these, another command comes.
@@ -79,13 +79,18 @@ pub fn kinds(line: &[char], cursor: usize, cwd: &str, lookup: &Lookup) -> Vec<Ki
     let (mut i, mut command_next, mut target_next) = (0, true, false);
     while i < line.len() {
         let c = line[i];
+        if c == '\n' {
+            (command_next, target_next) = (true, false);
+        }
         if c.is_whitespace() {
             i += 1;
             continue;
         }
         if c == '#' {
-            out[i..].fill(Kind::Comment);
-            break;
+            let end = line[i..].iter().position(|&c| c == '\n').map_or(line.len(), |n| i + n);
+            out[i..end].fill(Kind::Comment);
+            i = end;
+            continue;
         }
         if operator(c) {
             out[i] = Kind::Operator;
@@ -213,6 +218,11 @@ mod tests {
         assert_eq!(painted("mine; nothing x", None), "cccc| uuuuuuu  ");
         assert_eq!(painted("$EDITOR 'a b' ${x}y", None), "vvvvvvv ttttt vvvv ");
         assert_eq!(painted("ls 2>&1 && ls", None), "cc  ||  || cc");
+    }
+
+    #[test]
+    fn each_line_has_its_command() {
+        assert_eq!(painted("ls # a\nnothing x", None), "cc ### uuuuuuu  ");
     }
 
     #[test]

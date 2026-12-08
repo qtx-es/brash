@@ -107,8 +107,12 @@ fn completions(app: &App, buf: &mut Buffer) -> Option<u16> {
     // borders and a space at each side
     let w = (longest + about + 4).max(width(&footer) + 2).min(cols as usize) as u16;
     // under the word being completed, as far as it fits
-    let word: String = app.input_chars.iter().take(app.completion_base).collect();
-    let column = (crate::ui::prompt_width(app) + width(&word)) % cols as usize;
+    let before = &app.input_chars[..app.completion_base.min(app.input_chars.len())];
+    let (word, lead) = match before.iter().rposition(|&c| c == '\n') {
+        Some(i) => (before[i + 1..].iter().collect::<String>(), width(crate::ui::MORE)),
+        None => (before.iter().collect(), crate::ui::prompt_width(app)),
+    };
+    let column = (lead + width(&word)) % cols as usize;
     let x = (column.saturating_sub(2) as u16).min(cols - w);
     let accent = Style::default().fg(crate::theme::colors().accent).add_modifier(Modifier::REVERSED | Modifier::BOLD);
     let inner = (w as usize).saturating_sub(4);
@@ -174,7 +178,7 @@ fn history(app: &App, buf: &mut Buffer) -> Option<u16> {
         };
         let pointer = Span::styled(if chosen { "▸ " } else { "  " }, Style::default().fg(theme.accent).bold());
         let mut spans = vec![pointer, mark];
-        let text = cut(&m.command, command_room);
+        let text = cut(&crate::multiline::one_line(&m.command), command_room);
         let plain = if chosen { Style::default().add_modifier(Modifier::BOLD) } else { Style::default() };
         let hit = plain.fg(theme.accent).add_modifier(Modifier::BOLD | Modifier::UNDERLINED);
         for (k, c) in text.chars().enumerate() {
@@ -217,8 +221,67 @@ fn palette(app: &App, buf: &mut Buffer) -> Option<u16> {
             ])
         })
         .collect();
-    let footer = format!(" {} · ⏎ do it · esc ", if p.query.is_empty() { "type to find".to_string() } else { p.query.clone() });
+    let footer = format!(" {} · ⏎ {} · esc ", if p.query.is_empty() { "type to find".to_string() } else { p.query.clone() }, p.verb);
     Some(boxed(buf, 0, w, rows, footer))
+}
+
+/// What can be done with a block: the key and what it does, row by row.
+const BLOCK_KEYS: &[(&str, &str)] = &[
+    ("↑ ↓", "other block"), ("⏎", "edit command"), ("space", "fold"),
+    ("c", "copy output"), ("y", "copy command"), ("m", "copy Markdown"),
+    ("e", "open in editor"), ("t", "see as table"), ("d", "compare"),
+    ("s", "save as SVG"), ("w", "watch files"), ("/", "search"),
+];
+/// A key and what it does.
+const CELL: usize = 22;
+
+/// The columns of keys that fit, and the rows the box takes.
+fn block_help_shape(cols: u16) -> (usize, u16) {
+    let columns = ((cols.saturating_sub(2)) as usize / CELL).clamp(1, 3);
+    (columns, BLOCK_KEYS.len().div_ceil(columns) as u16 + 2)
+}
+
+/// How many rows the box of block mode takes, of the `avail` above the bar. 0: it is not shown.
+pub fn block_help_rows(app: &App, cols: u16, avail: u16) -> u16 {
+    let height = block_help_shape(cols).1;
+    // some of the block has to be in sight
+    if app.blocks.selected.is_some() && cols >= 24 && avail >= height + 4 { height } else { 0 }
+}
+
+/// The box with the keys of block mode, at the bottom of `buf`.
+pub fn block_help(app: &App, buf: &mut Buffer) {
+    let Some((i, block)) = app.blocks.selected.and_then(|i| Some((i, app.blocks.get(i)?))) else { return };
+    let cols = buf.area.width;
+    let (columns, height) = block_help_shape(cols);
+    let area = Rect::new(0, buf.area.bottom().saturating_sub(height), cols, height);
+    let theme = crate::theme::colors();
+    let inner = cols as usize - 2;
+    let cell = (inner / columns).max(CELL);
+    let key = Style::default().fg(theme.accent).add_modifier(Modifier::BOLD);
+    let rows: Vec<Line<'static>> = BLOCK_KEYS
+        .chunks(columns)
+        .map(|row| {
+            Line::from(
+                row.iter()
+                    .flat_map(|(k, what)| {
+                        let text = cut(what, cell.saturating_sub(7));
+                        let pad = cell.saturating_sub(7 + width(&text));
+                        [Span::styled(format!(" {k:<5} "), key), Span::raw(text + &" ".repeat(pad))]
+                    })
+                    .collect::<Vec<_>>(),
+            )
+        })
+        .collect();
+    let mark = if block.ok { Span::styled("✓", Style::default().fg(theme.success)) } else { Span::styled("✗", Style::default().fg(theme.error)) };
+    let command = cut(&crate::multiline::one_line(&block.command), inner.saturating_sub(24));
+    let title = Line::from(vec![Span::styled(format!(" block {}/{} ", i + 1, app.blocks.len()), Style::default().add_modifier(Modifier::BOLD)), mark, Span::raw(format!(" {command} "))]);
+    Clear.render(area, buf);
+    let frame = Block::default()
+        .borders(Borders::ALL)
+        .border_style(Style::default().fg(theme.border))
+        .title_top(title)
+        .title_bottom(Line::from(Span::styled(" esc: back to the line ", Style::default().dim())).right_aligned());
+    Paragraph::new(rows).block(frame).render(area, buf);
 }
 
 /// Draw what is open over `buf` (the rows above the bar). Returns the first row it covers.

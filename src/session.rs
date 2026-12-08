@@ -1,4 +1,4 @@
-//! `persistent_shell`: one bash that stays for the whole session and runs every command, so that
+//! `persistent_shell`: one bash or zsh that stays for the whole session and runs every command, so that
 //! its variables, functions and directory stay from one to the next, and it can stop, resume and
 //! keep jobs (`Ctrl+Z`, `fg`, `bg`).
 //!
@@ -62,10 +62,28 @@ const PAGERS: &[(&str, &str)] = &[
     ("DELTA_PAGER", "cat"),
 ];
 
+/// The shells that can stay.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Kind {
+    Bash,
+    Zsh,
+}
+
+impl Kind {
+    pub fn of(shell: &str) -> Option<Kind> {
+        match std::path::Path::new(shell).file_name()?.to_str()? {
+            "bash" => Some(Kind::Bash),
+            "zsh" => Some(Kind::Zsh),
+            _ => None,
+        }
+    }
+}
+
 /// Variables of the shell that are its own business, not brash's.
-const OWN: &[&str] = &["_", "SHLVL", "PWD", "OLDPWD", "PS0", "PS1", "PS2", "PROMPT_COMMAND", "SHELL", "BRASH", "TERM", "COLUMNS", "LINES"];
+const OWN: &[&str] = &["_", "SHLVL", "PWD", "OLDPWD", "PS0", "PS1", "PS2", "PROMPT_COMMAND", "SHELL", "BRASH", "TERM", "COLUMNS", "LINES", "ZDOTDIR"];
 
 pub struct Shell {
+    kind: Kind,
     /// a directory only its owner can enter, with the files shared with the shell
     dir: PathBuf,
     prefix: Vec<u8>,
@@ -165,6 +183,111 @@ PROMPT_COMMAND='__brash_ec=$?; for __brash_p in "${{__brash_user_pc[@]}}"; do __
     )
 }
 
+/// What zsh reads first, from the directory of the session: your `.zshenv`, from where it is.
+fn zsh_env_file(dir: &str, own: Option<&str>) -> String {
+    let own = own.map_or_else(|| "$HOME".to_string(), shell_quote);
+    format!(
+        r#"ZDOTDIR={own}
+[[ -f $ZDOTDIR/.zshenv ]] && . $ZDOTDIR/.zshenv
+__brash_zdot=${{ZDOTDIR:-$HOME}}
+ZDOTDIR={dir}
+"#,
+        dir = shell_quote(dir),
+    )
+}
+
+/// What zsh reads next: your `.zshrc`, and then what brash needs.
+fn zsh_startup_file(dir: &str, word: &str, own: bool) -> String {
+    let names: Vec<&str> = PAGERS.iter().map(|p| p.0).collect();
+    let quiet: Vec<String> = PAGERS.iter().map(|(k, v)| format!("{k}={}", shell_quote(v))).collect();
+    // a `ZDOTDIR` that was not set stays unset
+    let restore = if own { "" } else { "[[ $ZDOTDIR == $HOME ]] && unset ZDOTDIR" };
+    format!(
+        r#"ZDOTDIR=$__brash_zdot
+unset __brash_zdot
+[[ -f $ZDOTDIR/.zshrc ]] && . $ZDOTDIR/.zshrc
+{restore}
+unsetopt zle prompt_cr prompt_sp banghist beep ignore_eof
+setopt monitor no_check_jobs
+unset HISTFILE
+SAVEHIST=0
+alias +=pushd
+alias -- -=popd
+typeset -A __brash_pagers
+for __brash_v in {names}; do
+    (( ${{(P)+__brash_v}} )) && __brash_pagers[$__brash_v]=${{(P)__brash_v}}
+done
+__brash_own_pagers() {{
+    local v
+    for v in {names}; do
+        if (( ${{+__brash_pagers[$v]}} )); then export "$v=${{__brash_pagers[$v]}}"; else unset $v; fi
+    done
+}}
+__brash_ret() {{ return $1 }}
+__brash_first() {{ __brash_ec=$? }}
+__brash_mark() {{
+    stty -echo 2>/dev/null
+    PROMPT= RPROMPT= PS2=
+    export {quiet}
+    command env -0 >| {env} 2>/dev/null
+    print -rl -- ${{(k)aliases}} ${{(k)functions}} >| {names_file} 2>/dev/null
+    printf '\033]6973;{word};%s;%s;%s\007' "$__brash_ec" "${{#jobstates}}" "$PWD"
+}}
+__brash_exit() {{ command rm -rf -- {dir} }}
+precmd_functions=(__brash_first $precmd_functions __brash_mark)
+zshexit_functions+=(__brash_exit)
+"#,
+        names = names.join(" "),
+        quiet = quiet.join(" "),
+        env = shell_quote(&format!("{dir}/env")),
+        names_file = shell_quote(&format!("{dir}/names")),
+        dir = shell_quote(dir),
+    )
+}
+
+/// Errors of a command say they come from the file it was read from: that part is taken out.
+fn tidy(output: Vec<u8>, file: &[u8]) -> Vec<u8> {
+    let find = |hay: &[u8]| hay.windows(file.len()).position(|w| w == file);
+    if file.is_empty() || find(&output).is_none() {
+        return output;
+    }
+    let digits = |s: &[u8]| s.iter().take_while(|b| b.is_ascii_digit()).count();
+    let mut out = Vec::with_capacity(output.len());
+    let mut rest = &output[..];
+    while let Some(i) = find(rest) {
+        out.extend_from_slice(&rest[..i]);
+        let after = &rest[i + file.len()..];
+        // bash: `FILE: line 3: message`
+        if let Some(r) = after.strip_prefix(b": line ".as_slice()) {
+            let n = digits(r);
+            if n > 0 && r[n..].starts_with(b": ") {
+                rest = &r[n + 2..];
+                continue;
+            }
+        }
+        // zsh: `FILE:3: message`, or `FILE:cd:3: message`
+        if let Some(r) = after.strip_prefix(b":".as_slice()) {
+            let name = r.iter().take_while(|b| b.is_ascii_alphabetic() || **b == b'_').count();
+            let r2 = if name > 0 && r.get(name) == Some(&b':') { &r[name + 1..] } else { r };
+            let n = digits(r2);
+            if n > 0 && r2[n..].starts_with(b": ") {
+                if r2.len() < r.len() {
+                    out.extend_from_slice(&r[..name]);
+                    out.extend_from_slice(b": ");
+                } else {
+                    out.extend_from_slice(b"zsh: ");
+                }
+                rest = &r2[n + 2..];
+                continue;
+            }
+        }
+        out.extend_from_slice(file);
+        rest = after;
+    }
+    out.extend_from_slice(rest);
+    out
+}
+
 fn parse_env(text: &[u8]) -> HashMap<String, String> {
     text.split(|&b| b == 0)
         .filter_map(|entry| {
@@ -176,14 +299,16 @@ fn parse_env(text: &[u8]) -> HashMap<String, String> {
 }
 
 impl Shell {
-    /// Make the files; the caller starts `bash` with `arguments` and puts its terminal in `idle`.
-    pub fn new() -> std::io::Result<Shell> {
+    /// Make the files; the caller starts the shell with `arguments` and `variables`, and puts its
+    /// terminal in `idle`.
+    pub fn new(kind: Kind) -> std::io::Result<Shell> {
         let word = secret();
         let base = base();
         sweep(&base);
         let dir = base.join(format!("brash-shell-{}-{}", std::process::id(), secret()));
         std::fs::DirBuilder::new().mode(0o700).create(&dir)?;
         let shell = Shell {
+            kind,
             prefix: format!("\x1b]6973;{word};").into_bytes(),
             dir,
             idle: None,
@@ -191,12 +316,31 @@ impl Shell {
             carry: Vec::new(),
             env: None,
         };
-        write_private(&shell.dir.join("rc"), &startup_file(&shell.dir.to_string_lossy(), &word))?;
+        let dir = shell.dir.to_string_lossy();
+        match kind {
+            Kind::Bash => write_private(&shell.dir.join("rc"), &startup_file(&dir, &word))?,
+            Kind::Zsh => {
+                let own = std::env::var("ZDOTDIR").ok().filter(|d| !d.is_empty());
+                write_private(&shell.dir.join(".zshenv"), &zsh_env_file(&dir, own.as_deref()))?;
+                write_private(&shell.dir.join(".zshrc"), &zsh_startup_file(&dir, &word, own.is_some()))?;
+            }
+        }
         Ok(shell)
     }
 
     pub fn arguments(&self) -> Vec<String> {
-        vec!["--rcfile".into(), self.dir.join("rc").to_string_lossy().into_owned(), "--noediting".into(), "-i".into()]
+        match self.kind {
+            Kind::Bash => vec!["--rcfile".into(), self.dir.join("rc").to_string_lossy().into_owned(), "--noediting".into(), "-i".into()],
+            Kind::Zsh => vec!["-i".into()],
+        }
+    }
+
+    /// What its environment needs to find the files.
+    pub fn variables(&self) -> Vec<(&'static str, String)> {
+        match self.kind {
+            Kind::Bash => Vec::new(),
+            Kind::Zsh => vec![("ZDOTDIR", self.dir.to_string_lossy().into_owned())],
+        }
     }
 
     /// Prepare `command`, to be run in `cwd`, and return what is typed to the shell to run it.
@@ -224,6 +368,7 @@ impl Shell {
         let mut buf = std::mem::take(&mut self.carry);
         buf.extend_from_slice(data);
         let n = self.prefix.len();
+        let file = self.dir.join("cmd").into_os_string().into_encoded_bytes();
         if let Some(i) = buf.windows(n).position(|w| w == self.prefix) {
             let Some(len) = buf[i + n..].iter().position(|&b| b == 7) else {
                 self.carry = buf.split_off(i);
@@ -232,6 +377,7 @@ impl Shell {
             let said = String::from_utf8_lossy(&buf[i + n..i + n + len]).into_owned();
             let after = buf.split_off(i + n + len + 1);
             buf.truncate(i);
+            let buf = tidy(buf, &file);
             let mut parts = said.splitn(3, ';');
             let code = parts.next().and_then(|s| s.trim().parse().ok()).unwrap_or(1);
             let jobs = parts.next().and_then(|s| s.trim().parse().ok()).unwrap_or(0);
@@ -240,7 +386,7 @@ impl Shell {
         }
         let begun = (1..n.min(buf.len() + 1)).rev().find(|&k| buf.ends_with(&self.prefix[..k])).unwrap_or(0);
         self.carry = buf.split_off(buf.len() - begun);
-        (buf, None)
+        (tidy(buf, &file), None)
     }
 
     pub fn read_names(&self) {
@@ -278,7 +424,7 @@ mod tests {
 
     #[test]
     fn the_mark_is_taken_out_even_in_pieces() {
-        let mut s = Shell::new().unwrap();
+        let mut s = Shell::new(Kind::Bash).unwrap();
         let mark = [&s.prefix[..], b"3;2;/a;b\x07"].concat();
         let whole = [b"out".to_vec(), mark.clone(), b"later".to_vec()].concat();
         let done = || Done { code: 3, jobs: 2, cwd: "/a;b".into() };
@@ -305,7 +451,7 @@ mod tests {
     #[test]
     fn the_files_are_private_and_go_with_it() {
         use std::os::unix::fs::PermissionsExt;
-        let mut s = Shell::new().unwrap();
+        let mut s = Shell::new(Kind::Bash).unwrap();
         let line = s.command("echo hi", "/there's", false).unwrap();
         let line = String::from_utf8(line).unwrap();
         assert!(line.starts_with(". ") && line.contains("/cmd") && line.ends_with('\n'), "{line}");
@@ -315,6 +461,15 @@ mod tests {
         assert!(cmd.contains("|| cd -- '/there'\\''s'\n") && cmd.ends_with("\necho hi\n"), "{cmd}");
         drop(s);
         assert!(!dir.exists());
+    }
+
+    #[test]
+    fn errors_do_not_say_the_file_they_were_read_from() {
+        let t = |s: &str| String::from_utf8(tidy(s.as_bytes().to_vec(), b"/run/x/cmd")).unwrap();
+        assert_eq!(t("bash: /run/x/cmd: line 4: gti: command not found\r\n"), "bash: gti: command not found\r\n");
+        assert_eq!(t("/run/x/cmd:2: command not found: gti\n"), "zsh: command not found: gti\n");
+        assert_eq!(t("/run/x/cmd:cd:2: no such file\n"), "cd: no such file\n");
+        assert_eq!(t("cat /run/x/cmd\n/run/x/cmd: text"), "cat /run/x/cmd\n/run/x/cmd: text");
     }
 
     #[test]
@@ -333,7 +488,7 @@ mod tests {
 
     #[test]
     fn what_the_environment_changes() {
-        let mut s = Shell::new().unwrap();
+        let mut s = Shell::new(Kind::Bash).unwrap();
         let env = s.dir.join("env");
         std::fs::write(&env, b"BRASH_T_A=1\0PWD=/x\0PAGER=cat\0BASH_FUNC_f%%=()\0").unwrap();
         assert_eq!(s.environment(), [("BRASH_T_A".to_string(), Some("1".to_string()))]);

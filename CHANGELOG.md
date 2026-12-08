@@ -3,6 +3,17 @@
 `brash-update` prints the entries of the versions after yours before it offers to update.
 The headings are the version numbers (`## 0.1.5`); keep them that way.
 
+## 0.1.18
+- Commands of several lines: `Enter` on an unfinished one goes to the next line (`Alt+Enter`
+  anywhere), `↑`/`↓` move in it, pastes keep their lines and the history keeps them whole.
+- `Ctrl+X Ctrl+E` edits the line in your editor, and `e` on a block opens its output; `editor` in
+  `[system]` chooses it (an alias works).
+- `Alt+O` takes a path, hash or number of the output and puts it on the line.
+- `t` on a block, or `brash-table [file]`: the output as a table to sort, filter and take cells of.
+- The persistent shell also works with zsh, and the errors of its commands no longer show the file
+  they were read from.
+- In block mode a box lists what each key does.
+
 ## 0.1.17
 - A persistent shell (`persistent_shell = 1`, bash): variables, functions and `source` stay from
   one command to the next, and `Ctrl+Z`, `fg`, `bg` and `jobs` work.

@@ -813,7 +813,7 @@ fn expand_with(fmt: &str, ctx: &PromptCtx, banner: bool) -> Prompt {
             // current git branch (empty outside a repository) -- brash extension
             'g' => b.push(ctx.git_branch.unwrap_or(""), Role::Git(ctx.git_state)),
             // the line printed when a command runs (brash extensions)
-            'c' => b.push(ctx.command.unwrap_or(""), Role::Command),
+            'c' => b.push(&crate::multiline::one_line(ctx.command.unwrap_or("")), Role::Command),
             'm' => b.push("◆", Role::Mark),
             'M' => b.push("❯", Role::Arrow),
             'G' => {

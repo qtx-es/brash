@@ -76,7 +76,7 @@ fn private(path: &Path) {
 fn load_from(path: &Path, max: usize) -> Vec<String> {
     let Ok(content) = std::fs::read_to_string(path) else { return Vec::new() };
     private(path);
-    let lines: Vec<String> = content.lines().filter(|l| !l.is_empty()).map(String::from).collect();
+    let lines: Vec<String> = content.lines().filter(|l| !l.is_empty()).map(crate::multiline::restored).collect();
     if lines.len() <= max {
         return lines;
     }
@@ -94,7 +94,7 @@ fn compact(path: &Path, keep: &[String]) {
     let written = (|| -> std::io::Result<()> {
         let mut f = OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp)?;
         for l in keep {
-            writeln!(f, "{}", l)?;
+            writeln!(f, "{}", crate::multiline::kept(l))?;
         }
         f.flush()
     })();
@@ -110,7 +110,7 @@ fn append_to(path: &Path, cmd: &str) {
         let _ = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir);
     }
     if let Ok(mut f) = OpenOptions::new().append(true).create(true).mode(0o600).open(path) {
-        let _ = writeln!(f, "{}", cmd);
+        let _ = writeln!(f, "{}", crate::multiline::kept(cmd));
         private(path);
     }
 }

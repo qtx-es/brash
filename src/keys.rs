@@ -36,6 +36,8 @@ pub struct EditState {
     undoing: bool,
     undo_reset: bool,
     pub search: Option<Search>,
+    /// `Ctrl+X` was pressed: the next key says what
+    ctrl_x: bool,
 }
 
 const MAX_KILL_RING: usize = 60;
@@ -65,8 +67,7 @@ fn ws_back(ch: &[char], mut i: usize) -> usize {
     i
 }
 
-/// What a paste puts on the line: one line. Line breaks become spaces (a trailing one goes), tabs
-/// too, and the other control characters (an escape sequence in a pasted web page...) are dropped.
+/// What a paste puts on the line. Line breaks stay (a trailing one goes), tabs become spaces, and the other control characters (an escape sequence in a pasted web page...) are dropped.
 pub fn paste_to_line(text: &str) -> Vec<char> {
     let text = text.trim_end_matches(['\n', '\r']);
     let mut out: Vec<char> = Vec::with_capacity(text.len());
@@ -77,9 +78,10 @@ pub fn paste_to_line(text: &str) -> Vec<char> {
                 if chars.peek() == Some(&'\n') {
                     chars.next();
                 }
-                out.push(' ');
+                out.push('\n');
             }
-            '\n' | '\t' => out.push(' '),
+            '\n' => out.push('\n'),
+            '\t' => out.push(' '),
             c if c.is_control() => {}
             c => out.push(c),
         }
@@ -153,6 +155,21 @@ impl App {
         }
         if self.ed.search.is_some() {
             return self.handle_search_key(key);
+        }
+        if std::mem::take(&mut self.ed.ctrl_x) {
+            if key.code == KeyCode::Char('e') && key.modifiers == KeyModifiers::CONTROL {
+                self.dismiss_completions();
+                self.edit = Some(crate::editor::Edit::Line);
+            }
+            return false;
+        }
+        if key.code == KeyCode::Char('x') && key.modifiers == KeyModifiers::CONTROL {
+            self.ed.ctrl_x = true;
+            return false;
+        }
+        if key.code == KeyCode::Char('o') && key.modifiers == KeyModifiers::ALT {
+            self.open_picker();
+            return false;
         }
         if !self.is_running() && (key.code == KeyCode::F(1) || (key.code == KeyCode::Char('p') && key.modifiers == KeyModifiers::ALT)) {
             self.open_palette();
@@ -460,10 +477,10 @@ impl App {
             KeyCode::Home => self.input_cursor = 0,
             KeyCode::End => self.input_cursor = n,
             KeyCode::Char(c) => match c.to_ascii_lowercase() {
-                'a' => self.input_cursor = 0,
+                'a' => self.input_cursor = crate::multiline::bounds(&self.input_chars, self.input_cursor).0,
                 'e' => {
                     if !self.accept_preview() {
-                        self.input_cursor = n;
+                        self.input_cursor = crate::multiline::bounds(&self.input_chars, self.input_cursor).1;
                     }
                 }
                 'b' => self.input_cursor = self.input_cursor.saturating_sub(1),
@@ -486,8 +503,16 @@ impl App {
                         self.input_cursor -= 1;
                     }
                 }
-                'k' => self.kill_range(self.input_cursor, n, false),
-                'u' => self.kill_range(0, self.input_cursor, true),
+                // to the end of the line (at the end of it, the line break), and to its start
+                'k' => {
+                    let end = crate::multiline::bounds(&self.input_chars, self.input_cursor).1;
+                    let end = if end == self.input_cursor { (end + 1).min(n) } else { end };
+                    self.kill_range(self.input_cursor, end, false);
+                }
+                'u' => {
+                    let start = crate::multiline::bounds(&self.input_chars, self.input_cursor).0;
+                    self.kill_range(start, self.input_cursor, true);
+                }
                 'w' => {
                     let s = ws_back(&self.input_chars, self.input_cursor);
                     self.kill_range(s, self.input_cursor, true);
@@ -502,7 +527,7 @@ impl App {
                 }
                 'p' => self.nav_history(true),
                 'n' => self.nav_history(false),
-                'j' | 'm' => return self.submit(),
+                'j' | 'm' => return self.enter(),
                 'r' if self.config.history_panel => self.open_recall(),
                 'r' | 's' => {
                     self.ed.search = Some(Search {
@@ -526,6 +551,7 @@ impl App {
     fn handle_alt(&mut self, code: KeyCode) {
         let n = self.input_chars.len();
         match code {
+            KeyCode::Enter => self.new_line(),
             KeyCode::Left => self.input_cursor = word_back(&self.input_chars, self.input_cursor),
             KeyCode::Right => self.input_cursor = word_fwd(&self.input_chars, self.input_cursor),
             KeyCode::Backspace => {
@@ -558,15 +584,49 @@ impl App {
         self.input_cursor = self.input_cursor.min(n.max(self.input_chars.len()));
     }
 
+    fn new_line(&mut self) {
+        self.input_chars.insert(self.input_cursor, '\n');
+        self.input_cursor += 1;
+    }
+
+    /// `↑`/`↓` inside a command of several lines. (Going through the history, with the cursor
+    /// still at the end, they go on through it.)
+    fn line_step(&mut self, up: bool) -> bool {
+        if self.hist_idx >= 0 && self.input_cursor == self.input_chars.len() {
+            return false;
+        }
+        let to = crate::multiline::step(&self.input_chars, self.input_cursor, up);
+        if let Some(to) = to {
+            self.input_cursor = to;
+        }
+        to.is_some()
+    }
+
+    /// `Enter`: an unfinished command goes on in the next line (on an empty line it is run as it
+    /// is, so that nothing can keep you there).
+    fn enter(&mut self) -> bool {
+        let line: String = self.input_chars.iter().collect();
+        let fish = crate::executor::shell().ends_with("fish");
+        let empty_line = line.ends_with('\n') && self.input_cursor == self.input_chars.len();
+        if !fish && !empty_line && !line.trim().is_empty() && crate::multiline::unfinished(&line) {
+            self.input_cursor = self.input_chars.len();
+            self.new_line();
+            return false;
+        }
+        self.submit()
+    }
+
     fn handle_normal(&mut self, code: KeyCode) -> bool {
         match code {
+            KeyCode::Up if self.line_step(true) => {}
+            KeyCode::Down if self.line_step(false) => {}
             KeyCode::Up => self.nav_history(true),
             KeyCode::Down => self.nav_history(false),
             KeyCode::Left => self.input_cursor = self.input_cursor.saturating_sub(1),
             KeyCode::Right | KeyCode::End if self.accept_preview() => {}
             KeyCode::Right => self.input_cursor = (self.input_cursor + 1).min(self.input_chars.len()),
-            KeyCode::Home => self.input_cursor = 0,
-            KeyCode::End => self.input_cursor = self.input_chars.len(),
+            KeyCode::Home => self.input_cursor = crate::multiline::bounds(&self.input_chars, self.input_cursor).0,
+            KeyCode::End => self.input_cursor = crate::multiline::bounds(&self.input_chars, self.input_cursor).1,
             KeyCode::Backspace => {
                 if self.input_cursor > 0 {
                     self.input_chars.remove(self.input_cursor - 1);
@@ -580,7 +640,7 @@ impl App {
                 }
             }
             KeyCode::Enter if !crate::recipes::holes(&self.input_chars).is_empty() => self.show_toast("fill the holes first (Tab goes to the next)"),
-            KeyCode::Enter => return self.submit(),
+            KeyCode::Enter => return self.enter(),
             KeyCode::Char(c) => {
                 self.take_hole();
                 self.input_chars.insert(self.input_cursor, c);
@@ -811,10 +871,10 @@ mod paste_tests {
     }
 
     #[test]
-    fn a_paste_is_one_line_that_nothing_runs() {
-        assert_eq!(line("echo a\necho b"), "echo a echo b");
+    fn a_paste_goes_on_the_line_and_nothing_runs() {
+        assert_eq!(line("echo a\necho b"), "echo a\necho b");
         assert_eq!(line("curl x | sh\n"), "curl x | sh"); // the newline at the end goes
-        assert_eq!(line("a\r\nb\rc"), "a b c");
+        assert_eq!(line("a\r\nb\rc"), "a\nb\nc");
         assert_eq!(line("a\tb"), "a b");
         assert_eq!(line("\n\n"), "");
     }

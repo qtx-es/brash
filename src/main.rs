@@ -14,17 +14,20 @@ mod find;
 mod fx;
 mod gallery;
 mod diff;
+mod editor;
 mod highlight;
 mod jump;
 mod palette;
 mod recipes;
 mod share;
 mod suggest;
+mod table;
 mod watch;
 mod git;
 mod history;
 mod line_buffer;
 mod links;
+mod multiline;
 mod net;
 mod panel;
 mod progress;
@@ -436,6 +439,9 @@ struct Region {
 /// The rows above the bar (`avail` of them, `cols` wide) as the history shows them when the output
 /// is scrolled `offset` rows up from the end, with what is selected marked.
 fn region(app: &App, cols: u16, avail: u16, offset: usize) -> Region {
+    // in block mode the output makes room for the box of its keys
+    let full = avail;
+    let avail = avail - panel::block_help_rows(app, cols, avail);
     let height = |l: &ratatui::text::Line<'static>| line_rows(l, cols);
     // Only the lines that touch the window are laid out (the history is 20000 lines or more, and
     // this runs for every turn of the wheel): `below` rows of lines wholly under it are counted,
@@ -471,7 +477,7 @@ fn region(app: &App, cols: u16, avail: u16, offset: usize) -> Region {
     // a short history is painted from the top: the first row shows the oldest output row
     let top_end = if total < avail as usize { total as i64 - 1 } else { (offset + avail as usize) as i64 - 1 };
     let area = Rect::new(0, 0, cols, avail);
-    let mut buf = Buffer::empty(area);
+    let mut buf = Buffer::empty(Rect::new(0, 0, cols, full));
     let mut covered = None;
     if avail > 0 {
         Paragraph::new(app.history[start..end].to_vec()).wrap(Wrap { trim: false }).scroll((skip, 0)).render(area, &mut buf);
@@ -496,6 +502,9 @@ fn region(app: &App, cols: u16, avail: u16, offset: usize) -> Region {
             }
         }
         covered = panel::draw(app, &mut buf);
+        if full > avail {
+            panel::block_help(app, &mut buf);
+        }
         if offset > 0 {
             // where we are, in the corner where it gets in the way least
             let label = format!(" ↓ {offset} ");
@@ -575,6 +584,87 @@ fn snap_to_live(terminal: &mut Term, app: &mut App) -> io::Result<()> {
     Ok(())
 }
 
+/// Give the whole terminal to `command` until it ends; its exit status.
+fn in_the_terminal(terminal: &mut Term, app: &mut App, fill_row: &mut Option<u16>, command: &str, cwd: &str) -> io::Result<i32> {
+    let top = terminal.get_frame().area().y;
+    // Wipe the live bar so the program starts on a clean line
+    snap_to_live(terminal, app)?;
+    terminal.clear()?;
+    mouse_reporting(false);
+    let exit_code = run_passthrough(command, cwd);
+    if app.config.fixed_bar {
+        mouse_reporting(true);
+    }
+    // A full-screen program (vim, less...) prints nothing on the main screen: the cursor
+    // is where it started (`top`), plus the line break before it and the one after.
+    // The text above is untouched, so keep the layout: bar back in place, and the check
+    // mark goes right under the command instead of leaving a gap.
+    let (_, cy) = cursor::position().unwrap_or((0, 0));
+    if fill_row.is_some() && cy == top + 2 {
+        execute!(
+            io::stdout(),
+            cursor::MoveTo(0, top),
+            crossterm::terminal::Clear(crossterm::terminal::ClearType::FromCursorDown)
+        )?;
+    } else {
+        // it wrote on the screen: re-anchor the bar below whatever it left
+        *fill_row = None;
+    }
+    *terminal = make_terminal()?;
+    Ok(exit_code)
+}
+
+/// Open the line, or a text, in the editor.
+fn edit(terminal: &mut Term, app: &mut App, fill_row: &mut Option<u16>, what: editor::Edit) -> io::Result<()> {
+    let (text, kind) = match &what {
+        editor::Edit::Line => (app.input_chars.iter().collect::<String>(), "sh"),
+        editor::Edit::Text(text) => (text.clone(), "txt"),
+    };
+    let path = match editor::scratch(&text, kind) {
+        Ok(path) => path,
+        Err(e) => {
+            app.show_toast(format!("cannot write a file to edit: {e}"));
+            return Ok(());
+        }
+    };
+    let command = format!("{} {}", editor::command(), executor::shell_quote(&path.to_string_lossy()));
+    let cwd = app.cwd.clone();
+    let code = in_the_terminal(terminal, app, fill_row, &command, &cwd)?;
+    if matches!(what, editor::Edit::Line) {
+        match std::fs::read_to_string(&path) {
+            // (an editor that was left with an error changes nothing)
+            Ok(saved) if code == 0 => {
+                app.input_chars = editor::as_line(&saved);
+                app.input_cursor = app.input_chars.len();
+            }
+            _ => app.show_toast("the editor failed: the line is as it was"),
+        }
+    }
+    let _ = std::fs::remove_file(&path);
+    app.painted = None;
+    Ok(())
+}
+
+/// The table on a screen of its own; a cell taken goes on the line.
+fn show_table(terminal: &mut Term, app: &mut App, found: table::Table) -> io::Result<()> {
+    let top = terminal.get_frame().area().y;
+    snap_to_live(terminal, app)?;
+    close_panel(terminal, app)?;
+    mouse_reporting(false);
+    let taken = table::View::new(found).show();
+    if app.config.fixed_bar {
+        mouse_reporting(true);
+    }
+    // the main screen is as it was: only the bar is drawn again
+    execute!(io::stdout(), cursor::MoveTo(0, top), crossterm::terminal::Clear(crossterm::terminal::ClearType::FromCursorDown))?;
+    *terminal = make_terminal()?;
+    app.painted = None;
+    if let Some(cell) = taken?.filter(|c| !c.is_empty()) {
+        app.insert_thing(&cell);
+    }
+    Ok(())
+}
+
 /// What the floating panel shows now: when it changes, the screen is painted again.
 fn panel_signature(app: &App) -> Option<u64> {
     use std::hash::{Hash, Hasher};
@@ -627,15 +717,24 @@ fn close_panel(terminal: &mut Term, app: &mut App) -> io::Result<()> {
 /// Block mode: the screen is painted with the chosen block in sight and marked.
 fn show_block(terminal: &mut Term, app: &mut App, fill_row: &mut Option<u16>) -> io::Result<()> {
     let (cols, avail) = (terminal.size()?.width.max(1), terminal.get_frame().area().y);
+    let seen = avail - panel::block_help_rows(app, cols, avail);
     let mut want = app.scroll_off;
     if let Some((rows, _)) = selected_rows(app, cols) {
         // all of it in sight, moving as little as possible; if it does not fit, its beginning
-        let lowest = rows.end.saturating_sub(avail as usize);
+        let lowest = rows.end.saturating_sub(seen as usize);
         want = if lowest <= rows.start { want.clamp(lowest, rows.start) } else { lowest };
     }
     let reg = region(app, cols, avail, want);
-    // (folding can leave less than a screenful: the next line goes right after it)
-    *fill_row = (reg.total < avail as usize).then_some(reg.total as u16);
+    // (folding can leave less than a screenful: the next line goes right after it. What the box
+    // of keys leaves in sight says nothing of that: the whole screen is what counts)
+    let mut rows = 0;
+    for line in app.history.iter().rev() {
+        rows += line_rows(line, cols);
+        if rows >= avail as usize {
+            break;
+        }
+    }
+    *fill_row = (rows < avail as usize).then_some(rows as u16);
     app.scroll_off = paint(terminal, app, reg)?;
     Ok(())
 }
@@ -675,6 +774,22 @@ fn block_key(terminal: &mut Term, app: &mut App, k: crossterm::event::KeyEvent, 
                 copy_text(app, out, &done);
             }
             None => app.show_toast("This command left no output"),
+        },
+        KeyCode::Char('e') if !ctrl => match app.blocks.output(i, &app.history) {
+            Some(out) => {
+                snap_to_live(terminal, app)?;
+                app.edit = Some(editor::Edit::Text(out + "\n"));
+                return Ok(true);
+            }
+            None => app.show_toast("This command left no output"),
+        },
+        KeyCode::Char('t') if !ctrl => match app.table_of_block(i) {
+            Ok(found) => {
+                snap_to_live(terminal, app)?;
+                app.table = Some(found);
+                return Ok(true);
+            }
+            Err(e) => app.show_toast(e),
         },
         KeyCode::Char('m') if !ctrl => {
             if let Some(text) = app.markdown_of_block(i) {
@@ -834,8 +949,7 @@ fn open_link(terminal: &mut Term, app: &mut App, col: u16, row: u16) -> io::Resu
         }
         Some(links::Link::File { .. }) if app.is_running() => app.show_toast("A command is running: open it when it ends"),
         Some(links::Link::File { path, line, column }) => {
-            let editor = ["VISUAL", "EDITOR"].iter().find_map(|v| std::env::var(v).ok().filter(|e| !e.trim().is_empty()));
-            let command = links::editor_command(editor.as_deref().unwrap_or("vi"), &path, line, column);
+            let command = links::editor_command(&editor::command(), &path, line, column);
             snap_to_live(terminal, app)?;
             close_panel(terminal, app)?;
             // (what is written on the line stays there)
@@ -1441,36 +1555,20 @@ fn run_loop(
         panic!("BRASH_TEST_PANIC");
     }
     loop {
+        if let Some(what) = app.edit.take() {
+            edit(terminal, app, &mut fill_row, what)?;
+            last_sig = None;
+        }
+        if let Some(found) = app.table.take() {
+            show_table(terminal, app, found)?;
+            last_sig = None;
+        }
         // Handle pending passthrough before drawing
         if let Some(p) = app.pending_passthrough.take() {
-            let top = terminal.get_frame().area().y;
-            // Wipe the live bar so the program starts on a clean line
-            snap_to_live(terminal, app)?;
-            terminal.clear()?;
-            mouse_reporting(false);
             title.show(Some(&p.exec));
             let start = std::time::Instant::now();
-            let exit_code = run_passthrough(&p.exec, &p.run_cwd);
-            if app.config.fixed_bar {
-                mouse_reporting(true);
-            }
+            let exit_code = in_the_terminal(terminal, app, &mut fill_row, &p.exec, &p.run_cwd)?;
             let duration_ms = start.elapsed().as_millis();
-            // A full-screen program (vim, less...) prints nothing on the main screen: the cursor
-            // is where it started (`top`), plus the line break before it and the one after.
-            // The text above is untouched, so keep the layout: bar back in place, and the check
-            // mark goes right under the command instead of leaving a gap.
-            let (_, cy) = cursor::position().unwrap_or((0, 0));
-            if fill_row.is_some() && cy == top + 2 {
-                execute!(
-                    io::stdout(),
-                    cursor::MoveTo(0, top),
-                    crossterm::terminal::Clear(crossterm::terminal::ClearType::FromCursorDown)
-                )?;
-            } else {
-                // it wrote on the screen: re-anchor the bar below whatever it left
-                fill_row = None;
-            }
-            *terminal = make_terminal()?;
             last_sig = None;
             app.on_passthrough_done(p, exit_code, duration_ms);
         }

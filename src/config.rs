@@ -223,6 +223,8 @@ pub struct Config {
     pub show_banner: bool,
     /// `[system] shell`: the shell every command is handed to (default: `$SHELL`).
     pub shell: Option<String>,
+    /// `[system] editor`: what opens the line, outputs and files (default: `$VISUAL`, `$EDITOR`).
+    pub editor: Option<String>,
     /// `[system] fixed_bar` (default 1): brash scrolls the output with the mouse wheel itself, and the
     /// bar (with the rows above and under it) stays where it is.
     pub fixed_bar: bool,
@@ -309,6 +311,7 @@ impl Default for Config {
             banner: None,
             show_banner: true,
             shell: None,
+            editor: None,
             startup_cmd: None,
             fixed_bar: true,
             persistent_shell: false,
@@ -702,6 +705,7 @@ pub fn parse_full(text: &str) -> (Config, Vec<String>) {
                     Ok(n) => cfg.scrollback_lines = n,
                     Err(_) => warn(format!("scrollback_lines must be a number, not \"{}\"", value)),
                 },
+                "editor" => cfg.editor = Some(value.trim().to_string()),
                 "history_file" => {
                     // empty: no history at all
                     cfg.history_file = Some(expand_home(value.trim()));
@@ -718,7 +722,7 @@ pub fn parse_full(text: &str) -> (Config, Vec<String>) {
                 "banner" | "show_banner" | "mode" | "cycle" | "shift_tab_mode" | "command_preview" | "history_panel" | "highlight" | "suggest" | "progress" | "completion_accept" | "completion_anywhere" | "completion_from" | "tmux_title" | "tmux_mark" | "theme" | "logo_fx" | "logo_fx_ms" | "bottom_margin" | "command_history" => {
                     warn(format!("\"{}\" belongs in [style], not in [system]", key))
                 }
-                _ => warn(format!("unknown key \"{}\" in [system] (the keys are shell, fixed_bar, select_hint, auto_upgrade, update_notice, selection, scrollback_lines, history_file, history_size and cmd)", key)),
+                _ => warn(format!("unknown key \"{}\" in [system] (the keys are shell, fixed_bar, select_hint, auto_upgrade, update_notice, selection, scrollback_lines, history_file, history_size, persistent_shell, editor and cmd)", key)),
             }
             continue;
         }
