@@ -227,6 +227,8 @@ pub struct App {
     pub edit: Option<crate::editor::Edit>,
     /// a table to show (the main loop does it)
     pub table: Option<crate::table::Table>,
+    /// `brash-tour` was asked for: the main loop shows it
+    pub tour: bool,
     /// text to put in the clipboard (the main loop does it)
     pub clipboard: Option<String>,
 
@@ -477,6 +479,7 @@ impl App {
             palette: None,
             edit: None,
             table: None,
+            tour: false,
             clipboard: None,
             running_command: String::new(),
             running_cwd: String::new(),

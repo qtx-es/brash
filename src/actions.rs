@@ -50,7 +50,7 @@ impl App {
         crate::table::parse(&output).ok_or_else(|| "there are no columns in that output".to_string())
     }
 
-    /// `brash-diff`, `brash-share`, `brash-watch`, `brash-table` and `recipe`: true if `line` was one of them.
+    /// `brash-diff`, `brash-share`, `brash-watch`, `brash-table`, `brash-tour` and `recipe`: true if `line` was one of them.
     pub(crate) fn own_command(&mut self, line: &str) -> bool {
         let (name, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
         let rest = rest.trim();
@@ -67,6 +67,10 @@ impl App {
                 _ => Err("brash-share [svg|md]".to_string()),
             },
             "brash-watch" => return self.start_watch(rest),
+            "brash-tour" if rest.is_empty() => {
+                self.tour = true;
+                return true;
+            }
             "brash-table" => {
                 let found = match rest {
                     "" => self.last_block().ok_or_else(|| "there is no command to look at".to_string()).and_then(|i| self.table_of_block(i)),

@@ -54,6 +54,7 @@ fn entries(recipes: &[crate::recipes::Recipe]) -> Vec<Entry> {
         run("Run the last command again when files change", "brash-watch"),
         Entry { title: "Keep a recipe, with {{holes}} to fill".into(), how: "recipe add".into(), action: Line("recipe add ".into()) },
         Entry { title: "Go to a directory you use".into(), how: "z".into(), action: Line("z ".into()) },
+        run("Take the tour of brash", "brash-tour"),
         run("Choose a theme", "brash-themes"),
         run("Update brash", "brash-update"),
     ];

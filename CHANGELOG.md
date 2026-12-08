@@ -3,6 +3,9 @@
 `brash-update` prints the entries of the versions after yours before it offers to update.
 The headings are the version numbers (`## 0.1.5`); keep them that way.
 
+## 0.1.19
+- `brash-tour`: a walk through what brash does, with a little demonstration on each page.
+
 ## 0.1.18
 - Commands of several lines: `Enter` on an unfinished one goes to the next line (`Alt+Enter`
   anywhere), `↑`/`↓` move in it, pastes keep their lines and the history keeps them whole.

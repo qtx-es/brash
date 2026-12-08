@@ -42,6 +42,7 @@ mod spark;
 mod sysinfo;
 mod theme;
 mod tmux;
+mod tour;
 mod ui;
 mod upgrade;
 
@@ -646,6 +647,26 @@ fn edit(terminal: &mut Term, app: &mut App, fill_row: &mut Option<u16>, what: ed
 }
 
 /// The table on a screen of its own; a cell taken goes on the line.
+fn show_tour(terminal: &mut Term, app: &mut App) -> io::Result<()> {
+    let top = terminal.get_frame().area().y;
+    snap_to_live(terminal, app)?;
+    close_panel(terminal, app)?;
+    mouse_reporting(false);
+    let (logo, _) = banner::startup_lines(&app.config, &app.cwd, None);
+    let taken = tour::Tour::new(logo).show();
+    if app.config.fixed_bar {
+        mouse_reporting(true);
+    }
+    // the main screen is as it was: only the bar is drawn again
+    execute!(io::stdout(), cursor::MoveTo(0, top), crossterm::terminal::Clear(crossterm::terminal::ClearType::FromCursorDown))?;
+    *terminal = make_terminal()?;
+    app.painted = None;
+    if let Some(example) = taken? {
+        app.take_command(example);
+    }
+    Ok(())
+}
+
 fn show_table(terminal: &mut Term, app: &mut App, found: table::Table) -> io::Result<()> {
     let top = terminal.get_frame().area().y;
     snap_to_live(terminal, app)?;
@@ -1557,6 +1578,10 @@ fn run_loop(
     loop {
         if let Some(what) = app.edit.take() {
             edit(terminal, app, &mut fill_row, what)?;
+            last_sig = None;
+        }
+        if std::mem::take(&mut app.tour) {
+            show_tour(terminal, app)?;
             last_sig = None;
         }
         if let Some(found) = app.table.take() {

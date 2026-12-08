@@ -338,6 +338,9 @@ See [section 15](#15-building-releases-and-contributing).
 
 ### How a command runs
 
+New here? Type `brash-tour`: a few pages, each with a little demonstration; `←` `→` move, `Enter`
+takes the example of the page to your line (nothing runs until you press `Enter` again), `q` leaves.
+
 You type a command and press Enter. brash:
 
 1. prints the command line (`command_history`), runs the command through your shell
@@ -369,8 +372,9 @@ commands: each command is a fresh `shell -c`, unless you turn on the
 | `exit [code]`, `quit` | leave brash (also `Ctrl+D` on an empty line) |
 | `brash-version` | print the version of brash |
 | `brash-update` | look for a new release, print what is new in it (the `CHANGELOG.md` entries after your version) and ask `Update to brash X? [Y/n]`; on yes it installs it, and you restart brash to use it. It talks on the terminal like any interactive program (`brash --update` does the same from any shell). `brash-upgrade` is its old name |
-
 | `z words` | go to the [directory you use](#going-to-a-directory-you-use) |
+| `brash-tour` | a walk through what brash does |
+| `brash-table [file]` | the last output, or a file, [as a table](#tables) |
 | `brash-diff`, `brash-share`, `brash-watch` | [compare, share or watch](#compare-share-and-watch) what ran |
 | `recipe` | your [commands with holes](#recipes) |
 | `brash-themes` | the [gallery of themes](#choosing-one-and-base16-schemes) |
@@ -440,7 +444,11 @@ The bar is edited like bash's readline:
 | `Ctrl+T`, `Alt+T` | transpose characters / words |
 | `Alt+U`, `Alt+L`, `Alt+C` | upper-case, lower-case, capitalize the word |
 | `Ctrl+_` | undo |
-| paste | the text goes on the line, as one line (line breaks become spaces, control characters are dropped) and **is never run by itself**: read it, then press `Enter`. It needs a terminal that supports bracketed paste (all the usual ones do); while a program runs, the text goes to it as typed |
+| paste | the text goes on the line, keeping its [lines](#commands-of-several-lines) (control characters are dropped), and **is never run by itself**: read it, then press `Enter`. It needs a terminal that supports bracketed paste (all the usual ones do); while a program runs, the text goes to it as typed |
+| `Enter`, `Alt+Enter` | run; a [new line](#commands-of-several-lines) if the command is unfinished, or anywhere with `Alt` |
+| `Ctrl+X Ctrl+E` | edit the line in [your editor](#the-editor) |
+| `Alt+O` | [take a word of the output](#taking-things-from-the-output) |
+| `Alt+P`, `F1` | the [palette](#the-palette) |
 | `Ctrl+D` | delete the character under the cursor; exit on an empty line |
 | `Ctrl+L` | clear the screen |
 | `Ctrl+↑` | choose among the [command blocks](#command-blocks) |
@@ -1839,6 +1847,7 @@ python3 scripts/demo.py
 | `src/actions.rs`, `src/palette.rs`, `src/recipes.rs` | brash's commands on what ran, the palette, recipes |
 | `src/diff.rs`, `src/share.rs`, `src/watch.rs` | comparing, pictures and Markdown, watching files |
 | `src/multiline.rs`, `src/editor.rs`, `src/table.rs` | commands of several lines, the editor, tables |
+| `src/tour.rs` | `brash-tour` |
 | `src/blocks.rs` | command blocks: which lines are of which command, folding |
 | `src/panel.rs`, `src/recall.rs` | the floating panel, and the history panel's search |
 | `src/git.rs`, `src/sysinfo.rs`, `src/net.rs`, `src/segments.rs` | data for tokens |

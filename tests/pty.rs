@@ -1536,3 +1536,22 @@ fn after_block_mode_what_comes_next_does_not_write_over_the_output() {
         assert!(screen.lines().any(|l| l.starts_with(line)), "{line}: {screen}");
     }
 }
+
+#[test]
+fn the_tour_is_walked_and_gives_its_example() {
+    let s = Session::start("tour", "", &[], &[]);
+    wait_ready(&s);
+    let long = Duration::from_secs(10);
+    let pause = || std::thread::sleep(Duration::from_millis(600));
+    s.send(b"brash-tour\r");
+    assert!(s.wait_for("Welcome", long), "{:?}", s.text());
+    s.send(b" ");
+    pause();
+    // Enter takes the example of the page to the line; nothing runs until another Enter
+    s.send(b"\r");
+    pause();
+    s.clear();
+    s.send(b" > /dev/null 2>&1; echo $((400+1))done\r");
+    assert!(s.wait_for("401done", long), "{:?}", s.text());
+    assert!(s.text().contains("git status"), "{:?}", s.text());
+}

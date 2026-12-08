@@ -21,7 +21,10 @@ so your aliases and tools keep working.
 * **Prompts with bash syntax** (`\u`, `\h`, `\w`...) plus dozens more tokens: git branch and
   state, ahead/behind, staged/changed/untracked counts, last command time and status, uptime,
   battery, memory, CPU, public/private IP, Python environment, ssh...
-* **Readline editing**, history search, tab completion.
+* **Readline editing**, and a `Tab` that completes names, options and subcommands.
+* **Nothing gets lost**: a history panel (`Ctrl+R`) with the result and directory of each command,
+  command blocks (`Ctrl+↑`) to copy or fold what ran, a search of the output (`Alt+/`), `Alt+O` to
+  take a word of it, and `Ctrl`+click to open a file or an address.
 * **Colors as you type**, a palette of what it can do (`Alt+P`), recipes with holes, `z` to jump
   between directories, and the output of each command to compare, share or watch.
 * **Commands of several lines**, your editor one key away, outputs as sortable tables.
@@ -61,6 +64,8 @@ Then run:
 ```sh
 brash
 ```
+
+and, inside it, `brash-tour` to see what it can do.
 
 ### Packages and crates.io
 
