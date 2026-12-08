@@ -116,6 +116,20 @@ impl Blocks {
         (!out.is_empty()).then(|| out.to_string())
     }
 
+    /// All the lines of block `i`, as they look: the command, its output and its result.
+    pub fn lines(&self, i: usize, history: &[Line<'static>]) -> Option<Vec<Line<'static>>> {
+        let b = self.list.get(i)?;
+        let end = if b.hidden.is_some() { b.end - 1 } else { b.end };
+        let mut lines = history.get(b.start.checked_sub(self.base)?..end.checked_sub(self.base)?)?.to_vec();
+        if let Some(hidden) = &b.hidden {
+            lines.extend(hidden.iter().cloned());
+        }
+        // (without the blank lines before the command)
+        let blank = lines.iter().take_while(|l| text(l).trim().is_empty()).count();
+        lines.drain(..blank);
+        Some(lines)
+    }
+
     /// Fold block `i`, or unfold it. False if there is nothing to fold.
     pub fn toggle_fold(&mut self, i: usize, history: &mut Vec<Line<'static>>) -> bool {
         let base = self.base;

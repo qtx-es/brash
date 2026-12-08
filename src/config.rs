@@ -201,6 +201,10 @@ pub struct Config {
     /// incremental search of readline.
     pub history_panel: bool,
     /// `[style] progress` (default 1): show on the bar how far along a command says it is.
+    /// `[style] highlight` (default 1): the line you type in colors.
+    pub highlight: bool,
+    /// `[style] suggest` (default 1): offer what a failed command may have meant.
+    pub suggest: bool,
     pub progress: bool,
     /// `[style] completion_accept`: the characters that take the completion proposed on the line
     /// and go after it (the others go after what you had written). `None`: all but letters and numbers.
@@ -222,6 +226,8 @@ pub struct Config {
     /// `[system] fixed_bar` (default 1): brash scrolls the output with the mouse wheel itself, and the
     /// bar (with the rows above and under it) stays where it is.
     pub fixed_bar: bool,
+    /// `[system] persistent_shell` (default 0): one bash runs every command (see `session`).
+    pub persistent_shell: bool,
     /// `[system] select_hint` (default 1): tell, when the mouse tries to select text and brash does
     /// not, that `Shift` is needed.
     pub select_hint: bool,
@@ -292,6 +298,8 @@ impl Default for Config {
             bars: Bars { current: "full".to_string(), ..Bars::default() },
             preview: true,
             history_panel: true,
+            highlight: true,
+            suggest: true,
             progress: true,
             completion_accept: None,
             completion_anywhere: false,
@@ -303,6 +311,7 @@ impl Default for Config {
             shell: None,
             startup_cmd: None,
             fixed_bar: true,
+            persistent_shell: false,
             select_hint: true,
             auto_upgrade: true,
             auto_upgrade_line: None,
@@ -651,6 +660,10 @@ pub fn parse_full(text: &str) -> (Config, Vec<String>) {
                         cfg.shell = Some(expand_home(&value));
                     }
                 }
+                "persistent_shell" => match parse_bool_opt(&value) {
+                    Some(b) => cfg.persistent_shell = b,
+                    None => warn(format!("persistent_shell must be 0 or 1, not \"{}\"", value)),
+                },
                 "fixed_bar" => match parse_bool_opt(&value) {
                     Some(b) => cfg.fixed_bar = b,
                     None => warn(format!("fixed_bar must be 0 or 1, not \"{}\"", value)),
@@ -702,7 +715,7 @@ pub fn parse_full(text: &str) -> (Config, Vec<String>) {
                         cfg.startup_cmd = Some(value.trim().to_string());
                     }
                 }
-                "banner" | "show_banner" | "mode" | "cycle" | "shift_tab_mode" | "command_preview" | "history_panel" | "progress" | "completion_accept" | "completion_anywhere" | "completion_from" | "tmux_title" | "tmux_mark" | "theme" | "logo_fx" | "logo_fx_ms" | "bottom_margin" | "command_history" => {
+                "banner" | "show_banner" | "mode" | "cycle" | "shift_tab_mode" | "command_preview" | "history_panel" | "highlight" | "suggest" | "progress" | "completion_accept" | "completion_anywhere" | "completion_from" | "tmux_title" | "tmux_mark" | "theme" | "logo_fx" | "logo_fx_ms" | "bottom_margin" | "command_history" => {
                     warn(format!("\"{}\" belongs in [style], not in [system]", key))
                 }
                 _ => warn(format!("unknown key \"{}\" in [system] (the keys are shell, fixed_bar, select_hint, auto_upgrade, update_notice, selection, scrollback_lines, history_file, history_size and cmd)", key)),
@@ -723,6 +736,14 @@ pub fn parse_full(text: &str) -> (Config, Vec<String>) {
             "command_preview" => match parse_bool_opt(&value) {
                 Some(b) => cfg.preview = b,
                 None => warn(format!("command_preview must be 0 or 1, not \"{}\"", value)),
+            },
+            "suggest" => match parse_bool_opt(&value) {
+                Some(b) => cfg.suggest = b,
+                None => warn(format!("suggest must be 0 or 1, not \"{}\"", value)),
+            },
+            "highlight" => match parse_bool_opt(&value) {
+                Some(b) => cfg.highlight = b,
+                None => warn(format!("highlight must be 0 or 1, not \"{}\"", value)),
             },
             "progress" => match parse_bool_opt(&value) {
                 Some(b) => cfg.progress = b,

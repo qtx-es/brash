@@ -189,12 +189,44 @@ fn history(app: &App, buf: &mut Buffer) -> Option<u16> {
     Some(boxed(buf, 0, cols, rows, footer))
 }
 
+fn palette(app: &App, buf: &mut Buffer) -> Option<u16> {
+    let p = app.palette.as_ref()?;
+    let (cols, avail) = (buf.area.width, buf.area.height);
+    if avail < 3 || cols < 20 {
+        return None;
+    }
+    let n = p.shown.len();
+    let room = HISTORY.min(avail as usize - 2).min(n.max(1));
+    let from = first(p.selected, n, room);
+    let w = cols.min(76);
+    let inner = w as usize - 2;
+    let theme = crate::theme::colors();
+    let rows = (from..from + room)
+        .map(|i| {
+            let Some(e) = p.entry(i) else { return Line::from(Span::styled(" nothing matches", Style::default().dim())) };
+            let chosen = i == p.selected;
+            let how = cut(&e.how, 18);
+            let title = cut(&e.title, inner.saturating_sub(width(&how) + 5));
+            let pad = inner.saturating_sub(width(&title) + width(&how) + 3);
+            let style = if chosen { Style::default().add_modifier(Modifier::BOLD) } else { Style::default() };
+            Line::from(vec![
+                Span::styled(if chosen { "▸ " } else { "  " }, Style::default().fg(theme.accent).bold()),
+                Span::styled(title, style),
+                Span::raw(" ".repeat(pad)),
+                Span::styled(how, if chosen { style.fg(theme.accent) } else { style.dim() }),
+            ])
+        })
+        .collect();
+    let footer = format!(" {} · ⏎ do it · esc ", if p.query.is_empty() { "type to find".to_string() } else { p.query.clone() });
+    Some(boxed(buf, 0, w, rows, footer))
+}
+
 /// Draw what is open over `buf` (the rows above the bar). Returns the first row it covers.
 pub fn draw(app: &App, buf: &mut Buffer) -> Option<u16> {
     if app.is_running() {
         return None;
     }
-    history(app, buf).or_else(|| completions(app, buf))
+    palette(app, buf).or_else(|| history(app, buf)).or_else(|| completions(app, buf))
 }
 
 #[cfg(test)]

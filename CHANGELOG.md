@@ -3,6 +3,18 @@
 `brash-update` prints the entries of the versions after yours before it offers to update.
 The headings are the version numbers (`## 0.1.5`); keep them that way.
 
+## 0.1.17
+- A persistent shell (`persistent_shell = 1`, bash): variables, functions and `source` stay from
+  one command to the next, and `Ctrl+Z`, `fg`, `bg` and `jobs` work.
+- The line is colored as you type, with a command that does not exist in the error color
+  (`highlight = 0` turns it off).
+- `z words` goes to a directory you use, unless you have a `z` of your own.
+- After a failure the line offers what you may have meant (a typo, or `sudo`); `→` takes it.
+- `Alt+P` or `F1`: a palette of everything brash does, with its keys.
+- On a command block, or as commands: compare with its run before (`brash-diff`), save as SVG or
+  copy as Markdown (`brash-share`) and run again when files change (`brash-watch`).
+- Recipes: `recipe add NAME command with {{holes}}`, filled on the line with `Tab`.
+
 ## 0.1.16
 - `Tab` completes the options and subcommands of programs (`git che`, `ls --col`, packages,
   services...), asking fish if it is installed (the list then says what each one is), or else

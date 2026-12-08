@@ -1250,3 +1250,147 @@ fn the_arguments_of_a_program_are_asked_to_fish_or_to_bash() {
     assert!(s.wait_for("<zz-from-bash>", Duration::from_secs(10)), "{:?}", s.text());
     let _ = std::fs::remove_dir_all(&bin);
 }
+
+#[test]
+fn the_persistent_shell_keeps_its_state_and_its_jobs() {
+    let s = Session::start("persist", "command_preview = 0\nbar_under_right = \"jobs:\\j\"\n[system]\npersistent_shell = 1\n", &[], &[("SHELL", "/bin/bash")]);
+    std::fs::write(s.home.join(".bashrc"), "echo startup-noise\nfrom_rc() { echo rc-$((6*7)); }\n").unwrap();
+    wait_ready(&s);
+    let run = |line: &str, want: &str| {
+        std::thread::sleep(Duration::from_millis(700));
+        s.clear();
+        s.send(line.as_bytes());
+        s.send(b"\r");
+        assert!(s.wait_for(want, Duration::from_secs(10)), "{line}: {want}: {:?}", s.text());
+    };
+    // what the startup file defines is there, and what it prints is not shown
+    run("from_rc", "rc-42");
+    assert!(!s.text().contains("startup-noise"), "{:?}", s.text());
+    // variables, functions and `$?` stay from one command to the next
+    run("X=41; plus() { echo \"sum=$((X+1))\"; mkdir -p sub; cd sub; }", "✓");
+    run("plus", "sum=42");
+    // the function moved: brash follows
+    run("printf 'at=%s\\n' \"${PWD##*/}\"", "at=sub");
+    run("false", "exit 1");
+    run("echo \"was=$?\"", "was=1");
+    run("export Y=exp; printf 'v=%s\\n' \"$Y\"", "v=exp");
+    // a job: stopped, listed, brought back and interrupted
+    std::thread::sleep(Duration::from_millis(700));
+    s.send(b"sleep 30\r");
+    std::thread::sleep(Duration::from_millis(900));
+    s.clear();
+    s.send(b"\x1a");
+    assert!(s.wait_for("Stopped", Duration::from_secs(10)), "{:?}", s.text());
+    run("jobs | tr a-z A-Z", "SLEEP 30");
+    std::thread::sleep(Duration::from_millis(700));
+    s.clear();
+    s.send(b"fg\r");
+    std::thread::sleep(Duration::from_millis(900));
+    s.send(b"\x03");
+    assert!(s.wait_for("exit 130", Duration::from_secs(10)), "{:?}", s.text());
+    // what asks for an answer gets it, and sees it typed
+    std::thread::sleep(Duration::from_millis(700));
+    s.send(b"read -r name; echo \"hello=$name\"\r");
+    std::thread::sleep(Duration::from_millis(900));
+    s.clear();
+    s.send(b"ana\r");
+    assert!(s.wait_for("hello=ana", Duration::from_secs(10)), "{:?}", s.text());
+    // a job in the background writes when no command runs, and leaving warns about jobs
+    run("(sleep 1; echo late-$((3+3))) &", "✓");
+    assert!(s.wait_for("late-6", Duration::from_secs(10)), "{:?}", s.text());
+    run("sleep 30 &", "✓");
+    run("exit", "there are jobs");
+    run("kill $!; sleep 0.3", "✓");
+    // a program that has the whole terminal, run by the same shell
+    run("sh -c 'echo full-$((1+1))'", "full-2");
+    // the shell goes away, even leaving a job that has the terminal: another one comes
+    run("sleep 20 &", "✓");
+    run("kill -9 $$", "the shell ended");
+    run("echo \"back-$((2+3)) [$X]\"", "back-5 []");
+}
+
+#[test]
+fn z_jumps_to_a_directory_that_was_used() {
+    let s = Session::start("jump", "command_preview = 0\n", &[], &[]);
+    std::fs::create_dir_all(s.home.join("deep/inside/target-dir")).unwrap();
+    wait_ready(&s);
+    let run = |line: &str, want: &str| {
+        std::thread::sleep(Duration::from_millis(700));
+        s.clear();
+        s.send(line.as_bytes());
+        s.send(b"\r");
+        assert!(s.wait_for(want, Duration::from_secs(10)), "{line}: {want}: {:?}", s.text());
+    };
+    run("cd deep/inside/target-dir", "✓");
+    run("true", "✓");
+    run("cd", "✓");
+    run("z targ", "✓");
+    run("printf 'at=%s\\n' \"${PWD##*/}\"", "at=target-dir");
+    run("z nowhere-at-all", "among those you have used");
+}
+
+fn runner(s: &Session) -> impl Fn(&str, &str) + '_ {
+    move |line: &str, want: &str| {
+        std::thread::sleep(Duration::from_millis(700));
+        s.clear();
+        s.send(line.as_bytes());
+        s.send(b"\r");
+        assert!(s.wait_for(want, Duration::from_secs(10)), "{line}: {want}: {:?}", s.text());
+    }
+}
+
+#[test]
+fn what_ran_can_be_compared_shared_and_watched() {
+    let s = Session::start("blocktools", "command_preview = 0\nhighlight = 0\n", &[], &[]);
+    wait_ready(&s);
+    let run = runner(&s);
+    std::fs::write(s.home.join("data"), "same\nbefore\n").unwrap();
+    run("cat data", "before");
+    run("brash-diff", "only once here");
+    std::fs::write(s.home.join("data"), "same\nafter\n").unwrap();
+    run("cat data", "after");
+    run("brash-diff", "+ after");
+    run("brash-share", "written:");
+    let picture = std::fs::read_dir(&s.home).unwrap().flatten().find(|e| e.file_name().to_string_lossy().ends_with(".svg")).expect("a picture");
+    let svg = std::fs::read_to_string(picture.path()).unwrap();
+    assert!(svg.contains(">after</text>") && svg.contains("cat data"), "{svg}");
+    std::fs::remove_file(picture.path()).unwrap();
+    // watched: it runs again by itself when a file changes
+    run("brash-watch cat data", "after");
+    std::thread::sleep(Duration::from_millis(1500));
+    s.clear();
+    std::fs::write(s.home.join("data"), "same\nchanged-again\n").unwrap();
+    assert!(s.wait_for("changed-again", Duration::from_secs(10)), "{:?}", s.text());
+}
+
+#[test]
+fn recipes_the_palette_and_what_you_meant() {
+    let s = Session::start("recipes", "command_preview = 0\nhighlight = 0\n", &[], &[]);
+    wait_ready(&s);
+    let run = runner(&s);
+    run("recipe add two printf '<%s:%s>\\n' {{first}} {{second}}", "kept:");
+    // on the line with its holes: type, Tab, type
+    std::thread::sleep(Duration::from_millis(700));
+    s.send(b"recipe two\r");
+    std::thread::sleep(Duration::from_millis(500));
+    s.clear();
+    s.send(b"\r");
+    assert!(s.wait_for("fill the holes", Duration::from_secs(10)), "{:?}", s.text());
+    s.send(b"uno\tdos");
+    run("", "<uno:dos>");
+    // the palette finds it too
+    std::thread::sleep(Duration::from_millis(700));
+    s.send(b"\x1bp");
+    std::thread::sleep(Duration::from_millis(500));
+    s.send(b"two");
+    std::thread::sleep(Duration::from_millis(500));
+    s.send(b"\r");
+    std::thread::sleep(Duration::from_millis(500));
+    s.send(b"a\tb");
+    run("", "<a:b>");
+    // a typo: → takes what was meant
+    run("prinft 'x%sx\\n' ok", "did you mean");
+    std::thread::sleep(Duration::from_millis(500));
+    s.send(b"\x1b[C");
+    run("", "xokx");
+}

@@ -309,6 +309,11 @@ fn alias_body(defs: &str, name: &str) -> Option<String> {
     None
 }
 
+/// Is there an alias `name`? (False while they are still being read.)
+pub fn is_alias(name: &str) -> bool {
+    ALIASES.get().is_some_and(|defs| alias_body(defs, name).is_some())
+}
+
 /// `command` with its first word replaced by what the alias says, if that is one of brash's
 /// own commands (`alias cdb='cd ~/repos'`): `cd` has to change brash's directory, which a shell
 /// that only runs the alias cannot do. Anything else is left for the shell.
@@ -361,9 +366,6 @@ pub fn spawn_command(
     rows: u16,
     tx: SyncSender<BrashEvent>,
 ) -> Result<PtyHandle, Box<dyn std::error::Error>> {
-    let pty_system = native_pty_system();
-    let pair = pty_system.openpty(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 })?;
-
     let shell = shell();
     let mut cmd = CommandBuilder::new(&shell);
     cmd.arg("-c");
@@ -390,26 +392,71 @@ pub fn spawn_command(
         cmd.env(k, v);
     }
 
+    spawn_pty(cmd, cols, rows, tx, false, BrashEvent::PtyOutput, BrashEvent::PtyExit)
+}
+
+/// The shell that stays (`persistent_shell`, see `session`).
+pub fn spawn_shell(args: &[String], cwd: &str, cols: u16, rows: u16, tx: SyncSender<BrashEvent>) -> Result<PtyHandle, Box<dyn std::error::Error>> {
+    let shell = shell();
+    let mut cmd = CommandBuilder::new(&shell);
+    for a in args {
+        cmd.arg(a);
+    }
+    cmd.cwd(cwd);
+    for (k, v) in std::env::vars() {
+        cmd.env(k, v);
+    }
+    cmd.env("SHELL", &shell);
+    spawn_pty(cmd, cols, rows, tx, true, BrashEvent::ShellOutput, BrashEvent::ShellExit)
+}
+
+/// Run `cmd` in a pseudo-terminal of its own; what it prints, and how it ends, arrive as events.
+/// `apart`: it ends when the process does, even if others it left (jobs) still have the terminal.
+fn spawn_pty(
+    cmd: CommandBuilder,
+    cols: u16,
+    rows: u16,
+    tx: SyncSender<BrashEvent>,
+    apart: bool,
+    output: fn(Vec<u8>) -> BrashEvent,
+    exit: fn(u32) -> BrashEvent,
+) -> Result<PtyHandle, Box<dyn std::error::Error>> {
+    let pty_system = native_pty_system();
+    let pair = pty_system.openpty(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 })?;
     let mut child = pair.slave.spawn_command(cmd)?;
     drop(pair.slave);
 
     let reader = pair.master.try_clone_reader()?;
     let writer = pair.master.take_writer()?;
 
-    std::thread::spawn(move || {
+    let mut wait = move || child.wait().map(|s| pty_exit_code(&s)).unwrap_or(1);
+    let read = move |tx: &SyncSender<BrashEvent>| {
         let mut reader = reader;
         let mut buf = [0u8; 4096];
         loop {
             match reader.read(&mut buf) {
                 Ok(0) | Err(_) => break,
                 Ok(n) => {
-                    tx.send(BrashEvent::PtyOutput(buf[..n].to_vec())).ok();
+                    tx.send(output(buf[..n].to_vec())).ok();
                 }
             }
         }
-        let code = child.wait().map(|s| pty_exit_code(&s)).unwrap_or(1);
-        tx.send(BrashEvent::PtyExit(code)).ok();
-    });
+    };
+    if apart {
+        let output_tx = tx.clone();
+        std::thread::spawn(move || read(&output_tx));
+        std::thread::spawn(move || {
+            let code = wait();
+            // what it said last is on its way
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            tx.send(exit(code)).ok();
+        });
+    } else {
+        std::thread::spawn(move || {
+            read(&tx);
+            tx.send(exit(wait())).ok();
+        });
+    }
 
     Ok(PtyHandle { master: pair.master, writer })
 }

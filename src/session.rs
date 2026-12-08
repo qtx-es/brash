@@ -1,0 +1,343 @@
+//! `persistent_shell`: one bash that stays for the whole session and runs every command, so that
+//! its variables, functions and directory stay from one to the next, and it can stop, resume and
+//! keep jobs (`Ctrl+Z`, `fg`, `bg`).
+//!
+//! The command is written to a file that the shell is told to read (`. FILE`). When it ends, the
+//! shell prints a mark with the exit status, the number of jobs and the directory, which is taken
+//! out of the output; its environment is left in another file. The mark has a word that only this
+//! session knows, so what a program prints cannot be taken for it.
+
+use std::collections::HashMap;
+use std::io::Write;
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use crate::executor::{shell_quote, PtyHandle};
+
+/// How many jobs the shell has (`\j`).
+static JOBS: AtomicUsize = AtomicUsize::new(0);
+
+pub fn jobs() -> usize {
+    JOBS.load(Ordering::Relaxed)
+}
+
+pub fn set_jobs(n: usize) {
+    JOBS.store(n, Ordering::Relaxed);
+}
+
+/// The names of the aliases and functions of the shell.
+static NAMES: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+fn names() -> std::sync::MutexGuard<'static, Vec<String>> {
+    NAMES.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+pub fn all_names() -> Vec<String> {
+    names().clone()
+}
+
+pub fn has_name(name: &str) -> bool {
+    names().iter().any(|n| n == name)
+}
+
+/// What the shell says when a command ends.
+#[derive(Debug, PartialEq)]
+pub struct Done {
+    pub code: u32,
+    pub jobs: usize,
+    pub cwd: String,
+}
+
+/// The pagers brash silences in the commands whose output it shows.
+const PAGERS: &[(&str, &str)] = &[
+    ("PAGER", "cat"),
+    ("GIT_PAGER", "cat"),
+    ("SYSTEMD_PAGER", "cat"),
+    ("AWS_PAGER", ""),
+    ("GH_PAGER", "cat"),
+    ("PSQL_PAGER", "cat"),
+    ("MANPAGER", "cat"),
+    ("BAT_PAGER", ""),
+    ("DELTA_PAGER", "cat"),
+];
+
+/// Variables of the shell that are its own business, not brash's.
+const OWN: &[&str] = &["_", "SHLVL", "PWD", "OLDPWD", "PS0", "PS1", "PS2", "PROMPT_COMMAND", "SHELL", "BRASH", "TERM", "COLUMNS", "LINES"];
+
+pub struct Shell {
+    /// a directory only its owner can enter, with the files shared with the shell
+    dir: PathBuf,
+    prefix: Vec<u8>,
+    /// the terminal of the shell while no command runs (while one does, brash has it)
+    pub idle: Option<PtyHandle>,
+    /// it has read its startup files and waits for commands
+    pub ready: bool,
+    /// the end of the output, if it may be the beginning of a mark
+    carry: Vec<u8>,
+    /// its environment the last time
+    env: Option<HashMap<String, String>>,
+}
+
+impl Drop for Shell {
+    fn drop(&mut self) {
+        JOBS.store(0, Ordering::Relaxed);
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// A word that cannot be guessed.
+fn secret() -> String {
+    use std::hash::{BuildHasher, Hasher};
+    // the keys of a new hasher come from the system's randomness
+    format!("{:016x}", std::collections::hash_map::RandomState::new().build_hasher().finish())
+}
+
+fn write_private(path: &std::path::Path, text: &str) -> std::io::Result<()> {
+    std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(path)?.write_all(text.as_bytes())
+}
+
+/// Where the directories of the sessions go: the one of the user that is emptied at logout, if any.
+fn base() -> PathBuf {
+    std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).filter(|d| d.is_dir()).unwrap_or_else(std::env::temp_dir)
+}
+
+/// Remove what was left by a brash that is no longer there (killed before it could).
+fn sweep(base: &std::path::Path) {
+    use std::os::unix::fs::MetadataExt;
+    let Ok(entries) = std::fs::read_dir(base) else { return };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let pid = name.to_str().and_then(|n| n.strip_prefix("brash-shell-")?.split_once('-')?.0.parse::<libc::pid_t>().ok());
+        let Some(pid) = pid.filter(|&p| p > 0) else { continue };
+        let gone = unsafe { libc::kill(pid, 0) } != 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH);
+        // only a directory of our own (not a link, nor somebody else's)
+        let ours = std::fs::symlink_metadata(entry.path()).is_ok_and(|m| m.is_dir() && m.uid() == unsafe { libc::getuid() });
+        if gone && ours {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
+/// What the shell reads when it starts.
+fn startup_file(dir: &str, word: &str) -> String {
+    let names: Vec<&str> = PAGERS.iter().map(|p| p.0).collect();
+    let quiet: Vec<String> = PAGERS.iter().map(|(k, v)| format!("{k}={}", shell_quote(v))).collect();
+    let env = shell_quote(&format!("{dir}/env"));
+    let remove = shell_quote(&format!("command rm -rf -- {}", shell_quote(dir)));
+    format!(
+        r#"[ -f ~/.bashrc ] && . ~/.bashrc
+set +H
+set -m
+# the history stays on (zoxide, among others, only notes directories if it is) but keeps nothing
+unset HISTFILE
+set -o history
+HISTIGNORE='*'
+history -c
+alias +=pushd
+alias -- -=popd
+for __brash_v in {names}; do
+    [ -n "${{!__brash_v+x}}" ] && printf -v "__brash_own_$__brash_v" %s "${{!__brash_v}}"
+done
+__brash_own_pagers() {{
+    local v o
+    for v in {names}; do
+        o=__brash_own_$v
+        if [ -n "${{!o+x}}" ]; then export "$v=${{!o}}"; else unset "$v"; fi
+    done
+}}
+__brash_ret() {{ return "$1"; }}
+__brash_user_pc=("${{PROMPT_COMMAND[@]}}")
+unset PROMPT_COMMAND
+trap {remove} EXIT
+__brash_mark() {{
+    stty -echo 2>/dev/null
+    export {quiet}
+    command env -0 >| {env} 2>/dev/null
+    compgen -A alias -A function >| {names_file} 2>/dev/null
+    printf '\033]6973;{word};%s;%s;%s\007' "$__brash_ec" "$(jobs -p | command wc -l)" "$PWD"
+}}
+PROMPT_COMMAND='__brash_ec=$?; for __brash_p in "${{__brash_user_pc[@]}}"; do __brash_ret "$__brash_ec"; eval "$__brash_p"; done >/dev/null; PS0= PS1= PS2=; __brash_mark'
+"#,
+        names = names.join(" "),
+        names_file = shell_quote(&format!("{dir}/names")),
+        quiet = quiet.join(" "),
+    )
+}
+
+fn parse_env(text: &[u8]) -> HashMap<String, String> {
+    text.split(|&b| b == 0)
+        .filter_map(|entry| {
+            let (k, v) = std::str::from_utf8(entry).ok()?.split_once('=')?;
+            // (`BASH_FUNC_name%%`: exported functions, of no use to brash)
+            (!OWN.contains(&k) && !PAGERS.iter().any(|p| p.0 == k) && !k.contains('%')).then(|| (k.to_string(), v.to_string()))
+        })
+        .collect()
+}
+
+impl Shell {
+    /// Make the files; the caller starts `bash` with `arguments` and puts its terminal in `idle`.
+    pub fn new() -> std::io::Result<Shell> {
+        let word = secret();
+        let base = base();
+        sweep(&base);
+        let dir = base.join(format!("brash-shell-{}-{}", std::process::id(), secret()));
+        std::fs::DirBuilder::new().mode(0o700).create(&dir)?;
+        let shell = Shell {
+            prefix: format!("\x1b]6973;{word};").into_bytes(),
+            dir,
+            idle: None,
+            ready: false,
+            carry: Vec::new(),
+            env: None,
+        };
+        write_private(&shell.dir.join("rc"), &startup_file(&shell.dir.to_string_lossy(), &word))?;
+        Ok(shell)
+    }
+
+    pub fn arguments(&self) -> Vec<String> {
+        vec!["--rcfile".into(), self.dir.join("rc").to_string_lossy().into_owned(), "--noediting".into(), "-i".into()]
+    }
+
+    /// Prepare `command`, to be run in `cwd`, and return what is typed to the shell to run it.
+    /// `full_terminal`: a program that has the screen to itself, with the pagers it likes.
+    pub fn command(&mut self, command: &str, cwd: &str, full_terminal: bool) -> std::io::Result<Vec<u8>> {
+        let mut text = String::from("stty echo 2>/dev/null\n");
+        // (only if it is elsewhere: a `cd` to where it is would lose where `cd -` goes)
+        let cwd = shell_quote(cwd);
+        text.push_str(&format!("[ \"$PWD\" = {cwd} ] || cd -- {cwd}\n"));
+        if full_terminal {
+            text.push_str("__brash_own_pagers\n");
+        }
+        // `$?` is that of the command before, not of the lines above
+        text.push_str("__brash_ret \"${__brash_ec:-0}\"\n");
+        text.push_str(command);
+        text.push('\n');
+        let file = self.dir.join("cmd");
+        write_private(&file, &text)?;
+        Ok(format!(". {}\n", shell_quote(&file.to_string_lossy())).into_bytes())
+    }
+
+    /// Take the mark out of what the shell printed: what comes before it, and if it is there, what it
+    /// says and what comes after.
+    pub fn scan(&mut self, data: &[u8]) -> (Vec<u8>, Option<(Done, Vec<u8>)>) {
+        let mut buf = std::mem::take(&mut self.carry);
+        buf.extend_from_slice(data);
+        let n = self.prefix.len();
+        if let Some(i) = buf.windows(n).position(|w| w == self.prefix) {
+            let Some(len) = buf[i + n..].iter().position(|&b| b == 7) else {
+                self.carry = buf.split_off(i);
+                return (buf, None);
+            };
+            let said = String::from_utf8_lossy(&buf[i + n..i + n + len]).into_owned();
+            let after = buf.split_off(i + n + len + 1);
+            buf.truncate(i);
+            let mut parts = said.splitn(3, ';');
+            let code = parts.next().and_then(|s| s.trim().parse().ok()).unwrap_or(1);
+            let jobs = parts.next().and_then(|s| s.trim().parse().ok()).unwrap_or(0);
+            let cwd = parts.next().unwrap_or_default().to_string();
+            return (buf, Some((Done { code, jobs, cwd }, after)));
+        }
+        let begun = (1..n.min(buf.len() + 1)).rev().find(|&k| buf.ends_with(&self.prefix[..k])).unwrap_or(0);
+        self.carry = buf.split_off(buf.len() - begun);
+        (buf, None)
+    }
+
+    pub fn read_names(&self) {
+        if let Ok(text) = std::fs::read_to_string(self.dir.join("names")) {
+            *names() = text.lines().filter(|n| !n.starts_with('_')).map(String::from).collect();
+        }
+    }
+
+    /// What has changed in the environment of the shell since the last time (`None`: gone).
+    pub fn environment(&mut self) -> Vec<(String, Option<String>)> {
+        let Ok(text) = std::fs::read(self.dir.join("env")) else { return Vec::new() };
+        let now = parse_env(&text);
+        if now.is_empty() {
+            return Vec::new();
+        }
+        let mut changes: Vec<(String, Option<String>)> = match &self.env {
+            // the first time: what the startup files of the shell export
+            None => now.iter().filter(|(k, v)| std::env::var(k).ok().as_deref() != Some(v)).map(|(k, v)| (k.clone(), Some(v.clone()))).collect(),
+            Some(before) => now
+                .iter()
+                .filter(|(k, v)| before.get(*k) != Some(v))
+                .map(|(k, v)| (k.clone(), Some(v.clone())))
+                .chain(before.keys().filter(|k| !now.contains_key(*k)).map(|k| (k.clone(), None)))
+                .collect(),
+        };
+        changes.sort();
+        self.env = Some(now);
+        changes
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_mark_is_taken_out_even_in_pieces() {
+        let mut s = Shell::new().unwrap();
+        let mark = [&s.prefix[..], b"3;2;/a;b\x07"].concat();
+        let whole = [b"out".to_vec(), mark.clone(), b"later".to_vec()].concat();
+        let done = || Done { code: 3, jobs: 2, cwd: "/a;b".into() };
+        assert_eq!(s.scan(&whole), (b"out".to_vec(), Some((done(), b"later".to_vec()))));
+        // cut anywhere in two
+        for cut in 1..whole.len() - 5 {
+            let (mut out, first) = s.scan(&whole[..cut]);
+            let found = match first {
+                Some(found) => Some(found),
+                None => {
+                    let (more, found) = s.scan(&whole[cut..]);
+                    out.extend(more);
+                    found
+                }
+            };
+            assert_eq!(out, b"out", "cut at {cut}");
+            assert_eq!(found.map(|f| f.0), Some(done()), "cut at {cut}");
+        }
+        // somebody else's mark is just output
+        let other = b"\x1b]6973;0000;0;0;/\x07".to_vec();
+        assert_eq!(s.scan(&other), (other.clone(), None));
+    }
+
+    #[test]
+    fn the_files_are_private_and_go_with_it() {
+        use std::os::unix::fs::PermissionsExt;
+        let mut s = Shell::new().unwrap();
+        let line = s.command("echo hi", "/there's", false).unwrap();
+        let line = String::from_utf8(line).unwrap();
+        assert!(line.starts_with(". ") && line.contains("/cmd") && line.ends_with('\n'), "{line}");
+        let dir = s.dir.clone();
+        assert_eq!(std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777, 0o700);
+        let cmd = std::fs::read_to_string(dir.join("cmd")).unwrap();
+        assert!(cmd.contains("|| cd -- '/there'\\''s'\n") && cmd.ends_with("\necho hi\n"), "{cmd}");
+        drop(s);
+        assert!(!dir.exists());
+    }
+
+    #[test]
+    fn what_a_dead_brash_left_is_removed() {
+        let d = std::env::temp_dir().join(format!("brash-sweep-{}", std::process::id()));
+        // (no process has a number this big)
+        let (dead, alive) = (d.join("brash-shell-2147483000-a"), d.join(format!("brash-shell-{}-b", std::process::id())));
+        let other = d.join("brash-shell-x");
+        for p in [&dead, &alive, &other] {
+            std::fs::create_dir_all(p).unwrap();
+        }
+        sweep(&d);
+        assert!(!dead.exists() && alive.exists() && other.exists());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn what_the_environment_changes() {
+        let mut s = Shell::new().unwrap();
+        let env = s.dir.join("env");
+        std::fs::write(&env, b"BRASH_T_A=1\0PWD=/x\0PAGER=cat\0BASH_FUNC_f%%=()\0").unwrap();
+        assert_eq!(s.environment(), [("BRASH_T_A".to_string(), Some("1".to_string()))]);
+        std::fs::write(&env, b"BRASH_T_B=two\nlines\0").unwrap();
+        assert_eq!(s.environment(), [("BRASH_T_A".to_string(), None), ("BRASH_T_B".to_string(), Some("two\nlines".to_string()))]);
+    }
+}

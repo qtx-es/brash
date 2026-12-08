@@ -9,7 +9,7 @@ pub struct Then {
 }
 
 /// The names of the commands brash runs itself: they are completed and suggested like any other.
-pub const NAMES: &[&str] = &["cd", "pushd", "popd", "clear", "exit", "quit", "export", "unset", "brash-version", "brash-update"];
+pub const NAMES: &[&str] = &["cd", "pushd", "popd", "clear", "exit", "quit", "export", "unset", "brash-version", "brash-update", "brash-themes", "brash-diff", "brash-share", "brash-watch", "recipe"];
 
 pub enum BuiltinResult {
     /// `output`: lines to show when nothing follows (`pushd` and `popd` print the stack)
@@ -18,6 +18,8 @@ pub enum BuiltinResult {
     Clear,
     /// `brash-update`: look for a new version and offer to install it, in the real terminal
     Update,
+    /// `brash-themes`: the gallery, in the real terminal
+    Themes,
     /// `export` / `unset` / `NAME=value` applied to brash's own environment.
     Env { error: Option<String>, output: Vec<String> },
     None,
@@ -90,6 +92,7 @@ pub fn handle_builtin(command: &str, cwd: &str, oldpwd: Option<&str>, dirs: &mut
         }
         // `brash-upgrade` is the name it had before
         "brash-update" | "brash-upgrade" if parts.len() == 1 => BuiltinResult::Update,
+        "brash-themes" if parts.len() == 1 => BuiltinResult::Themes,
         _ => BuiltinResult::None,
     }
 }

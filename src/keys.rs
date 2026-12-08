@@ -154,6 +154,26 @@ impl App {
         if self.ed.search.is_some() {
             return self.handle_search_key(key);
         }
+        if !self.is_running() && (key.code == KeyCode::F(1) || (key.code == KeyCode::Char('p') && key.modifiers == KeyModifiers::ALT)) {
+            self.open_palette();
+            return false;
+        }
+        if self.watch.is_some() && !self.is_running() && self.input_chars.is_empty() {
+            let stop = key.code == KeyCode::Esc || (key.code == KeyCode::Char('c') && key.modifiers == KeyModifiers::CONTROL);
+            if stop {
+                self.watch = None;
+                self.show_toast("no longer watching");
+                return false;
+            }
+        }
+        // `Tab` goes to the next hole of a recipe
+        if key.code == KeyCode::Tab && !self.is_running() && self.recall.is_none() && self.ed.search.is_none() {
+            let holes = crate::recipes::holes(&self.input_chars);
+            if let Some(&(from, _)) = holes.iter().find(|h| h.0 > self.input_cursor).or(holes.first()) {
+                self.input_cursor = from;
+                return false;
+            }
+        }
         if self.recall.is_some() && self.handle_recall_key(key) {
             return false;
         }
@@ -553,19 +573,31 @@ impl App {
                     self.input_cursor -= 1;
                 }
             }
+            KeyCode::Delete if self.take_hole() => {}
             KeyCode::Delete => {
                 if self.input_cursor < self.input_chars.len() {
                     self.input_chars.remove(self.input_cursor);
                 }
             }
+            KeyCode::Enter if !crate::recipes::holes(&self.input_chars).is_empty() => self.show_toast("fill the holes first (Tab goes to the next)"),
             KeyCode::Enter => return self.submit(),
             KeyCode::Char(c) => {
+                self.take_hole();
                 self.input_chars.insert(self.input_cursor, c);
                 self.input_cursor += 1;
             }
             _ => {}
         }
         false
+    }
+
+    /// If the cursor is on a hole of a recipe, take it out (what is typed takes its place).
+    fn take_hole(&mut self) -> bool {
+        let hole = crate::recipes::holes(&self.input_chars).into_iter().find(|h| h.0 == self.input_cursor);
+        if let Some((from, to)) = hole {
+            self.input_chars.drain(from..to);
+        }
+        hole.is_some()
     }
 
     // ── the history panel (Ctrl+R) ──────────────────────────────────────────

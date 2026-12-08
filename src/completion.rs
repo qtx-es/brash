@@ -10,6 +10,25 @@ fn cache() -> &'static Mutex<Option<Vec<String>>> {
     COMMAND_CACHE.get_or_init(|| Mutex::new(None))
 }
 
+/// Is `name`, in a command position, a command? (See `highlight::Lookup`.)
+pub fn look_up(name: &str, typing: bool, cwd: &str) -> Option<bool> {
+    let known = |n: &str| crate::executor::is_alias(n) || crate::session::has_name(n);
+    let guard = cache().lock().unwrap_or_else(|e| e.into_inner());
+    crate::highlight::look_up(name, typing, cwd, &known, guard.as_deref().unwrap_or_default())
+}
+
+/// The programs, aliases and functions there are.
+pub fn command_names() -> Vec<String> {
+    let mut names = cache().lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_default();
+    names.extend(crate::session::all_names());
+    names
+}
+
+/// Is there a program `name` in `PATH`?
+pub fn on_path(name: &str) -> bool {
+    std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(name).is_file()))
+}
+
 pub fn warm_command_cache() {
     std::thread::spawn(|| {
         let cmds = collect_path_commands();

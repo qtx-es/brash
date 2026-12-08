@@ -22,6 +22,10 @@ so your aliases and tools keep working.
   state, ahead/behind, staged/changed/untracked counts, last command time and status, uptime,
   battery, memory, CPU, public/private IP, Python environment, ssh...
 * **Readline editing**, history search, tab completion.
+* **Colors as you type**, a palette of what it can do (`Alt+P`), recipes with holes, `z` to jump
+  between directories, and the output of each command to compare, share or watch.
+* **A persistent shell** if you want it (`persistent_shell = 1`): variables, `source` and jobs
+  (`Ctrl+Z`, `fg`, `bg`) stay.
 * **Click to copy**: a click on the git branch, tag or remote, the directory, the IP addresses
   (and the segments you choose) copies it. `pushd` / `popd` (`+` / `-`) keep a stack of
   directories, and an alias such as `alias cdb='cd ~/repos'` changes brash's directory too.

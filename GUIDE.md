@@ -353,7 +353,8 @@ your `.bashrc` / `.zshrc` work. An alias that stands for one of the built-in com
 (`alias cdb='cd ~/repos'`) is expanded by brash, so it does change brash's directory (a shell
 that only ran it would change its own and brash would stay where it was); this also works for
 an alias of an alias, and with `&&` after it (`cdb && ls`). Fish aliases are left to fish. Functions and shell variables do **not** survive between
-commands: each command is a fresh `shell -c`. Use scripts or aliases for those.
+commands: each command is a fresh `shell -c`, unless you turn on the
+[persistent shell](#the-persistent-shell-and-its-jobs).
 
 **Built-in commands** (handled by brash itself, because they must change brash's own state):
 
@@ -369,11 +370,48 @@ commands: each command is a fresh `shell -c`. Use scripts or aliases for those.
 | `brash-version` | print the version of brash |
 | `brash-update` | look for a new release, print what is new in it (the `CHANGELOG.md` entries after your version) and ask `Update to brash X? [Y/n]`; on yes it installs it, and you restart brash to use it. It talks on the terminal like any interactive program (`brash --update` does the same from any shell). `brash-upgrade` is its old name |
 
+| `z words` | go to the [directory you use](#going-to-a-directory-you-use) |
+| `brash-diff`, `brash-share`, `brash-watch` | [compare, share or watch](#compare-share-and-watch) what ran |
+| `recipe` | your [commands with holes](#recipes) |
+| `brash-themes` | the [gallery of themes](#choosing-one-and-base16-schemes) |
+
 All of them are completed with `Tab` and suggested while you type, like the commands of your `PATH`.
 
 Lines that use shell syntax brash does not parse (pipes, `;`, `&&`, redirections, `$(...)`)
 are simply handed to the shell. That includes `cd $(command)` and `cd dir | other`: they run, but
 brash does not change directory.
+
+### The persistent shell and its jobs
+
+With `persistent_shell = 1` in `[system]`, and bash as your shell, one bash stays for the whole
+session and runs every command:
+
+* variables, functions, `source venv/bin/activate`, `shopt` and the like stay from one command to
+  the next, and your `.bashrc` is read as any interactive bash reads it (with its `PROMPT_COMMAND`
+  hooks, so zoxide or direnv work);
+* `Ctrl+Z` stops what runs, `fg` brings it back, `bg` lets it go on behind, `command &` starts it
+  there and `jobs` lists them. `\j` in a prompt says how many there are. Leaving with jobs has to
+  be asked twice;
+* `cd`, `pushd`, `export`... are the shell's own, and brash follows its directory and environment.
+
+If the shell ends (`kill $$`, `set -e` and a failure), the next command starts another, without
+what the first one had. The command and the environment go between the two in a directory only you
+can read, in `$XDG_RUNTIME_DIR` (or `/tmp`), removed on leaving. Off by default: without it each
+command starts clean.
+
+### Going to a directory you use
+
+`z bra` goes to the directory where you have run the most commands (the recent ones counting more)
+among those whose path has `bra` in its last name; `z rep bra` also asks for `rep` before it.
+Lower case matches capitals too. `z` alone, `z -` and `z dir` work like `cd`. If you already have
+a `z` (zoxide's, an alias, a program), it is yours that runs; zoxide's is a shell function, which
+only the persistent shell has.
+
+### Did you mean...?
+
+After a command that fails, the empty line may offer, faintly, what you meant: `git status` after
+`gti status`, the subcommand `git` or `cargo` suggest, or the same with `sudo` when it was not
+allowed. `→` or `End` takes it; nothing runs by itself. `suggest = 0` in `[style]` turns it off.
 
 ### Interactive and full-screen programs
 
@@ -490,6 +528,32 @@ shrinks again when you delete text.
 
 ![Completion](docs/img/completion.svg)
 
+### Colors as you type
+
+The command is in the color of success, or of error if there is no such command (while you are
+still writing a name that can become one, it has no color); options, strings and variables have
+their own, files that exist are underlined. `highlight = 0` in `[style]` turns it off. A line with
+`sudo` keeps its warning colors.
+
+### The palette
+
+`Alt+P` or `F1` opens a list of what brash can do, with the key or command of each, and your
+recipes. Type to find, `Enter` to do it, `Esc` to leave.
+
+### Recipes
+
+A recipe is a command you keep, with holes to fill:
+
+```console
+recipe add dsh docker exec -it {{container}} bash
+recipe dsh          # on the line: docker exec -it ‹container› bash
+```
+
+What you type takes the place of the hole the cursor is on, and `Tab` goes to the next; `Enter`
+runs it once they are all filled. `recipe` lists them and `recipe rm dsh` forgets one. They are in
+`~/.config/brash/recipes`, one `name = command` per line. Only `{{plain names}}` are holes, so the
+`{{.Name}}` of docker stays as it is.
+
 ### The history panel
 
 `Ctrl+R` opens a panel over the output with the commands of your history, each once, the last used
@@ -522,6 +586,10 @@ its left (green if the command worked, red if it failed), and then:
 | `↑` / `↓` | the block before / after, scrolling to it |
 | `c` | copy what the command printed (all of it, also what is off screen or folded) |
 | `y` | copy the command |
+| `m` | copy the command and its output as Markdown |
+| `s` | save the block as a picture, [SVG](#compare-share-and-watch) |
+| `d` | [compare](#compare-share-and-watch) with the run before of the same command |
+| `w` | run it again when files change |
 | `/` | [search the output](#searching-the-output) |
 | `Enter` | put the command on the line, to edit it or run it again |
 | `Space`, `Tab` | fold the block into one line (`❯ cargo build   ▸ 214 lines folded   ✓  12s`, with the label in the theme's warning color), or unfold it |
@@ -531,6 +599,22 @@ Nothing is folded unless you fold it. Blocks need `fixed_bar` (on by default), a
 `clear`. Full-screen programs leave no output to copy. Folding changes what brash paints, not
 what is already in your terminal's own scrollback. Copying travels as OSC 52, so it works over
 `ssh`; see **Selecting and copying** below for the terminals that take it.
+
+### Compare, share and watch
+
+Each works from the [block](#command-blocks) keys, or as a command on the last one that ran:
+
+* `brash-diff`: what changed in the output since the run before of the same command (`-` gone,
+  `+` new);
+* `brash-share`: a picture of the command and its output, with its colors, written as
+  `brash-NUMBER.svg` in the current directory; `brash-share md` copies it as Markdown instead.
+  Nothing is sent anywhere. Look at it before you pass it on: the output may have secrets;
+* `brash-watch [command]`: run it (or the last one) again every time a file under the current
+  directory changes. `Esc` on the empty line stops, and so does running something else. Hidden
+  files and `target`, `node_modules`, `build`, `dist` are not looked at, nor more than 5000 files;
+  what changes while the command is running is not seen.
+
+They need what the command printed: full-screen programs leave nothing.
 
 ### Searching the output
 
@@ -656,6 +740,7 @@ Rules:
 | Key | Default | Meaning |
 |---|---|---|
 | `shell` | `$SHELL` | The shell commands run with: a path (`/bin/zsh`) or a name found in the `PATH` (`fish`). `~` is expanded. |
+| `persistent_shell` | `0` | `0` or `1`: with bash, [one shell runs every command](#the-persistent-shell-and-its-jobs): variables, functions and jobs stay. |
 | `fixed_bar` | `1` | `1`: **the bar stays still while the output scrolls.** The mouse wheel (and `Shift+PageUp` / `Shift+PageDown`) scroll the output above the bar, and the bar with the rows above and under it does not move; any key, a new command or a window resize bring the output back to its end, and output that arrives while you are looking at older lines waits (a `↓ N` mark in the corner says how far up you are). It keeps what has been printed in memory (the last 20000 lines). The price: brash takes the mouse from the terminal, so the terminal's own scrollback does not scroll and text is selected by brash itself where the terminal takes the copy (`selection`), and with `Shift` held (or `Alt` in some terminals) elsewhere. Full-screen programs (`vim`, `less`, `emacs`) get the mouse back while they run. With `0` the mouse stays with the terminal: the wheel scrolls its scrollback (the bar with it) and text is selected as usual. |
 | `auto_upgrade` | `1` | `0` or `1`: at startup, look for a newer release and install it in the background, telling how it goes at the right of the command line. `0` leaves that to you: run `brash-update`. In a brash from a package, cargo or the source it has no effect, and writing `auto_upgrade = 1` there is reported at startup ([Update](#update)). |
 | `update_notice` | `1` | `0` or `1`: at startup, when a new release is not going to be installed, say faintly that there is one ([Update](#update)). `0` does not even look. |
@@ -688,6 +773,8 @@ is `\x{kube}`), `ttl` (seconds a result is reused) and `copy` (the segments a cl
 | `completion_from` | `auto` | Who [`Tab`](#completing-with-tab) asks for options and subcommands: `auto` (fish if installed, else bash-completion), `fish`, `bash` or `none`. |
 | `completion_anywhere` | `0` | `0` or `1`: if no name begins with the word, [`Tab`](#completing-with-tab) offers those that have it inside. |
 | `completion_accept` | all but letters and numbers | The characters that [take a proposed completion](#completing-with-tab); `none` for none. |
+| `highlight` | `1` | `0` or `1`: [colors as you type](#colors-as-you-type). |
+| `suggest` | `1` | `0` or `1`: after a failure, [offer what you meant](#did-you-mean). |
 | `progress` | `1` | `0` or `1`: show on the bar the [percentage](#progress) a running command prints. |
 | `shift_tab_mode` | `1` | `0` or `1`: `Shift+Tab` goes to the next [bar](#bars-of-your-own-and-shifttab). |
 | `cycle` | the modes, then your bars | The bars `Shift+Tab` goes through, by name. |
@@ -1572,6 +1659,7 @@ wraps with the same arguments (see *Is brash a shell?* above).
 |---|---|
 | `~/.config/brash/brash.conf` | the configuration (`$XDG_CONFIG_HOME/brash/brash.conf` if that variable is set) |
 | `~/.config/brash/*.theme`, `~/.config/brash/themes/*.theme` | your themes |
+| `~/.config/brash/recipes` | your [recipes](#recipes) |
 | `~/.brash_history` | the command history |
 | `~/.local/bin/brash` | the binary, when installed with `install.sh` |
 
@@ -1712,6 +1800,10 @@ python3 scripts/demo.py
 | `src/executor.rs`, `src/builtins.rs` | running commands, interactive programs, built-ins |
 | `src/banner.rs`, `src/fx.rs` | the logo and its animations |
 | `src/tmux.rs` | the name of the tmux window |
+| `src/session.rs` | the persistent shell |
+| `src/highlight.rs`, `src/suggest.rs`, `src/jump.rs` | colors as you type, what you meant, `z` |
+| `src/actions.rs`, `src/palette.rs`, `src/recipes.rs` | brash's commands on what ran, the palette, recipes |
+| `src/diff.rs`, `src/share.rs`, `src/watch.rs` | comparing, pictures and Markdown, watching files |
 | `src/blocks.rs` | command blocks: which lines are of which command, folding |
 | `src/panel.rs`, `src/recall.rs` | the floating panel, and the history panel's search |
 | `src/git.rs`, `src/sysinfo.rs`, `src/net.rs`, `src/segments.rs` | data for tokens |

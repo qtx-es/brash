@@ -790,7 +790,8 @@ fn expand_with(fmt: &str, ctx: &PromptCtx, banner: bool) -> Prompt {
             's' => b.push("brash", Role::Shell),
             'v' => b.push(env!("CARGO_PKG_VERSION"), Role::Version),
             'V' => b.push(env!("CARGO_PKG_VERSION"), Role::VersionFull),
-            'j' => b.push("0", Role::Jobs),
+            // (only the shell that stays can have any)
+            'j' => b.push(&crate::session::jobs().to_string(), Role::Jobs),
             'l' => b.push(&tty_name(), Role::Tty),
             '!' => b.push(&(ctx.history_len + 1).to_string(), Role::History),
             '#' => b.push(&(ctx.history_len + 1).to_string(), Role::Number),

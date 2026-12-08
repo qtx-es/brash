@@ -1,3 +1,4 @@
+mod actions;
 mod app;
 mod autostart;
 mod banner;
@@ -12,6 +13,14 @@ mod external;
 mod find;
 mod fx;
 mod gallery;
+mod diff;
+mod highlight;
+mod jump;
+mod palette;
+mod recipes;
+mod share;
+mod suggest;
+mod watch;
 mod git;
 mod history;
 mod line_buffer;
@@ -24,6 +33,7 @@ mod prompt;
 mod recall;
 mod safe_backend;
 mod selection;
+mod session;
 mod segments;
 mod spark;
 mod sysinfo;
@@ -354,6 +364,7 @@ fn view_signature(app: &App) -> u64 {
     app.preview_text().hash(&mut h);
     app.toast_text().hash(&mut h);
     app.block_hint().hash(&mut h);
+    app.watch_hint().hash(&mut h);
     crate::upgrade::notice().hash(&mut h);
     crate::upgrade::available().hash(&mut h);
     app.term_cols.hash(&mut h);
@@ -567,13 +578,16 @@ fn snap_to_live(terminal: &mut Term, app: &mut App) -> io::Result<()> {
 /// What the floating panel shows now: when it changes, the screen is painted again.
 fn panel_signature(app: &App) -> Option<u64> {
     use std::hash::{Hash, Hasher};
-    if app.is_running() || (app.recall.is_none() && app.completions.is_empty()) {
+    if app.is_running() || (app.recall.is_none() && app.completions.is_empty() && app.palette.is_none()) {
         return None;
     }
     let mut h = std::collections::hash_map::DefaultHasher::new();
     (&app.completions, app.completion_idx, app.completion_chosen, &app.input_chars, app.term_cols).hash(&mut h);
     if let Some(p) = &app.recall {
         (&p.query, p.selected, p.matches.len(), p.scope.name()).hash(&mut h);
+    }
+    if let Some(p) = &app.palette {
+        (&p.query, p.selected, p.shown.len()).hash(&mut h);
     }
     Some(h.finish())
 }
@@ -662,6 +676,33 @@ fn block_key(terminal: &mut Term, app: &mut App, k: crossterm::event::KeyEvent, 
             }
             None => app.show_toast("This command left no output"),
         },
+        KeyCode::Char('m') if !ctrl => {
+            if let Some(text) = app.markdown_of_block(i) {
+                let done = copied(app, "the block as Markdown");
+                copy_text(app, text, &done);
+            }
+        }
+        KeyCode::Char('s') if !ctrl => match app.picture_of_block(i) {
+            Ok(path) => app.show_toast(format!("written: {path}")),
+            Err(e) => app.show_toast(e),
+        },
+        KeyCode::Char('d') if !ctrl => match app.diff_block(i) {
+            Ok(lines) => {
+                let command = app.blocks.get(i).map(|b| b.command.clone()).unwrap_or_default();
+                snap_to_live(terminal, app)?;
+                app.say(&format!("brash-diff {command}"), lines, 0);
+                return Ok(true);
+            }
+            Err(e) => app.show_toast(e),
+        },
+        KeyCode::Char('w') if !ctrl => {
+            let command = app.blocks.get(i).map(|b| b.command.clone());
+            snap_to_live(terminal, app)?;
+            if let Some(command) = command {
+                app.run_command(format!("brash-watch {command}"));
+            }
+            return Ok(true);
+        }
         KeyCode::Char('y') if !ctrl => {
             if let Some(command) = app.blocks.get(i).map(|b| b.command.clone()) {
                 let done = copied(app, "the command");
@@ -1287,7 +1328,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // consoles) makes this fail after a couple of seconds
     let mut terminal = make_terminal().unwrap_or_else(|e| fallback_to_shell(&format!("the terminal does not answer where the cursor is: {e}")));
 
+    app.start_session();
     let result = run_loop(&mut terminal, &mut app, &pty_rx);
+    app.end_session();
 
     // Cleanup
     mouse_reporting(false);
@@ -1528,6 +1571,8 @@ fn run_loop(
         let backlog = drain_events(pty_rx, PTY_SLICE, |ev| match ev {
             BrashEvent::PtyOutput(data) => app.on_pty_output(data),
             BrashEvent::PtyExit(code) => app.on_pty_exit(code),
+            BrashEvent::ShellOutput(data) => app.on_shell_output(data),
+            BrashEvent::ShellExit(code) => app.on_shell_exit(code),
         });
 
         // Full-screen program detected: hand the terminal over, relay its raw output
@@ -1568,13 +1613,19 @@ fn run_loop(
             }
             app.relay.in_alt = false;
             app.relay.app_cursor = false;
-            // The program lived on the alternate screen, so the main screen is as we left it:
-            // put the bar back where it was and keep the layout (no gap before the check mark).
-            execute!(
-                io::stdout(),
-                cursor::MoveTo(0, relay_top),
-                crossterm::terminal::Clear(crossterm::terminal::ClearType::FromCursorDown)
-            )?;
+            if app.relay.used_alt {
+                // The program lived on the alternate screen, so the main screen is as we left it:
+                // put the bar back where it was and keep the layout (no gap before the check mark).
+                execute!(
+                    io::stdout(),
+                    cursor::MoveTo(0, relay_top),
+                    crossterm::terminal::Clear(crossterm::terminal::ClearType::FromCursorDown)
+                )?;
+            } else {
+                // it wrote on the main screen (a program run by the persistent shell): the bar
+                // goes below what it left
+                fill_row = None;
+            }
             *terminal = make_terminal()?;
             if relay_resized {
                 // the window changed size meanwhile: what we remember is no longer valid
@@ -1585,7 +1636,8 @@ fn run_loop(
 
         // Poll for crossterm events (timeout drives spinner refresh; short while relaying)
         // no waiting when there is more output to show: that is what slows a fast program down
-        let mut poll_ms = if backlog { 0 } else if app.relay.active { 5 } else { 50 };
+        // (a command just started may well be about to end: it should not wait for the next turn)
+        let mut poll_ms = if backlog { 0 } else if app.relay.active || app.just_started() { 5 } else { 50 };
         if !app.relay.active && app.config.fixed_bar && autoscroll(terminal, app)? {
             poll_ms = poll_ms.min(10);
         }
@@ -1647,8 +1699,19 @@ fn run_loop(
                         None => scroll_output(terminal, app, delta)?,
                     }
                 }
-                Event::Key(k) => {
+                Event::Key(mut k) => {
                     use crossterm::event::{KeyCode, KeyModifiers};
+                    if app.palette.is_some() {
+                        let chosen = app.palette_key(k);
+                        sync_panel(terminal, app)?;
+                        match chosen {
+                            Some(key) => k = key,
+                            None => {
+                                app.painted = None;
+                                continue;
+                            }
+                        }
+                    }
                     let page = (terminal.get_frame().area().y as i64 - 1).max(1);
                     if app.config.fixed_bar && k.modifiers.contains(KeyModifiers::SHIFT) && matches!(k.code, KeyCode::PageUp | KeyCode::PageDown) {
                         // the keyboard's way to the same scrolling
@@ -1660,7 +1723,7 @@ fn run_loop(
                     }
                     snap_to_live(terminal, app)?;
                     if app.handle_key(k) {
-                        app.quit = Some(0); // Ctrl+D on an empty line
+                        app.leave(0); // Ctrl+D on an empty line
                     }
                 }
                 Event::Paste(text) if app.find.is_some() => {
@@ -1679,6 +1742,7 @@ fn run_loop(
                     app.find = None;
                     app.dismiss_completions();
                     app.close_recall(None);
+                    app.palette = None;
                     (app.panel_sig, app.panel_top) = (None, None);
                     app.term_cols = new_cols;
                     app.term_rows = new_rows;
@@ -1700,6 +1764,11 @@ fn run_loop(
         }
 
         app.tick_spinner();
+        app.tick_watch();
+        if let Some(text) = app.clipboard.take() {
+            let done = copied(app, "Markdown");
+            copy_text(app, text, &done);
+        }
         if app.quit.is_some() {
             break;
         }

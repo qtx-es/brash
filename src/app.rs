@@ -16,6 +16,9 @@ use crate::ui::{ansi_line, block_lines, header_lines, result_lines};
 pub enum BrashEvent {
     PtyOutput(Vec<u8>),
     PtyExit(u32),
+    /// the same of the shell that stays (`persistent_shell`)
+    ShellOutput(Vec<u8>),
+    ShellExit(u32),
 }
 
 #[derive(Clone)]
@@ -42,6 +45,8 @@ pub struct Relay {
     /// Set when the program ended: main restores terminal modes and the bar.
     pub finish: bool,
     pub in_alt: bool,
+    /// the program used the alternate screen (else what it printed is on the main one)
+    pub used_alt: bool,
     pub app_cursor: bool,
     pub out: Vec<u8>,
 }
@@ -61,6 +66,7 @@ impl Relay {
     /// Track alternate-screen and application-cursor-key state in relayed output.
     fn scan(&mut self, data: &[u8]) {
         let last = |set: &[&[u8]]| set.iter().filter_map(|n| find_last(data, n)).max();
+        self.used_alt |= last(&ALT_ENTER).is_some();
         match (last(&ALT_ENTER), last(&ALT_LEAVE)) {
             (Some(e), Some(l)) => self.in_alt = e > l,
             (Some(_), None) => self.in_alt = true,
@@ -206,6 +212,20 @@ pub struct App {
     pub running_start: Instant,
     pub running_line_buffer: LineBuffer,
 
+    /// `persistent_shell`: the shell that runs the commands, and whether it could not start
+    session: Option<crate::session::Shell>,
+    session_failed: bool,
+    /// it was said that there are jobs: leaving again leaves
+    jobs_warned: bool,
+    /// where the output of the command that runs begins
+    running_body: usize,
+    /// what the last command, which failed, may have meant
+    pub(crate) suggestion: Option<String>,
+    pub watch: Option<crate::watch::Watch>,
+    pub palette: Option<crate::palette::Palette>,
+    /// text to put in the clipboard (the main loop does it)
+    pub clipboard: Option<String>,
+
     // Passthrough pending (checked in main loop after draw)
     pub pending_passthrough: Option<PendingPassthrough>,
     /// `command_preview = 1`: what Tab would add to the line, worked out in the background.
@@ -309,6 +329,11 @@ impl App {
 
     /// The faint text to show after the cursor (empty if there is none for this very line).
     pub fn preview_text(&self) -> String {
+        if let Some(meant) = &self.suggestion {
+            if self.input_chars.is_empty() && !self.is_running() && self.ed.search.is_none() && self.completions.is_empty() {
+                return meant.clone();
+            }
+        }
         if !self.config.preview || !self.preview_wanted() {
             return String::new();
         }
@@ -438,6 +463,14 @@ impl App {
             progress: None,
             progress_age: 0,
             pty_handle: None,
+            session: None,
+            session_failed: false,
+            jobs_warned: false,
+            running_body: 0,
+            suggestion: None,
+            watch: None,
+            palette: None,
+            clipboard: None,
             running_command: String::new(),
             running_cwd: String::new(),
             running_branch: None,
@@ -548,6 +581,11 @@ impl App {
         self.pty_handle.is_some()
     }
 
+    /// A command is running that started a moment ago.
+    pub fn just_started(&self) -> bool {
+        self.is_running() && self.running_start.elapsed() < std::time::Duration::from_millis(200)
+    }
+
     pub fn spinner_char(&self) -> &str {
         SPINNER_FRAMES[self.spinner_frame % SPINNER_FRAMES.len()]
     }
@@ -610,7 +648,23 @@ impl App {
     /// What block mode says next to the line.
     pub fn block_hint(&self) -> Option<String> {
         let i = self.blocks.selected?;
-        Some(format!("block {}/{} · c output · y command · ⏎ edit · space/tab fold · esc", i + 1, self.blocks.len()))
+        Some(format!("block {}/{} · c y m copy · s svg · d diff · w watch · ⏎ edit · ␣ fold", i + 1, self.blocks.len()))
+    }
+
+    /// Show what one of brash's own commands says, as the output of a command.
+    pub(crate) fn say(&mut self, command: &str, lines: Vec<String>, exit_code: i32) {
+        let block = Block {
+            cwd: self.cwd.clone(),
+            git_branch: self.git_branch.clone(),
+            git: self.git_info(),
+            last: self.last,
+            command: command.to_string(),
+            lines,
+            exit_code,
+            duration_ms: 0,
+            passthrough: false,
+        };
+        self.push_block(block);
     }
 
     fn push_block(&mut self, block: Block) {
@@ -789,7 +843,8 @@ impl App {
             return;
         }
         // Did the program just switch to the alternate screen?
-        let enter = ALT_ENTER.iter().filter_map(|n| find(&data, n)).min();
+        // (with no command running, as with a job of the persistent shell, it is just text)
+        let enter = ALT_ENTER.iter().filter_map(|n| find(&data, n)).min().filter(|_| self.is_running());
         let (before, after) = match enter {
             Some(i) => data.split_at(i),
             None => (&data[..], &data[..0]),
@@ -821,6 +876,7 @@ impl App {
             self.relay.active = true;
             self.relay.starting = true;
             self.relay.in_alt = false;
+            self.relay.used_alt = false;
             self.relay.app_cursor = false;
             self.relay.scan(after);
             self.relay.out.extend_from_slice(after);
@@ -881,6 +937,7 @@ impl App {
             in_result: true,
         };
         let line = result_lines(&self.config.command_result, &ctx);
+        self.suggest(ended.code, self.running_body);
         self.note_run(ended.code, ended.ms);
         let tail = self.next_line();
         self.blocks.finish(tail, tail + line.len(), exit_code == 0);
@@ -1064,9 +1121,13 @@ impl App {
             }
             BuiltinResult::Env { error, output } => {
                 self.scrollback.extend(output.iter().chain(error.iter()).map(|l| ansi_line(l)));
+                // the shell that stays started without it: another one, with it
+                if self.session.take().is_some() {
+                    self.start_session();
+                }
                 return;
             }
-            BuiltinResult::Clear | BuiltinResult::Exit(_) | BuiltinResult::Update => return, // not for a startup command
+            BuiltinResult::Clear | BuiltinResult::Exit(_) | BuiltinResult::Update | BuiltinResult::Themes => return, // not for a startup command
             BuiltinResult::None => {}
         }
         match spawn_command(&cmd, &self.cwd, self.term_cols, self.term_rows, self.event_tx.clone()) {
@@ -1087,6 +1148,16 @@ impl App {
     pub(crate) fn run_command(&mut self, cmd: String) {
         let trimmed = cmd.trim().to_string();
         if trimmed.is_empty() { return; }
+        if self.suggestion.take().is_some() {
+            self.toast = None;
+        }
+        // running something else is the end of watching
+        if self.watch.as_ref().is_some_and(|w| w.command != trimmed) {
+            self.watch = None;
+        }
+        if !matches!(trimmed.split_whitespace().next(), Some("exit" | "quit")) {
+            self.jobs_warned = false;
+        }
 
         // a command typed with a space before it (a secret), or the same as the last, is not kept
         // what the history panel will know of this run (nothing of a command kept secret)
@@ -1102,12 +1173,44 @@ impl App {
         let old_git = self.git_info();
         let prev_last = self.last;
 
+        if self.own_command(&trimmed) {
+            return;
+        }
+
+        // `z words` is a `cd` to a directory you use
+        let line = match self.jump(&trimmed) {
+            Some(Ok(line)) => line,
+            Some(Err(error)) => {
+                self.push_block(Block {
+                    cwd: old_cwd,
+                    git_branch: old_branch,
+                    git: old_git,
+                    last: prev_last,
+                    command: trimmed,
+                    lines: vec![error],
+                    exit_code: 1,
+                    duration_ms: 0,
+                    passthrough: false,
+                });
+                return;
+            }
+            None => trimmed.clone(),
+        };
+
         // what the shell is to run: the line, or what follows `cd dir &&`
-        let mut exec = trimmed.clone();
+        let mut exec = line.clone();
         // an error of a `cd` that did not stop the line (`cd nowhere; ls`), shown before its output
         let mut cd_error: Option<String> = None;
         let mut force_passthrough = false;
-        match handle_builtin(&crate::executor::expand_builtin_alias(&trimmed), &old_cwd, self.prev_cwd.as_deref(), &mut self.dir_stack) {
+        // the shell that stays does `cd`, `export` and the like itself: brash follows it
+        let first = line.split_whitespace().next().unwrap_or("");
+        let ours = !self.wants_session() || matches!(first, "clear" | "exit" | "quit" | "brash-update" | "brash-upgrade" | "brash-version" | "brash-themes");
+        let builtin = if ours {
+            handle_builtin(&crate::executor::expand_builtin_alias(&line), &old_cwd, self.prev_cwd.as_deref(), &mut self.dir_stack)
+        } else {
+            BuiltinResult::None
+        };
+        match builtin {
             BuiltinResult::Clear => {
                 self.pending_clear = true;
                 return;
@@ -1117,9 +1220,14 @@ impl App {
                 exec = format!("{} --update", crate::executor::shell_quote(&own_path()));
                 force_passthrough = true;
             }
+            BuiltinResult::Themes => {
+                // this brash, not whichever is first in `PATH`
+                exec = format!("{} --themes", crate::executor::shell_quote(&own_path()));
+                force_passthrough = true;
+            }
             BuiltinResult::Exit(code) => {
                 // leave through the main loop, which restores the terminal first
-                self.quit = Some(code);
+                self.leave(code);
                 return;
             }
             BuiltinResult::Cwd { new_cwd, error, then, output } => {
@@ -1174,7 +1282,12 @@ impl App {
             BuiltinResult::None => {}
         }
 
-        if force_passthrough || needs_passthrough(&exec) {
+        let full_terminal = force_passthrough || needs_passthrough(&exec);
+        if self.wants_session() && self.run_in_session(&trimmed, &exec, full_terminal, old_git.clone(), prev_last) {
+            return;
+        }
+
+        if full_terminal {
             self.pending_passthrough = Some(PendingPassthrough {
                 command: trimmed,
                 exec,
@@ -1191,30 +1304,10 @@ impl App {
         let tx = self.event_tx.clone();
         match spawn_command(&exec, &self.cwd, self.term_cols, self.term_rows, tx) {
             Ok(handle) => {
-                self.pty_handle = Some(handle);
-                self.running_command = trimmed;
-                self.running_cwd = self.cwd.clone();
-                self.running_branch = self.git_branch.clone();
-                self.running_git = old_git.clone();
-                self.running_line_buffer.reset();
-                let ctx = PromptCtx {
-                    cwd: &self.cwd,
-                    history_len: self.cmd_history.len().saturating_sub(1),
-                    git_branch: self.git_branch.as_deref(),
-                    git_state: old_git.state,
-                    git: old_git.clone(),
-                    last: prev_last,
-                    command: Some(&self.running_command),
-                    in_result: false,
-                };
-                let head = header_lines(&self.config.command_history, &ctx);
-                let at = self.next_line();
-                self.blocks.begin(at, head.len(), &self.running_command);
-                self.scrollback.extend(head);
+                self.begin_run(handle, trimmed, prev_last, old_git);
                 if let Some(e) = cd_error {
                     self.scrollback.push(ansi_line(&e));
                 }
-                self.running_start = Instant::now();
             }
             Err(e) => {
                 self.push_block(Block {
@@ -1229,6 +1322,188 @@ impl App {
                     passthrough: false,
                 });
             }
+        }
+    }
+
+    /// What to run for `z words` (see `jump`). `None`: it is not that, or you have a `z`.
+    fn jump(&self, line: &str) -> Option<Result<String, String>> {
+        let rest = line.strip_prefix('z').filter(|r| r.is_empty() || r.starts_with(' '))?;
+        // anything else on the line is the shell's business
+        if rest.contains([';', '|', '&', '<', '>', '$', '`', '"', '\'', '\\']) {
+            return None;
+        }
+        let own = crate::executor::is_alias("z") || crate::session::has_name("z") || crate::completion::on_path("z");
+        if own {
+            return None;
+        }
+        let words: Vec<&str> = rest.split_whitespace().collect();
+        // nothing, `-`, `..` or a directory that is there: a plain `cd`
+        let plain = match words[..] {
+            [] => true,
+            [w] => w == "-" || w.starts_with('~') || std::path::Path::new(&self.cwd).join(w).is_dir(),
+            _ => false,
+        };
+        if plain {
+            return Some(Ok(format!("cd{rest}")));
+        }
+        let runs: Vec<_> = self.history_store().meta().load().iter().filter_map(|l| crate::recall::Run::parse(l)).collect();
+        Some(match crate::jump::best(&words, &runs, &self.cwd) {
+            Some(dir) => Ok(format!("cd {}", crate::executor::shell_quote(&dir))),
+            None => Err(format!("z: no directory like \"{}\" among those you have used", words.join(" "))),
+        })
+    }
+
+    /// A command starts in `handle`: its line is printed and the bar shows it running.
+    fn begin_run(&mut self, handle: PtyHandle, command: String, prev_last: Option<LastRun>, old_git: GitInfo) {
+        self.pty_handle = Some(handle);
+        self.running_command = command;
+        self.running_cwd = self.cwd.clone();
+        self.running_branch = self.git_branch.clone();
+        self.running_git = old_git.clone();
+        self.running_line_buffer.reset();
+        let ctx = PromptCtx {
+            cwd: &self.cwd,
+            history_len: self.cmd_history.len().saturating_sub(1),
+            git_branch: self.git_branch.as_deref(),
+            git_state: old_git.state,
+            git: old_git.clone(),
+            last: prev_last,
+            command: Some(&self.running_command),
+            in_result: false,
+        };
+        let head = header_lines(&self.config.command_history, &ctx);
+        let at = self.next_line();
+        self.blocks.begin(at, head.len(), &self.running_command);
+        self.scrollback.extend(head);
+        self.running_body = self.next_line();
+        self.running_start = Instant::now();
+    }
+
+    // ── the shell that stays (`persistent_shell`) ───────────────────────────
+
+    fn wants_session(&self) -> bool {
+        self.config.persistent_shell && !self.session_failed && std::path::Path::new(&crate::executor::shell()).file_name().is_some_and(|n| n == "bash")
+    }
+
+    fn note(&mut self, text: &str) {
+        let warn = ratatui::style::Style::default().fg(crate::theme::colors().warn);
+        self.scrollback.push(Line::from(ratatui::text::Span::styled(text.to_string(), warn)));
+    }
+
+    /// Leave brash. With jobs in the shell, only the second time in a row.
+    pub fn leave(&mut self, code: i32) {
+        if crate::session::jobs() > 0 && !std::mem::replace(&mut self.jobs_warned, true) {
+            self.note("brash: there are jobs (`jobs` lists them); leave again to end them");
+            return;
+        }
+        self.quit = Some(code);
+    }
+
+    /// Start the shell, if it is wanted and not there.
+    pub fn start_session(&mut self) {
+        if !self.wants_session() || self.session.is_some() {
+            return;
+        }
+        let started = crate::session::Shell::new().map_err(|e| e.to_string()).and_then(|mut shell| {
+            let handle = crate::executor::spawn_shell(&shell.arguments(), &self.cwd, self.term_cols, self.term_rows, self.event_tx.clone()).map_err(|e| e.to_string())?;
+            shell.idle = Some(handle);
+            Ok(shell)
+        });
+        match started {
+            Ok(shell) => self.session = Some(shell),
+            Err(e) => {
+                self.session_failed = true;
+                self.note(&format!("brash: the persistent shell cannot start ({e}): commands run one by one"));
+            }
+        }
+    }
+
+    /// Leave (its files are removed, and its jobs get the hang up of the closed terminal).
+    pub fn end_session(&mut self) {
+        self.session = None;
+    }
+
+    /// False if the shell could not take the command (it is then run on its own).
+    fn run_in_session(&mut self, command: &str, exec: &str, full_terminal: bool, old_git: GitInfo, prev_last: Option<LastRun>) -> bool {
+        self.start_session();
+        let cwd = self.cwd.clone();
+        let Some(shell) = self.session.as_mut() else { return false };
+        let Ok(line) = shell.command(exec, &cwd, full_terminal) else { return false };
+        let Some(mut handle) = shell.idle.take() else { return false };
+        handle.resize(self.term_cols, self.term_rows);
+        handle.write_input(&line);
+        self.begin_run(handle, command.to_string(), prev_last, old_git);
+        if full_terminal {
+            // the program has the screen from the start, as if it had asked for it
+            self.relay.active = true;
+            self.relay.starting = true;
+            self.relay.in_alt = false;
+            self.relay.used_alt = false;
+            self.relay.app_cursor = false;
+        }
+        true
+    }
+
+    pub fn on_shell_output(&mut self, data: Vec<u8>) {
+        let Some(shell) = self.session.as_mut() else { return };
+        let (before, done) = shell.scan(&data);
+        // (what the startup files print is not shown)
+        if shell.ready && !before.is_empty() {
+            self.on_pty_output(before);
+        }
+        if let Some((done, after)) = done {
+            self.shell_done(done);
+            if !after.is_empty() {
+                self.on_shell_output(after);
+            }
+        }
+    }
+
+    /// The shell waits again: a command ended (or it has just started).
+    fn shell_done(&mut self, done: crate::session::Done) {
+        let Some(shell) = self.session.as_mut() else { return };
+        let changes = shell.environment();
+        shell.read_names();
+        let started = std::mem::replace(&mut shell.ready, true);
+        let path_changed = changes.iter().any(|(name, _)| name == "PATH");
+        for (name, value) in changes {
+            match value {
+                Some(value) => std::env::set_var(name, value),
+                None => std::env::remove_var(name),
+            }
+        }
+        if path_changed {
+            warm_command_cache();
+        }
+        crate::session::set_jobs(done.jobs);
+        if !started || !self.is_running() {
+            return;
+        }
+        if done.cwd != self.cwd && std::path::Path::new(&done.cwd).is_dir() {
+            self.set_cwd(done.cwd);
+        }
+        let handle = self.pty_handle.take();
+        if let Some(shell) = self.session.as_mut() {
+            shell.idle = handle;
+        }
+        // 128 + SIGTSTP: a full-screen program says nothing about it on the screen we keep
+        if self.relay.active && done.code == 128 + libc::SIGTSTP as u32 {
+            self.note("brash: stopped; `fg` brings it back");
+        }
+        self.on_pty_exit(done.code);
+    }
+
+    pub fn on_shell_exit(&mut self, exit_code: u32) {
+        let Some(shell) = self.session.take() else { return };
+        crate::session::set_jobs(0);
+        if shell.ready {
+            self.note("brash: the shell ended; the next command starts another");
+        } else {
+            self.session_failed = true;
+            self.note("brash: the persistent shell could not start: commands run one by one");
+        }
+        if self.is_running() {
+            self.on_pty_exit(exit_code);
         }
     }
 }

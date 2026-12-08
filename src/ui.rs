@@ -406,33 +406,31 @@ pub fn input_line(app: &App, with_preview: bool) -> Line<'static> {
         };
 
     let cursor = cursor.min(chars.len());
-    let before: String = chars[..cursor].iter().collect();
     let at_cursor = chars.get(cursor).copied().unwrap_or(' ');
-    let after: String = if cursor < chars.len() {
-        chars[cursor + 1..].iter().collect()
-    } else {
-        String::new()
-    };
 
     // what you type has the theme's `input` color
     let typed = match crate::theme::colors().by_key("input") {
         Some(c) => Style::default().fg(c),
         None => Style::default(),
     };
-    let typed = if app.search_view().is_none() && is_sudo(&chars.iter().collect::<String>()) {
-        sudo_style(typed)
+    let searching = app.search_view().is_some();
+    let sudo = !searching && is_sudo(&chars.iter().collect::<String>());
+    let typed = if sudo { sudo_style(typed) } else { typed };
+    // the colors of what it is (not over those of `sudo`, which are a warning)
+    let mut styles = if app.config.highlight && !sudo && !searching {
+        let lookup = |name: &str, typing: bool| crate::completion::look_up(name, typing, &app.cwd);
+        crate::highlight::kinds(&chars, cursor, &app.cwd, &lookup).iter().map(|&k| kind_style(typed, k)).collect()
     } else {
-        typed
+        vec![typed; chars.len()]
     };
     // what Tab proposes is underlined in the accent color: it is not yours yet
-    match app.proposal_start().filter(|&s| s < cursor && app.search_view().is_none() && !app.exiting) {
-        Some(start) => {
-            spans.push(Span::styled(chars[..start].iter().collect::<String>(), typed));
-            let proposed = typed.fg(crate::theme::colors().accent).add_modifier(Modifier::UNDERLINED);
-            spans.push(Span::styled(chars[start..cursor].iter().collect::<String>(), proposed));
-        }
-        None => spans.push(Span::styled(before, typed)),
+    if let Some(start) = app.proposal_start().filter(|&s| s < cursor && !searching && !app.exiting) {
+        styles[start..cursor].fill(typed.fg(crate::theme::colors().accent).add_modifier(Modifier::UNDERLINED));
     }
+    for (from, to) in crate::recipes::holes(&chars) {
+        styles[from..to].fill(typed.fg(crate::theme::colors().warn).add_modifier(Modifier::REVERSED));
+    }
+    push_runs(&mut spans, &chars[..cursor], &styles[..cursor]);
     // the faint rest of the command: it starts under the cursor, which sits on its first letter
     let rest: Vec<char> = if with_preview && !app.exiting && cursor == chars.len() {
         app.preview_text().chars().collect()
@@ -445,13 +443,43 @@ pub fn input_line(app: &App, with_preview: bool) -> Line<'static> {
         spans.push(Span::styled(rest[1..].iter().collect::<String>(), faint));
         return Line::from(spans);
     }
+    let under = styles.get(cursor).copied().unwrap_or(typed);
     spans.push(if app.exiting {
-        Span::styled(at_cursor.to_string(), typed) // the bar stays on screen: no cursor block
+        Span::styled(at_cursor.to_string(), under) // the bar stays on screen: no cursor block
     } else {
-        Span::styled(at_cursor.to_string(), typed.add_modifier(Modifier::REVERSED))
+        Span::styled(at_cursor.to_string(), under.add_modifier(Modifier::REVERSED))
     });
-    spans.push(Span::styled(after, typed));
+    if cursor + 1 < chars.len() {
+        push_runs(&mut spans, &chars[cursor + 1..], &styles[cursor + 1..]);
+    }
     Line::from(spans)
+}
+
+fn kind_style(typed: Style, kind: crate::highlight::Kind) -> Style {
+    use crate::highlight::Kind;
+    let c = crate::theme::colors();
+    match kind {
+        Kind::Plain => typed,
+        Kind::Command => typed.fg(c.success),
+        Kind::Unknown => typed.fg(c.error),
+        Kind::Option => typed.fg(c.accent),
+        Kind::Text => typed.fg(c.warn),
+        Kind::Variable => typed.fg(c.branch),
+        Kind::Path => typed.add_modifier(Modifier::UNDERLINED),
+        Kind::Operator => typed.add_modifier(Modifier::BOLD),
+        Kind::Comment => typed.add_modifier(Modifier::DIM),
+    }
+}
+
+/// `chars`, as spans of those that look the same.
+fn push_runs(spans: &mut Vec<Span<'static>>, chars: &[char], styles: &[Style]) {
+    let mut from = 0;
+    for i in 1..=chars.len() {
+        if i == chars.len() || styles[i] != styles[from] {
+            spans.push(Span::styled(chars[from..i].iter().collect::<String>(), styles[from]));
+            from = i;
+        }
+    }
 }
 
 /// Rows the bar's content needs at this width (the input wraps instead of scrolling).
