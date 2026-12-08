@@ -1,6 +1,6 @@
 //! Small facts about the machine and the environment, for the prompt tokens `\k` (uptime),
-//! `\B` (battery), `\F` (memory), `\Q` (processors), `\P` (processor use), `\z` (ssh) and `\y`
-//! (Python environment).
+//! `\B` (battery), `\F` (memory), `\Q` (processors), `\P` (processor use), `\Y` (network),
+//! `\z` (ssh) and `\y` (Python environment).
 //!
 //! Everything is read from `/proc`, `/sys` or the environment: no process is started, so
 //! they are cheap enough to compute every time the prompt is drawn. Each reader takes its
@@ -217,6 +217,109 @@ pub fn cpu_usage() -> String {
     st.percent.map(|p| format!("{}%", p)).unwrap_or_default()
 }
 
+// ── network ─────────────────────────────────────────────────────────────────
+
+/// The interface of the default route in the text of `/proc/net/route` (the one with the lowest
+/// metric, if there are several).
+pub fn default_interface(route: &str) -> Option<String> {
+    route
+        .lines()
+        .skip(1)
+        .filter_map(|l| {
+            let f: Vec<&str> = l.split_whitespace().collect();
+            // destination and mask zero: where everything else goes
+            (f.get(1) == Some(&"00000000") && f.get(7) == Some(&"00000000"))
+                .then(|| (f[6].parse::<u32>().unwrap_or(u32::MAX), f[0].to_string()))
+        })
+        .min()
+        .map(|(_, name)| name)
+}
+
+/// `(received, sent)` bytes in the text of `/proc/net/dev`: of `interface`, or of all but the
+/// loopback if there is none.
+pub fn parse_net_dev(text: &str, interface: Option<&str>) -> Option<(u64, u64)> {
+    let mut sum = None;
+    for line in text.lines() {
+        let Some((name, counters)) = line.split_once(':') else { continue };
+        let name = name.trim();
+        if !interface.map_or(name != "lo", |i| i == name) {
+            continue;
+        }
+        // eight numbers of what was received, then those of what was sent: the bytes come first
+        let v: Vec<u64> = counters.split_whitespace().map(|n| n.parse().unwrap_or(0)).collect();
+        if v.len() > 8 {
+            let (rx, tx) = sum.unwrap_or((0, 0));
+            sum = Some((rx + v[0], tx + v[8]));
+        }
+    }
+    sum
+}
+
+/// `0B`, `870B`, `12K`, `3.4M`: bytes per second, short.
+pub fn format_rate(bytes: u64) -> String {
+    const K: f64 = 1024.0;
+    let b = bytes as f64;
+    // (the next unit starts where this one would need four figures)
+    if b < 999.5 {
+        format!("{}B", bytes)
+    } else if b < 999.5 * K {
+        format!("{:.0}K", b / K)
+    } else if b < 999.5 * K * K {
+        format!("{:.1}M", b / (K * K))
+    } else {
+        format!("{:.1}G", b / (K * K * K))
+    }
+}
+
+/// `↓1.2M ↑30K`: bytes per second received and sent between two samples `elapsed` apart.
+pub fn net_rates(before: (u64, u64), after: (u64, u64), elapsed: Duration) -> Option<String> {
+    let secs = elapsed.as_secs_f64();
+    if secs <= 0.0 {
+        return None;
+    }
+    // (counters that went backwards: another interface, or it was restarted)
+    let rate = |a: u64, b: u64| Some(format_rate((b.checked_sub(a)? as f64 / secs).round() as u64));
+    Some(format!("↓{} ↑{}", rate(before.0, after.0)?, rate(before.1, after.1)?))
+}
+
+struct NetState {
+    prev: Option<(Option<String>, (u64, u64), Instant)>,
+    text: String,
+}
+
+static NET: Mutex<NetState> = Mutex::new(NetState { prev: None, text: String::new() });
+
+/// The traffic of the network since the last time (a sample is taken at most once a second).
+/// Like `cpu_usage`, empty for about a second at first, and where there is no `/proc`.
+pub fn net_usage() -> String {
+    let Ok(dev) = std::fs::read_to_string("/proc/net/dev") else { return String::new() };
+    let mut st = NET.lock().unwrap_or_else(|e| e.into_inner());
+    if st.prev.as_ref().is_some_and(|p| p.2.elapsed() < Duration::from_secs(1)) {
+        return st.text.clone();
+    }
+    let interface = std::fs::read_to_string("/proc/net/route").ok().and_then(|r| default_interface(&r));
+    let Some(now) = parse_net_dev(&dev, interface.as_deref()) else { return String::new() };
+    match st.prev.take() {
+        Some((was, before, at)) if was == interface => {
+            if let Some(text) = net_rates(before, now, at.elapsed()) {
+                st.text = text;
+            }
+        }
+        Some(_) => st.text.clear(), // another interface: its counters say nothing yet
+        None => {
+            // measure without waiting for the next redraw
+            if !cfg!(test) {
+                std::thread::spawn(|| {
+                    std::thread::sleep(Duration::from_millis(1100));
+                    net_usage();
+                });
+            }
+        }
+    }
+    st.prev = Some((interface, now, Instant::now()));
+    st.text.clone()
+}
+
 // ── ssh and python environments ─────────────────────────────────────────────
 
 /// `ssh` when this shell runs inside an SSH session, else empty.
@@ -395,6 +498,33 @@ mod tests {
         assert_eq!(parse_cpu_stat("cpu0 1 2 3 4\n"), None);
         assert_eq!(parse_cpu_stat("cpu 1 2\n"), None);
         assert_eq!(parse_cpu_stat(""), None);
+    }
+
+    #[test]
+    fn network_traffic_comes_from_two_samples() {
+        let route = "Iface Destination Gateway Flags RefCnt Use Metric Mask\n\
+                     wlan0 00000000 0101A8C0 0003 0 0 600 00000000\n\
+                     eth0 00000000 0101A8C0 0003 0 0 100 00000000\n\
+                     eth0 0001A8C0 00000000 0001 0 0 0 00FFFFFF\n";
+        assert_eq!(default_interface(route).as_deref(), Some("eth0"));
+        assert_eq!(default_interface("Iface Destination\n"), None);
+        let dev = "Inter-| Receive | Transmit\n face |bytes packets|bytes packets\n\
+                   lo: 5 0 0 0 0 0 0 0 5 0 0 0 0 0 0 0\n\
+                   eth0: 1000 1 0 0 0 0 0 0 200 1 0 0 0 0 0 0\n  wg0:30 1 0 0 0 0 0 0 4 1 0 0 0 0 0 0\n";
+        assert_eq!(parse_net_dev(dev, Some("eth0")), Some((1000, 200)));
+        // no default route: everything but the loopback
+        assert_eq!(parse_net_dev(dev, None), Some((1030, 204)));
+        assert_eq!(parse_net_dev(dev, Some("tun0")), None);
+        assert_eq!(format_rate(0), "0B");
+        assert_eq!(format_rate(999), "999B");
+        assert_eq!(format_rate(1000), "1K");
+        assert_eq!(format_rate(30 * 1024), "30K");
+        assert_eq!(format_rate(1_258_291), "1.2M");
+        assert_eq!(format_rate(3 << 30), "3.0G");
+        let two = Duration::from_secs(2);
+        assert_eq!(net_rates((0, 100), (2048, 100), two).as_deref(), Some("↓1K ↑0B"));
+        assert_eq!(net_rates((10, 10), (5, 20), two), None);
+        assert_eq!(net_rates((0, 0), (1, 1), Duration::ZERO), None);
     }
 
     #[test]

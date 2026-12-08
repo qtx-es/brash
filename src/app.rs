@@ -105,6 +105,8 @@ pub struct App {
     /// How many lines at the end of `history` changed after being written (a program went up to
     /// them): they are painted again.
     pub rewritten: usize,
+    /// Which lines belong to which command.
+    pub blocks: crate::blocks::Blocks,
     /// Everything already written to the screen (capped); used to repaint after a resize.
     pub history: Vec<Line<'static>>,
     /// `fixed_bar`: how many rows up from the end of the history the output is scrolled (0: live).
@@ -343,6 +345,7 @@ impl App {
             git_gen: Arc::new(AtomicUsize::new(0)),
             scrollback: Vec::new(),
             rewritten: 0,
+            blocks: Default::default(),
             startup_notes,
             history: Vec::new(),
             scroll_off: 0,
@@ -545,11 +548,34 @@ impl App {
         self.refresh_git_state();
     }
 
+    /// The position (see `blocks`) of the next line of output.
+    fn next_line(&self) -> usize {
+        self.blocks.base + self.history.len() + self.scrollback.len()
+    }
+
+    /// Put `command` on the line, to be edited or run again.
+    pub fn take_command(&mut self, command: &str) {
+        self.input_chars = command.chars().collect();
+        self.input_cursor = self.input_chars.len();
+        self.hist_idx = -1;
+        self.completions.clear();
+    }
+
+    /// What block mode says next to the line.
+    pub fn block_hint(&self) -> Option<String> {
+        let i = self.blocks.selected?;
+        Some(format!("block {}/{} · c output · y command · ⏎ edit · space/tab fold · esc", i + 1, self.blocks.len()))
+    }
+
     fn push_block(&mut self, block: Block) {
         self.last = Some(LastRun { code: block.exit_code, ms: block.duration_ms });
         // this command is already in the history: its number is the last one
         let n = self.cmd_history.len().saturating_sub(1);
-        self.scrollback.extend(block_lines(&block, &self.config.command_history, &self.config.command_result, n));
+        let (lines, header, tail) = block_lines(&block, &self.config.command_history, &self.config.command_result, n);
+        let (start, len) = (self.next_line(), lines.len());
+        self.blocks.begin(start, header, &block.command);
+        self.blocks.finish(start + len - tail, start + len, block.exit_code == 0);
+        self.scrollback.extend(lines);
     }
 
     fn push_cmd(&mut self, cmd: &str) {
@@ -626,6 +652,8 @@ impl App {
             in_result: true,
         };
         let line = result_lines(&self.config.command_result, &ctx);
+        let tail = self.next_line();
+        self.blocks.finish(tail, tail + line.len(), exit_code == 0);
         self.scrollback.extend(line);
         self.last = Some(ended);
         self.running_command.clear();
@@ -942,6 +970,8 @@ impl App {
                     in_result: false,
                 };
                 let head = header_lines(&self.config.command_history, &ctx);
+                let at = self.next_line();
+                self.blocks.begin(at, head.len(), &self.running_command);
                 self.scrollback.extend(head);
                 if let Some(e) = cd_error {
                     self.scrollback.push(ansi_line(&e));

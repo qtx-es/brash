@@ -1,6 +1,7 @@
 mod app;
 mod autostart;
 mod banner;
+mod blocks;
 mod config;
 mod keys;
 mod builtins;
@@ -122,6 +123,7 @@ fn flush_scrollback(
         app.scrollback = keep;
         if !startup {
             app.history.clear();
+            app.blocks.clear();
             app.rewritten = 0;
         }
         let mut out = io::stdout();
@@ -274,6 +276,7 @@ fn write_scrollback(
     if app.history.len() > app.config.scrollback_lines {
         let extra = app.history.len() - app.config.scrollback_lines;
         app.history.drain(..extra);
+        app.blocks.trimmed(extra);
     }
     let width = terminal.size()?.width.max(1);
     let region_h = terminal.get_frame().area().y; // rows above the bar
@@ -286,6 +289,7 @@ fn write_scrollback(
             // not on screen, so not in the history either: the rows of the one are those of the other
             let at = app.history.len() - lines.len();
             app.history.remove(at);
+            app.blocks.removed(app.blocks.base + at);
         }
         while start < lines.len() && row < region_h {
             let para = Paragraph::new(lines[start].clone()).wrap(Wrap { trim: false });
@@ -338,6 +342,7 @@ fn view_signature(app: &App) -> u64 {
     app.bar_command_right().hash(&mut h);
     app.preview_text().hash(&mut h);
     app.toast_text().hash(&mut h);
+    app.block_hint().hash(&mut h);
     crate::upgrade::notice().hash(&mut h);
     crate::upgrade::available().hash(&mut h);
     app.term_cols.hash(&mut h);
@@ -358,6 +363,39 @@ fn line_rows(l: &ratatui::text::Line<'static>, cols: u16) -> usize {
         return 1;
     }
     Paragraph::new(l.clone()).wrap(Wrap { trim: false }).line_count(cols).max(1)
+}
+
+/// The rows, counted up from the last of the output, of the block chosen with the keyboard
+/// (without the blank line before it), and whether its command worked.
+fn selected_rows(app: &App, cols: u16) -> Option<(std::ops::Range<usize>, bool)> {
+    let block = app.blocks.get(app.blocks.selected?)?;
+    let (mut start, end) = (block.start - app.blocks.base, block.end - app.blocks.base);
+    let lines = app.history.get(start..end)?;
+    if lines.len() > 1 && lines[0].width() == 0 {
+        start += 1;
+    }
+    let rows = |l: &[ratatui::text::Line<'static>]| l.iter().map(|l| line_rows(l, cols)).sum::<usize>();
+    let below = rows(&app.history[end..]);
+    Some((below..below + rows(&app.history[start..end]), block.ok))
+}
+
+/// A bar at the left of row `y`: what is there moves one column to the right.
+fn mark_row(buf: &mut Buffer, y: u16, color: Option<ratatui::style::Color>) {
+    let (left, width) = (buf.area.x, buf.area.width);
+    for x in (left + 1..left + width).rev() {
+        buf[(x, y)] = buf[(x - 1, y)].clone();
+    }
+    // (a wide character pushed to the last column would not fit there)
+    let last = &mut buf[(left + width - 1, y)];
+    if ratatui::text::Span::raw(last.symbol()).width() > 1 {
+        last.set_symbol(" ");
+    }
+    let first = &mut buf[(left, y)];
+    first.reset();
+    first.set_symbol("▎");
+    if let Some(color) = color {
+        first.set_fg(color);
+    }
 }
 
 /// What `region` paints, and what is needed to know what is where.
@@ -415,6 +453,13 @@ fn region(app: &App, cols: u16, avail: u16, offset: usize) -> Region {
         if let Some(sel) = &app.selection {
             for y in 0..avail {
                 sel.highlight(&mut buf, y, top_end - y as i64);
+            }
+        }
+        if let Some((rows, ok)) = selected_rows(app, cols) {
+            let theme = crate::theme::colors();
+            let color = theme.by_key(if ok { "success" } else { "error" });
+            for y in (0..avail).filter(|&y| usize::try_from(top_end - y as i64).is_ok_and(|r| rows.contains(&r))) {
+                mark_row(&mut buf, y, color);
             }
         }
         if offset > 0 {
@@ -484,7 +529,7 @@ fn scroll_output(terminal: &mut Term, app: &mut App, delta: i64) -> io::Result<(
 /// full-screen program needs).
 fn snap_to_live(terminal: &mut Term, app: &mut App) -> io::Result<()> {
     // (what was selected goes with it: typing, or a new command, is the end of that)
-    let had_selection = app.selection.take().is_some();
+    let had_selection = app.selection.take().is_some() | app.blocks.selected.take().is_some();
     app.selecting = false;
     app.drag_at = None;
     if app.scroll_off > 0 || had_selection {
@@ -493,6 +538,107 @@ fn snap_to_live(terminal: &mut Term, app: &mut App) -> io::Result<()> {
         draw_region(terminal, app, 0)?;
     }
     Ok(())
+}
+
+/// Block mode: the screen is painted with the chosen block in sight and marked.
+fn show_block(terminal: &mut Term, app: &mut App, fill_row: &mut Option<u16>) -> io::Result<()> {
+    let (cols, avail) = (terminal.size()?.width.max(1), terminal.get_frame().area().y);
+    let mut want = app.scroll_off;
+    if let Some((rows, _)) = selected_rows(app, cols) {
+        // all of it in sight, moving as little as possible; if it does not fit, its beginning
+        let lowest = rows.end.saturating_sub(avail as usize);
+        want = if lowest <= rows.start { want.clamp(lowest, rows.start) } else { lowest };
+    }
+    let reg = region(app, cols, avail, want);
+    // (folding can leave less than a screenful: the next line goes right after it)
+    *fill_row = (reg.total < avail as usize).then_some(reg.total as u16);
+    app.scroll_off = paint(terminal, app, reg)?;
+    Ok(())
+}
+
+/// `Ctrl+Up` and, once in block mode, its keys. False if the key is not for blocks (and then
+/// block mode is over).
+fn block_key(terminal: &mut Term, app: &mut App, k: crossterm::event::KeyEvent, fill_row: &mut Option<u16>) -> io::Result<bool> {
+    use crossterm::event::{KeyCode, KeyModifiers};
+    if !app.config.fixed_bar || app.is_running() {
+        return Ok(false);
+    }
+    let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
+    let Some(i) = app.blocks.selected else {
+        if !(ctrl && k.code == KeyCode::Up) || app.search_view().is_some() {
+            return Ok(false);
+        }
+        snap_to_live(terminal, app)?;
+        // the completions go first: with them the bar is taller, and the output has less room
+        app.completions.clear();
+        let want = ui::view_height(app, app.term_cols, app.term_rows);
+        if want != terminal.get_frame().area().height {
+            resize_view(terminal, want, fill_row)?;
+        }
+        flush_scrollback(terminal, app, fill_row)?;
+        match app.blocks.len().checked_sub(1) {
+            Some(last) => {
+                app.blocks.selected = Some(last);
+                app.painted = None;
+                show_block(terminal, app, fill_row)?;
+            }
+            None => app.show_toast("No command blocks yet"),
+        }
+        return Ok(true);
+    };
+    match k.code {
+        KeyCode::Up => app.blocks.selected = Some(i.saturating_sub(1)),
+        KeyCode::Down => app.blocks.selected = Some((i + 1).min(app.blocks.len().saturating_sub(1))),
+        KeyCode::Char('c') if !ctrl => match app.blocks.output(i, &app.history) {
+            Some(out) => {
+                let n = out.lines().count();
+                let done = copied(app, &format!("{n} line{}", if n == 1 { "" } else { "s" }));
+                copy_text(app, out, &done);
+            }
+            None => app.show_toast("This command left no output"),
+        },
+        KeyCode::Char('y') if !ctrl => {
+            if let Some(command) = app.blocks.get(i).map(|b| b.command.clone()) {
+                let done = copied(app, "the command");
+                copy_text(app, command, &done);
+            }
+        }
+        KeyCode::Char(' ') | KeyCode::Tab => {
+            if !app.blocks.toggle_fold(i, &mut app.history) {
+                app.show_toast("Nothing to fold");
+            }
+        }
+        KeyCode::Enter => {
+            let command = app.blocks.get(i).map(|b| b.command.clone());
+            snap_to_live(terminal, app)?;
+            if let Some(command) = command {
+                app.take_command(&command);
+            }
+            return Ok(true);
+        }
+        KeyCode::Esc | KeyCode::Char('q') => {
+            snap_to_live(terminal, app)?;
+            return Ok(true);
+        }
+        KeyCode::Char('c' | 'g') if ctrl => {
+            snap_to_live(terminal, app)?;
+            return Ok(true);
+        }
+        // anything else is typing again
+        _ => return Ok(false),
+    }
+    app.painted = None;
+    show_block(terminal, app, fill_row)?;
+    Ok(true)
+}
+
+/// What to say after copying `what` (a terminal that does not take copies cannot be told apart).
+fn copied(app: &App, what: &str) -> String {
+    if app.own_selection {
+        format!("Copied {what}")
+    } else {
+        format!("Sent {what} to the clipboard, if your terminal allows it")
+    }
 }
 
 /// How far the wheel scrolls (rows; positive towards older lines), if the event is the wheel.
@@ -533,6 +679,12 @@ fn handle_mouse(terminal: &mut Term, app: &mut App, m: crossterm::event::MouseEv
             }
         }
         MouseEventKind::Down(MouseButton::Left) if m.row < avail => {
+            // the mouse takes over: block mode ends where it is
+            if app.blocks.selected.take().is_some() {
+                let off = app.scroll_off;
+                app.painted = None;
+                draw_region(terminal, app, off)?;
+            }
             let count = app.clicks.press(std::time::Instant::now(), m.column, m.row);
             if !app.own_selection {
                 if count >= 2 {
@@ -1112,7 +1264,7 @@ fn run_loop(
                 snap_to_live(terminal, app)?;
             }
             // while the output is scrolled back, what is new waits (the screen would jump)
-            let scrolled = app.scroll_off > 0;
+            let scrolled = app.scroll_off > 0 || app.blocks.selected.is_some();
             let had_output = !scrolled && (!app.scrollback.is_empty() || app.rewritten > 0 || app.pending_clear);
             if !scrolled {
                 flush_scrollback(terminal, app, &mut fill_row)?;
@@ -1272,6 +1424,9 @@ fn run_loop(
                         scroll_output(terminal, app, if k.code == KeyCode::PageUp { page } else { -page })?;
                         continue;
                     }
+                    if block_key(terminal, app, k, &mut fill_row)? {
+                        continue;
+                    }
                     snap_to_live(terminal, app)?;
                     if app.handle_key(k) {
                         app.quit = Some(0); // Ctrl+D on an empty line
@@ -1284,6 +1439,7 @@ fn run_loop(
                 Event::Mouse(m) if app.config.fixed_bar && !app.relay.active => handle_mouse(terminal, app, m)?,
                 Event::Resize(new_cols, new_rows) => {
                     app.scroll_off = 0; // the repaint below shows the end
+                    app.blocks.selected = None;
                     app.term_cols = new_cols;
                     app.term_rows = new_rows;
                     if let Some(ref h) = app.pty_handle {

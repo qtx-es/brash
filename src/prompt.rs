@@ -172,6 +172,7 @@ pub enum Role {
     Memory,
     Cpus,
     CpuUsage,
+    Net,
     /// what you type in the bar (not a token)
     Input,
     /// the faint rest of the command that Tab would complete (`preview = 1`)
@@ -238,6 +239,7 @@ impl Role {
             Role::Memory => "memory",
             Role::Cpus => "cpus",
             Role::CpuUsage => "cpu",
+            Role::Net => "net",
             Role::Input => "input",
             Role::Preview => "preview",
             Role::Sudo => "sudo",
@@ -333,6 +335,7 @@ pub const PROMPT_TOKENS: &[(&str, &str, Role, &str)] = &[
     ("System", "\\F", Role::Memory, "memory in use out of the total: 3.2G/15.5G (what the system could not give back, like free's \"used\")  [brash]"),
     ("System", "\\Q", Role::Cpus, "how many processors the machine has: 8  [brash]"),
     ("System", "\\P", Role::CpuUsage, "how busy the processors are right now: 12% (empty for the first second, while it measures)  [brash]"),
+    ("System", "\\Y", Role::Net, "network traffic per second, received and sent: ↓1.2M ↑30K (empty for the first second)  [brash]"),
     ("System", "\\B", Role::Battery(false), "the battery: 87%, or 87%+ while charging; nothing without one  [brash]"),
     ("System", "\\z", Role::Ssh, "ssh, inside an SSH session  [brash]"),
     ("System", "\\y", Role::PyEnv, "the active Python environment (virtualenv, venv or conda)  [brash]"),
@@ -606,7 +609,7 @@ pub fn check_format(fmt: &str, allow_command: bool, segments: &[String]) -> Vec<
                 match e {
                     'u' | 'h' | 'H' | 'W' | 'g' | 'G' | 'i' | 'I' | '$' | 's' | 'v' | 'V' | 'j' | 'l' | '!' | '#'
                     | 't' | 'T' | '@' | 'A' | 'd' | 'n' | '\\' | '_' | '[' | ']' | 'm' | 'M' | '?' | 'E' | 'R'
-                    | 'p' | 'b' | 'S' | 'C' | 'U' | 'Z' | 'O' | 'N' | 'f' | 'L' | 'o' | 'y' | 'z' | 'k' | 'B' | 'K' | 'F' | 'Q' | 'P' => {}
+                    | 'p' | 'b' | 'S' | 'C' | 'U' | 'Z' | 'O' | 'N' | 'f' | 'L' | 'o' | 'y' | 'z' | 'k' | 'B' | 'K' | 'F' | 'Q' | 'P' | 'Y' => {}
                     'w' => {
                         // \w, or \w{3} for the last three components
                         if chars.get(i) == Some(&'{') {
@@ -867,6 +870,7 @@ fn expand_with(fmt: &str, ctx: &PromptCtx, banner: bool) -> Prompt {
                 b.push(&if n > 0 { n.to_string() } else { String::new() }, Role::Cpus);
             }
             'P' => b.push(&crate::sysinfo::cpu_usage(), Role::CpuUsage),
+            'Y' => b.push(&crate::sysinfo::net_usage(), Role::Net),
             'B' => {
                 if let Some(bat) = crate::sysinfo::battery() {
                     b.push(&bat.text(), Role::Battery(bat.is_low()));
@@ -999,7 +1003,7 @@ mod tests {
                 "\\nnn" => "\\101".to_string(),
                 "\\[ \\]" | "$NAME ${NAME}" | "\\\\" | "\\n" => continue,
                 // network, hardware and environment dependent: tested on their own
-                "\\i" | "\\I" | "\\B" | "\\z" | "\\y" | "\\x{name}" | "\\P" => continue,
+                "\\i" | "\\I" | "\\B" | "\\z" | "\\y" | "\\x{name}" | "\\P" | "\\Y" => continue,
                 // they read /proc, so they print nothing outside Linux (tested on their own)
                 "\\k" | "\\F" if !cfg!(target_os = "linux") => continue,
                 other => other.to_string(),
@@ -1046,7 +1050,7 @@ mod tests {
                     "date", "date_format", "ip", "ip_public", "variable", "command", "mark", "arrow",
                     "exit_ok", "exit_fail", "duration", "path_short", "ahead_behind", "staged_count",
                     "changed_count", "untracked_count", "stash", "operation", "repo", "repo_path", "tag",
-                    "remote", "pyenv", "ssh", "battery", "uptime", "segment", "result_ok", "memory", "cpus", "cpu"] {
+                    "remote", "pyenv", "ssh", "battery", "uptime", "segment", "result_ok", "memory", "cpus", "cpu", "net"] {
             assert!(used.contains(&key), "no token uses the color key {key}");
         }
     }
@@ -1288,7 +1292,7 @@ mod tests {
         let u = ex("\\P");
         assert!(u.is_empty() || (u.ends_with('%') && u.trim_end_matches('%').parse::<u8>().is_ok_and(|p| p <= 100)), "{u}");
         assert_eq!(roles("\\P").first().map(|r| r.1).unwrap_or(Role::CpuUsage), Role::CpuUsage);
-        assert!(check_format("\\F \\Q \\P", false, &[]).is_empty());
+        assert!(check_format("\\F \\Q \\P \\Y", false, &[]).is_empty());
     }
 
     #[test]

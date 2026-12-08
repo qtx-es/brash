@@ -357,7 +357,8 @@ pub fn result_lines(fmt: &Option<String>, ctx: &crate::prompt::PromptCtx) -> Vec
 }
 
 /// Full block (used for builtins / passthrough, which have no streaming phase).
-pub fn block_lines(block: &Block, fmt: &Option<String>, result_fmt: &Option<String>, history_len: usize) -> Vec<Line<'static>> {
+/// Also returns how many of the lines are the header, and how many the result.
+pub fn block_lines(block: &Block, fmt: &Option<String>, result_fmt: &Option<String>, history_len: usize) -> (Vec<Line<'static>>, usize, usize) {
     let ctx = crate::prompt::PromptCtx {
         cwd: &block.cwd,
         history_len,
@@ -369,8 +370,10 @@ pub fn block_lines(block: &Block, fmt: &Option<String>, result_fmt: &Option<Stri
         in_result: false,
     };
     let mut lines = header_lines(fmt, &ctx);
+    let mut header = lines.len();
     if block.passthrough {
         lines.push(Line::from(Span::styled("  [interactive]", Style::default().italic().dim())));
+        header += 1; // it is not output of the program
     } else {
         lines.extend(block.lines.iter().map(|l| ansi_to_line(l)));
     }
@@ -379,8 +382,10 @@ pub fn block_lines(block: &Block, fmt: &Option<String>, result_fmt: &Option<Stri
         last: Some(crate::prompt::LastRun { code: block.exit_code, ms: block.duration_ms }),
         ..ctx
     };
-    lines.extend(result_lines(result_fmt, &done));
-    lines
+    let result = result_lines(result_fmt, &done);
+    let tail = result.len();
+    lines.extend(result);
+    (lines, header, tail)
 }
 
 // ── Render (live inline viewport) ───────────────────────────────────────────
@@ -612,7 +617,7 @@ fn draw_command_right(frame: &mut Frame, app: &App, area: Rect, line_top: bool, 
     // seconds, over what would be there
     let toast = app.toast_text();
     // the upgrade's news is not a passing message: it stays while it is true
-    let toast = toast.map(str::to_string).or_else(crate::upgrade::notice);
+    let toast = toast.map(str::to_string).or_else(|| app.block_hint()).or_else(crate::upgrade::notice);
     // a new release, said faintly where the right prompt goes, only if it fits whole
     let news = crate::upgrade::available();
     let prompt = app.bar_command_right();

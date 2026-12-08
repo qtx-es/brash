@@ -404,6 +404,7 @@ The bar is edited like bash's readline:
 | paste | the text goes on the line, as one line (line breaks become spaces, control characters are dropped) and **is never run by itself**: read it, then press `Enter`. It needs a terminal that supports bracketed paste (all the usual ones do); while a program runs, the text goes to it as typed |
 | `Ctrl+D` | delete the character under the cursor; exit on an empty line |
 | `Ctrl+L` | clear the screen |
+| `Ctrl+↑` | choose among the [command blocks](#command-blocks) |
 | `Ctrl+C` | clear the line (while a command runs, the key goes to the program and interrupts it) |
 | `↑` / `↓`, `Ctrl+P` / `Ctrl+N` | previous / next command in the history |
 | `Alt+<` / `Alt+>` | first / last entry of the history |
@@ -445,6 +446,25 @@ If the typed command is longer than the terminal is wide, the bar **grows upward
 shrinks again when you delete text.
 
 ![Completion](docs/img/completion.svg)
+
+### Command blocks
+
+Each command and what it printed is a block. `Ctrl+↑` chooses the last one, marked with a bar at
+its left (green if the command worked, red if it failed), and then:
+
+| Keys | Action |
+|---|---|
+| `↑` / `↓` | the block before / after, scrolling to it |
+| `c` | copy what the command printed (all of it, also what is off screen or folded) |
+| `y` | copy the command |
+| `Enter` | put the command on the line, to edit it or run it again |
+| `Space`, `Tab` | fold the block into one line (`❯ cargo build   ▸ 214 lines folded   ✓  12s`, with the label in the theme's warning color), or unfold it |
+| `Esc`, `q` | back to the line; typing anything else does the same |
+
+Nothing is folded unless you fold it. Blocks need `fixed_bar` (on by default), and go away with
+`clear`. Full-screen programs leave no output to copy. Folding changes what brash paints, not
+what is already in your terminal's own scrollback. Copying travels as OSC 52, so it works over
+`ssh`; see **Selecting and copying** below for the terminals that take it.
 
 ### The screen
 
@@ -965,6 +985,7 @@ bar_command = "\W (\g) \$ "     # → project (main) $
 | `\F` | memory in use out of the total: 3.2G/15.5G (what the system could not give back, like free's "used") | `memory` |
 | `\Q` | how many processors the machine has: 8 | `cpus` |
 | `\P` | how busy the processors are right now: 12% (empty for the first second, while it measures) | `cpu` |
+| `\Y` | network traffic per second, received and sent, of the interface of the default route: ↓1.2M ↑30K (empty for the first second) | `net` |
 | `\B` | the battery: 87%, or 87%+ while charging; nothing without one | `battery` |
 | `\z` | ssh, inside an SSH session | `ssh` |
 | `\y` | the active Python environment (virtualenv, venv or conda) | `pyenv` |
@@ -1014,7 +1035,7 @@ Notes:
   some prompt or banner of yours contains it**, at most once every 10 minutes, in the
   background.
 * `\P` is empty during the first second after starting, while it takes its first sample.
-* `\k`, `\F`, `\Q`, `\P` and `\B` read `/proc` and `/sys`, so they work on Linux and WSL and
+* `\k`, `\F`, `\Q`, `\P`, `\Y` and `\B` read `/proc` and `/sys`, so they work on Linux and WSL and
   print nothing on macOS.
 * `\w{N}` keeps the last N components of the directory: `\w{2}` gives `…/dir/sub`.
 * `\D{fmt}` takes a `strftime` format: `\D{%Y-%m-%d}`.
@@ -1573,4 +1594,5 @@ python3 scripts/demo.py
 | `src/executor.rs`, `src/builtins.rs` | running commands, interactive programs, built-ins |
 | `src/banner.rs`, `src/fx.rs` | the logo and its animations |
 | `src/tmux.rs` | the name of the tmux window |
+| `src/blocks.rs` | command blocks: which lines are of which command, folding |
 | `src/git.rs`, `src/sysinfo.rs`, `src/net.rs`, `src/segments.rs` | data for tokens |

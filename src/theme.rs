@@ -245,6 +245,7 @@ pub const KEYS: &[(&str, &str, &str)] = &[
     ("prompt", "memory", "\\F  memory in use out of the total, `3.2G/15.5G` (follows tty)"),
     ("prompt", "cpus", "\\Q  how many processors the machine has (follows uptime)"),
     ("prompt", "cpu", "\\P  how busy the processors are, `12%` (follows warn)"),
+    ("prompt", "net", "\\Y  network traffic per second, `↓1.2M ↑30K` (follows ip)"),
     ("prompt", "result_ok", "\\K  the check mark ✓ in the line printed when a command ends (follows success)"),
     ("prompt", "result_fail", "\\K  the \"✗ exit N\" of a command that failed, in that line (follows error)"),
     ("prompt", "result_time", "\\R  how long the command took, in that line (\"none\": dim)"),
@@ -263,7 +264,7 @@ pub const KEYS: &[(&str, &str, &str)] = &[
 /// Keys that have their own color only if you set one: otherwise they follow the color of
 /// their group (the second field; "" = no color, the terminal's own). In a theme file
 /// `"none"` or `"inherit"` goes back to that.
-pub const EXT_KEYS: [(&str, &str); 42] = [
+pub const EXT_KEYS: [(&str, &str); 43] = [
     ("host_full", "host"),
     ("version_full", "version"),
     ("history", "number"),
@@ -302,6 +303,7 @@ pub const EXT_KEYS: [(&str, &str); 42] = [
     ("memory", "tty"),
     ("cpus", "uptime"),
     ("cpu", "warn"),
+    ("net", "ip"),
     ("input", "text"),
     ("preview", "line"),
     ("sudo", ""),
@@ -1136,6 +1138,7 @@ const SAMPLES: &[(&str, crate::prompt::Role, &str)] = {
         ("memory", Memory, "3.2G/15.5G"),
         ("cpus", Cpus, "8"),
         ("cpu", CpuUsage, "12%"),
+        ("net", Net, "↓1.2M ↑30K"),
         ("result_ok", Result(true), "✓"),
         ("result_fail", Result(false), "✗ exit 1"),
         ("result_time", ResultTime, "50ms"),
@@ -1817,7 +1820,7 @@ mod tests {
             ("untracked_count", "modified"), ("stash", "branch"), ("operation", "error"), ("repo", "path"),
             ("repo_path", "dir"), ("tag", "branch"), ("remote", "dir"), ("pyenv", "shell"), ("ssh", "warn"),
             ("battery", "success"), ("battery_low", "error"), ("uptime", "version"),
-            ("result_ok", "success"), ("result_fail", "error"), ("memory", "tty"), ("cpus", "uptime"), ("cpu", "warn"),
+            ("result_ok", "success"), ("result_fail", "error"), ("memory", "tty"), ("cpus", "uptime"), ("cpu", "warn"), ("net", "ip"),
         ] {
             assert_eq!(d.get(key), d.get(parent), "{key} should follow {parent}");
             assert!(d.explicit(key).is_none(), "{key}");

@@ -378,6 +378,40 @@ fn ctrl_c_in_a_program_on_the_real_terminal_does_not_end_brash() {
 }
 
 #[test]
+fn command_blocks_are_chosen_copied_folded_and_run_again() {
+    let s = Session::start("blocks", "", &[], &[]);
+    wait_ready(&s);
+    // keys typed while a command runs are for it: give each one time to end
+    std::thread::sleep(Duration::from_millis(700));
+    s.clear();
+    s.send(b"printf 'o%s\\ntwo\\n' ne\r");
+    assert!(s.wait_for("one", Duration::from_secs(10)), "{:?}", s.text());
+    std::thread::sleep(Duration::from_millis(700));
+    let ctrl_up: &[u8] = b"\x1b[1;5A";
+    s.clear();
+    s.send(ctrl_up);
+    assert!(s.wait_for("2/2", Duration::from_secs(10)), "{:?}", s.text());
+    s.send(b"c");
+    // OSC 52 with "one\ntwo"
+    assert!(s.wait_for("]52;cp;b25lCnR3bw==", Duration::from_secs(10)), "{:?}", s.text());
+    s.clear();
+    s.send(b" ");
+    assert!(s.wait_for("2 lines folded", Duration::from_secs(10)), "{:?}", s.text());
+    // Tab does the same as Space: unfold, and fold again
+    for want in ["two", "2 lines folded"] {
+        s.clear();
+        s.send(b"\t");
+        assert!(s.wait_for(want, Duration::from_secs(10)), "{:?}", s.text());
+    }
+    s.clear();
+    // Enter leaves the command on the line, and a second one runs it
+    s.send(b"\r");
+    std::thread::sleep(Duration::from_millis(500));
+    s.send(b"\r");
+    assert!(s.wait_for("two", Duration::from_secs(10)), "{:?}", s.text());
+}
+
+#[test]
 fn a_shell_whose_startup_never_ends_does_not_block_the_first_command() {
     use std::os::unix::fs::PermissionsExt;
     let d = scratch("hang");
