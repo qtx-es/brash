@@ -412,6 +412,37 @@ fn command_blocks_are_chosen_copied_folded_and_run_again() {
 }
 
 #[test]
+fn the_completions_and_the_history_float_over_the_output() {
+    let s = Session::start("panel", "command_preview = 0\n", &[], &[]);
+    wait_ready(&s);
+    std::fs::write(s.home.join("zz-first"), "").unwrap();
+    std::fs::write(s.home.join("zz-second"), "").unwrap();
+    std::thread::sleep(Duration::from_millis(700));
+    s.clear();
+    s.send(b"echo got zz-\t");
+    assert!(s.wait_for("1/2", Duration::from_secs(10)), "{:?}", s.text());
+    s.clear();
+    // the first is on the line already; down to the second, and Enter runs it
+    s.send(b"\x1b[B");
+    std::thread::sleep(Duration::from_millis(300));
+    s.send(b"\r");
+    assert!(s.wait_for("got zz-second", Duration::from_secs(10)), "{:?}", s.text());
+    std::thread::sleep(Duration::from_millis(700));
+    // the history: search, take, run
+    s.clear();
+    s.send(b"\x12READY");
+    assert!(s.wait_for("everywhere", Duration::from_secs(10)), "{:?}", s.text());
+    std::thread::sleep(Duration::from_millis(300));
+    s.send(b"\r");
+    std::thread::sleep(Duration::from_millis(500));
+    s.clear();
+    s.send(b"\r");
+    assert!(s.wait_for("READY42", Duration::from_secs(10)), "{:?}", s.text());
+    let meta = std::fs::read_to_string(s.home.join(".brash_history.meta")).unwrap();
+    assert!(meta.lines().any(|l| l.contains("\t0\t") && l.ends_with("echo got zz-second")), "{meta}");
+}
+
+#[test]
 fn a_shell_whose_startup_never_ends_does_not_block_the_first_command() {
     use std::os::unix::fs::PermissionsExt;
     let d = scratch("hang");

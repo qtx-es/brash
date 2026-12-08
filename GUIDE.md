@@ -408,8 +408,9 @@ The bar is edited like bash's readline:
 | `Ctrl+C` | clear the line (while a command runs, the key goes to the program and interrupts it) |
 | `↑` / `↓`, `Ctrl+P` / `Ctrl+N` | previous / next command in the history |
 | `Alt+<` / `Alt+>` | first / last entry of the history |
-| `Ctrl+R` / `Ctrl+S` | incremental history search, backwards / forwards (`Enter` accepts, `Esc` or `Ctrl+G` cancels) |
-| `Tab` | complete; with several matches they appear under the bar and `Tab` cycles through them |
+| `Ctrl+R` | the [history panel](#the-history-panel) (with `history_panel = 0`, incremental search backwards) |
+| `Ctrl+S` | incremental history search forwards (`Enter` accepts, `Esc` or `Ctrl+G` cancels) |
+| `Tab` | complete; with several matches a list floats above the line and the first is put on it: `Tab` and the arrows go to the others, `Enter` runs the line as it is, `Esc` brings back what you had typed, and typing goes on after it |
 | `Shift+Tab` | with those matches shown, back through them; otherwise the next [bar](#bars-of-your-own-and-shifttab) (`shift_tab_mode`) |
 
 **Completion preview.** By default (`command_preview = 0` in `[style]` turns it off), brash shows, in a faint color after
@@ -446,6 +447,28 @@ If the typed command is longer than the terminal is wide, the bar **grows upward
 shrinks again when you delete text.
 
 ![Completion](docs/img/completion.svg)
+
+### The history panel
+
+`Ctrl+R` opens a panel over the output with the commands of your history, each once, the last used
+next to the line. Beside each: whether it worked (`✓` / `✗`), where it was run, on which branch,
+how long it took and how long ago (fewer columns on a narrow terminal).
+
+Type to search; what is on the line when you open it is the first search. Words separated by spaces
+must all be there, in any order. A word matches as it is or as letters in order (`gst` finds
+`git status`), the whole ones first; lower case matches both cases, a capital only itself.
+
+| Keys | Action |
+|---|---|
+| `↑` / `↓`, `Ctrl+R` / `Ctrl+S`, wheel | move in the list |
+| `Tab` | look everywhere, only in this repository, only in this directory |
+| `Enter` | put the command on the line (it is not run); the arrows `←` `→` do too, and move in it |
+| `Esc`, `Ctrl+G` | close, leaving the line as it was |
+
+What the panel knows about each run is kept in a file beside the history
+(`~/.brash_history.meta`), private and as long as the history. Commands run before this
+version, or from elsewhere, show without those columns and only under *everywhere*; one typed with
+a space before it is kept in neither file.
 
 ### Command blocks
 
@@ -584,9 +607,10 @@ is `\x{kube}`), `ttl` (seconds a result is reused) and `copy` (the segments a cl
 | `command_preview` | `1` | `0` turns off the suggestion shown, faintly after the cursor, for the rest of the command: what `Tab` would complete, or the last similar command of your history ([section 3](#3-using-brash)). |
 | `tmux_title` | `1` | `0` or `1`: inside tmux, name the window after the program brash is running (`◆ emacs`, and `◆ brash` while it waits). tmux must have `automatic-rename` on, as it has by default, so a window you named keeps its name. |
 | `tmux_mark` | `◆` | What goes before that name, to tell that the window is in brash. `""` for nothing. |
+| `history_panel` | `1` | `0` or `1`: `Ctrl+R` opens the [history panel](#the-history-panel); `0` keeps the incremental search of readline. |
 | `shift_tab_mode` | `1` | `0` or `1`: `Shift+Tab` goes to the next [bar](#bars-of-your-own-and-shifttab). |
 | `cycle` | the modes, then your bars | The bars `Shift+Tab` goes through, by name. |
-| `bottom_margin` | `0` | Empty rows left under the bar (and under its `bar_under_*` row), 0 to 10. With `0` the bar ends on the last row of the terminal. Several completions need a row of their own: with `0` it appears under the bar while they are shown, and goes away after; with a margin of 1 or more they use the first of those rows. |
+| `bottom_margin` | `0` | Empty rows left under the bar (and under its `bar_under_*` row), 0 to 10. With `0` the bar ends on the last row of the terminal. Completions float above the line and take no row. |
 | `theme` | `default` | A built-in theme name or a `NAME.theme` file ([section 9](#9-themes-and-colors)). |
 | `bar_command` | `$ ` (`# ` for root) | The prompt in front of what you type. |
 | `bar_command_right` | *(none)* | Text at the right end of the line you type on. |
@@ -613,8 +637,7 @@ From top to bottom, the live area at the bottom of the terminal has these parts:
  the command   bar_command  what you type…                       bar_command_right
  bottom line   ──bar_bottom_left───────bar_bottom_center─────────bar_bottom_right──
  under row     bar_under_left          bar_under_center          bar_under_right
- (completions appear here when there are several: in a row of their own, or in
- the first of the `bottom_margin` rows)
+ (completions take none of these rows: they float over the output, above the line)
 ```
 
 Each of the three positions (left, center, right) of every row is its own prompt. A row
@@ -734,7 +757,7 @@ the cycle and that bar is not seen again: with `cycle = "work, focus"`, set `mod
 
 #### The key
 
-With several completions shown under the bar, `Shift+Tab` goes back through them, as it always
+With several completions shown, `Shift+Tab` goes back through them, as it always
 did; otherwise it changes the bar. While a command runs the key is the program's.
 `shift_tab_mode = 0` leaves the bar still.
 
@@ -1595,4 +1618,5 @@ python3 scripts/demo.py
 | `src/banner.rs`, `src/fx.rs` | the logo and its animations |
 | `src/tmux.rs` | the name of the tmux window |
 | `src/blocks.rs` | command blocks: which lines are of which command, folding |
+| `src/panel.rs`, `src/recall.rs` | the floating panel, and the history panel's search |
 | `src/git.rs`, `src/sysinfo.rs`, `src/net.rs`, `src/segments.rs` | data for tokens |

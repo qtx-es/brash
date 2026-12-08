@@ -455,11 +455,14 @@ pub fn bar_rows(app: &App, cols: u16) -> u16 {
     (n as u16).max(1)
 }
 
-/// Rows under the bar (and its `under` row): the empty ones of `[style] bottom_margin`, and at
-/// least one while there are several completions to show there.
+/// Rows left empty under the bar (and its `under` row): `[style] bottom_margin`.
 pub fn bottom_rows(app: &App) -> u16 {
-    let completions = !app.is_running() && app.completions.len() > 1;
-    app.config.bottom_margin.max(completions as u16)
+    app.config.bottom_margin
+}
+
+/// How wide the prompt of the line where you type is.
+pub fn prompt_width(app: &App) -> usize {
+    prompt_spans(&crate::prompt::split_last_line(&app.bar_prompt()).1).iter().map(Span::width).sum()
 }
 
 /// Total height of the live area for the current input.
@@ -488,7 +491,7 @@ fn copy_value(app: &App, seg: &crate::prompt::Seg) -> Option<String> {
 pub fn render(frame: &mut Frame, app: &App) {
     app.copyable.borrow_mut().clear();
     let area = frame.area();
-    // rows, top to bottom: output/prompt head, [above], the bar, [under], [completions / margin]
+    // rows, top to bottom: output/prompt head, [above], the bar, [under], [margin]
     let (has_above, has_under) = (app.has_above_row(), app.has_under_row());
     let mut rows = vec![Constraint::Length(1)];
     if has_above {
@@ -513,8 +516,6 @@ pub fn render(frame: &mut Frame, app: &App) {
     let above = has_above.then(&mut next);
     let bar = next();
     let under = has_under.then(&mut next);
-    // the first of the rows below: where the completions go (none when nothing is left there)
-    let comp = if below > 0 { next() } else { Rect::default() };
 
     let [al, ac, ar, ul, uc, ur] = app.bar_around();
     if let Some(row) = above {
@@ -536,7 +537,7 @@ pub fn render(frame: &mut Frame, app: &App) {
         }
     }
 
-    render_bar(frame, app, bar, comp);
+    render_bar(frame, app, bar);
 }
 
 /// bar_top_* / bar_bottom_*: draw the prompts over the bar's border lines. Plain spaces
@@ -605,8 +606,8 @@ fn draw_prompts(frame: &mut Frame, app: &App, area: Rect, items: &[(Option<crate
     }
 }
 
-fn render_bar(frame: &mut Frame, app: &App, area: Rect, comp_area: Rect) {
-    render_bar_body(frame, app, area, comp_area);
+fn render_bar(frame: &mut Frame, app: &App, area: Rect) {
+    render_bar_body(frame, app, area);
     draw_titles(frame, app, area);
 }
 
@@ -673,7 +674,7 @@ fn faint_style() -> Style {
     .add_modifier(Modifier::DIM)
 }
 
-fn render_bar_body(frame: &mut Frame, app: &App, area: Rect, comp_area: Rect) {
+fn render_bar_body(frame: &mut Frame, app: &App, area: Rect) {
     let th = crate::theme::colors();
     let (line_top, line_bottom) = app.config.mode.lines();
     let mut borders = Borders::NONE;
@@ -705,25 +706,6 @@ fn render_bar_body(frame: &mut Frame, app: &App, area: Rect, comp_area: Rect) {
             area,
         );
         draw_command_right(frame, app, area, line_top, line_bottom);
-
-        // Completions (rendered below bar if space)
-        if app.completions.len() > 1 {
-            let comp_spans: Vec<Span> = app
-                .completions
-                .iter()
-                .enumerate()
-                .flat_map(|(i, c)| {
-                    let style = if i == app.completion_idx {
-                        Style::default().fg(th.accent).bold()
-                    } else {
-                        Style::default()
-                    };
-                    [Span::styled(c.clone(), style), Span::raw("  ")]
-                })
-                .collect();
-
-            frame.render_widget(Paragraph::new(Line::from(comp_spans)), comp_area);
-        }
     }
 }
 

@@ -13,7 +13,9 @@ mod git;
 mod history;
 mod line_buffer;
 mod net;
+mod panel;
 mod prompt;
+mod recall;
 mod safe_backend;
 mod selection;
 mod segments;
@@ -407,6 +409,8 @@ struct Region {
     total: usize,
     /// the output row (counted up from the last) that the top row of the screen shows
     top_end: i64,
+    /// the first row under the floating panel, if one is open
+    covered: Option<u16>,
 }
 
 /// The rows above the bar (`avail` of them, `cols` wide) as the history shows them when the output
@@ -448,6 +452,7 @@ fn region(app: &App, cols: u16, avail: u16, offset: usize) -> Region {
     let top_end = if total < avail as usize { total as i64 - 1 } else { (offset + avail as usize) as i64 - 1 };
     let area = Rect::new(0, 0, cols, avail);
     let mut buf = Buffer::empty(area);
+    let mut covered = None;
     if avail > 0 {
         Paragraph::new(app.history[start..end].to_vec()).wrap(Wrap { trim: false }).scroll((skip, 0)).render(area, &mut buf);
         if let Some(sel) = &app.selection {
@@ -462,6 +467,7 @@ fn region(app: &App, cols: u16, avail: u16, offset: usize) -> Region {
                 mark_row(&mut buf, y, color);
             }
         }
+        covered = panel::draw(app, &mut buf);
         if offset > 0 {
             // where we are, in the corner where it gets in the way least
             let label = format!(" ↓ {offset} ");
@@ -472,13 +478,14 @@ fn region(app: &App, cols: u16, avail: u16, offset: usize) -> Region {
             }
         }
     }
-    Region { buf, offset, total, top_end }
+    Region { buf, offset, total, top_end, covered }
 }
 
 /// Put a region on the screen: the rows above the bar, and only the cells that differ from what
 /// was painted last (a drag or the wheel changes a few of them; sending all is what made it slow).
 fn paint(terminal: &mut Term, app: &mut App, reg: Region) -> io::Result<usize> {
-    let Region { buf, offset, top_end, .. } = reg;
+    let Region { buf, offset, top_end, covered, .. } = reg;
+    app.panel_top = covered;
     {
         let changed: Vec<(u16, u16, &ratatui::buffer::Cell)> = match app.painted.as_ref() {
             // (a row that differs is sent whole: a few rows, and the terminal gets the text as text)
@@ -540,6 +547,52 @@ fn snap_to_live(terminal: &mut Term, app: &mut App) -> io::Result<()> {
     Ok(())
 }
 
+/// What the floating panel shows now: when it changes, the screen is painted again.
+fn panel_signature(app: &App) -> Option<u64> {
+    use std::hash::{Hash, Hasher};
+    if app.is_running() || (app.recall.is_none() && app.completions.len() < 2) {
+        return None;
+    }
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (&app.completions, app.completion_idx, &app.input_chars, app.term_cols).hash(&mut h);
+    if let Some(p) = &app.recall {
+        (&p.query, p.selected, p.matches.len(), p.scope.name()).hash(&mut h);
+    }
+    Some(h.finish())
+}
+
+/// Paint the floating panel, or take it away, if it changed. Only the rows it covers (or covered)
+/// are written, so whatever else is on the screen stays.
+fn sync_panel(terminal: &mut Term, app: &mut App) -> io::Result<()> {
+    let sig = panel_signature(app);
+    if sig == app.panel_sig {
+        return Ok(());
+    }
+    app.panel_sig = sig;
+    let (cols, avail) = (terminal.size()?.width.max(1), terminal.get_frame().area().y);
+    let reg = region(app, cols, avail, app.scroll_off);
+    if let Some(from) = reg.covered.into_iter().chain(app.panel_top).min() {
+        let rows = (from.min(avail) as usize * cols as usize)..reg.buf.content().len();
+        execute!(io::stdout(), crossterm::terminal::BeginSynchronizedUpdate)?;
+        terminal.backend_mut().draw(rows.map(|i| {
+            let (x, y) = reg.buf.pos_of(i);
+            (x, y, &reg.buf.content()[i])
+        }))?;
+        Backend::flush(terminal.backend_mut())?;
+        execute!(io::stdout(), crossterm::terminal::EndSynchronizedUpdate)?;
+    }
+    app.panel_top = reg.covered;
+    app.painted = None;
+    Ok(())
+}
+
+/// Close what floats, and take it off the screen.
+fn close_panel(terminal: &mut Term, app: &mut App) -> io::Result<()> {
+    app.dismiss_completions();
+    app.close_recall(None);
+    sync_panel(terminal, app)
+}
+
 /// Block mode: the screen is painted with the chosen block in sight and marked.
 fn show_block(terminal: &mut Term, app: &mut App, fill_row: &mut Option<u16>) -> io::Result<()> {
     let (cols, avail) = (terminal.size()?.width.max(1), terminal.get_frame().area().y);
@@ -569,12 +622,7 @@ fn block_key(terminal: &mut Term, app: &mut App, k: crossterm::event::KeyEvent, 
             return Ok(false);
         }
         snap_to_live(terminal, app)?;
-        // the completions go first: with them the bar is taller, and the output has less room
-        app.completions.clear();
-        let want = ui::view_height(app, app.term_cols, app.term_rows);
-        if want != terminal.get_frame().area().height {
-            resize_view(terminal, want, fill_row)?;
-        }
+        close_panel(terminal, app)?;
         flush_scrollback(terminal, app, fill_row)?;
         match app.blocks.len().checked_sub(1) {
             Some(last) => {
@@ -1141,7 +1189,7 @@ fn install_panic_hook() {
 /// the `bar_under_*` row, if there is one), so the shell brash was started from prints its
 /// prompt there instead of over the bar.
 fn leave(terminal: &mut Term, app: &mut App, fill_row: &mut Option<u16>) -> io::Result<()> {
-    app.completions.clear();
+    close_panel(terminal, app)?;
     app.exiting = true;
     snap_to_live(terminal, app)?;
     flush_scrollback(terminal, app, fill_row)?;
@@ -1237,6 +1285,9 @@ fn run_loop(
         }
 
         if !app.relay.active && !app.relay.starting && pending_resize.is_none() {
+            // the floating panel first: what scrolls or moves below must not take it along
+            sync_panel(terminal, app)?;
+
             // another bar (Shift+Tab): the screen is painted again from what brash remembers;
             // moving the text up and down would leave empty rows in the terminal's scrollback
             if app.config.bar_name() != shown_bar {
@@ -1251,7 +1302,14 @@ fn run_loop(
             let want = ui::view_height(app, app.term_cols, app.term_rows);
             if want != terminal.get_frame().area().height {
                 snap_to_live(terminal, app)?;
+                // (the panel goes before the screen moves, and is painted again after)
+                if app.panel_top.is_some() {
+                    let kept = (std::mem::take(&mut app.completions), app.recall.take());
+                    sync_panel(terminal, app)?;
+                    (app.completions, app.recall) = kept;
+                }
                 resize_view(terminal, want, &mut fill_row)?;
+                sync_panel(terminal, app)?;
                 last_sig = None;
             }
 
@@ -1414,7 +1472,10 @@ fn run_loop(
                             }
                         }
                     }
-                    scroll_output(terminal, app, delta)?;
+                    match app.recall.as_mut() {
+                        Some(panel) => (0..delta.unsigned_abs() / 3).for_each(|_| panel.step(delta > 0)),
+                        None => scroll_output(terminal, app, delta)?,
+                    }
                 }
                 Event::Key(k) => {
                     use crossterm::event::{KeyCode, KeyModifiers};
@@ -1436,10 +1497,15 @@ fn run_loop(
                     snap_to_live(terminal, app)?;
                     app.handle_paste(&text)
                 }
+                // (with a panel open there is nothing under it to select)
+                Event::Mouse(_) if app.panel_top.is_some() => {}
                 Event::Mouse(m) if app.config.fixed_bar && !app.relay.active => handle_mouse(terminal, app, m)?,
                 Event::Resize(new_cols, new_rows) => {
                     app.scroll_off = 0; // the repaint below shows the end
                     app.blocks.selected = None;
+                    app.dismiss_completions();
+                    app.close_recall(None);
+                    (app.panel_sig, app.panel_top) = (None, None);
                     app.term_cols = new_cols;
                     app.term_rows = new_rows;
                     if let Some(ref h) = app.pty_handle {

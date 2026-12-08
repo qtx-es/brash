@@ -31,6 +31,16 @@ impl Store {
         Store { path, size: size.unwrap_or(DEFAULT_SIZE) }
     }
 
+    /// The file beside this one with what is known about each run (see `recall`).
+    pub fn meta(&self) -> Store {
+        let path = self.path.as_ref().map(|p| {
+            let mut name = p.clone().into_os_string();
+            name.push(".meta");
+            PathBuf::from(name)
+        });
+        Store { path, size: self.size }
+    }
+
     pub fn load(&self) -> Vec<String> {
         match &self.path {
             Some(p) if self.size > 0 => load_from(p, self.size),

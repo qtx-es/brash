@@ -163,6 +163,15 @@ pub struct App {
     pub completions: Vec<String>,
     pub completion_idx: usize,
     pub completion_base: usize,
+    /// the word as it was before the list of completions put one in its place (what `Esc` brings back)
+    completion_typed: Vec<char>,
+    /// `Ctrl+R`: the history panel
+    pub recall: Option<crate::recall::Panel>,
+    /// What the floating panel showed when it was painted, and the first row it covered.
+    pub panel_sig: Option<u64>,
+    pub panel_top: Option<u16>,
+    /// the command being run: what it is, where and on which branch, to note how it ends
+    pending_run: Option<(String, String, Option<String>)>,
 
     // Running PTY state
     pub pty_handle: Option<PtyHandle>,
@@ -391,6 +400,11 @@ impl App {
             completions: Vec::new(),
             completion_idx: 0,
             completion_base: 0,
+            completion_typed: Vec::new(),
+            recall: None,
+            panel_sig: None,
+            panel_top: None,
+            pending_run: None,
             pty_handle: None,
             running_command: String::new(),
             running_cwd: String::new(),
@@ -568,6 +582,7 @@ impl App {
     }
 
     fn push_block(&mut self, block: Block) {
+        self.note_run(block.exit_code, block.duration_ms);
         self.last = Some(LastRun { code: block.exit_code, ms: block.duration_ms });
         // this command is already in the history: its number is the last one
         let n = self.cmd_history.len().saturating_sub(1);
@@ -576,6 +591,66 @@ impl App {
         self.blocks.begin(start, header, &block.command);
         self.blocks.finish(start + len - tail, start + len, block.exit_code == 0);
         self.scrollback.extend(lines);
+    }
+
+    /// The command noted when it was typed has ended.
+    fn note_run(&mut self, code: i32, ms: u128) {
+        let Some((command, cwd, branch)) = self.pending_run.take() else { return };
+        let run = crate::recall::Run { at: crate::recall::now(), code, ms: ms as u64, branch: branch.unwrap_or_default(), cwd, command };
+        if let Some(line) = run.line() {
+            self.history_store().meta().append(&line);
+        }
+    }
+
+    fn history_store(&self) -> crate::history::Store {
+        crate::history::Store::new(self.config.history_file.as_deref(), self.config.history_size)
+    }
+
+    pub fn open_recall(&mut self) {
+        let runs = self.history_store().meta().load().iter().filter_map(|l| crate::recall::Run::parse(l)).collect();
+        let repo = std::path::Path::new(&self.cwd).ancestors().find(|d| d.join(".git").exists()).map(|d| d.to_string_lossy().to_string());
+        let saved = (self.input_chars.clone(), self.input_cursor);
+        self.dismiss_completions();
+        self.recall = Some(crate::recall::Panel::new(&self.cmd_history, runs, &self.cwd, repo, saved));
+    }
+
+    /// Close the history panel, with `command` on the line, or what was there before.
+    pub fn close_recall(&mut self, command: Option<String>) {
+        let Some(panel) = self.recall.take() else { return };
+        match command {
+            Some(command) => self.take_command(&command),
+            None => (self.input_chars, self.input_cursor) = panel.saved,
+        }
+    }
+
+    /// Move to the completion after (or before) and put it on the line.
+    pub(crate) fn step_completion(&mut self, back: bool) {
+        let n = self.completions.len();
+        if n == 0 {
+            return;
+        }
+        self.completion_idx = (self.completion_idx + if back { n - 1 } else { 1 }) % n;
+        self.insert_completion();
+    }
+
+    /// Put the chosen completion in place of the word.
+    fn insert_completion(&mut self) {
+        let Some(word) = self.completions.get(self.completion_idx) else { return };
+        self.replace_word(word.chars().collect());
+    }
+
+    /// Close the list and put the word back as it was.
+    pub(crate) fn cancel_completion(&mut self) {
+        let typed = std::mem::take(&mut self.completion_typed);
+        self.replace_word(typed);
+        self.dismiss_completions();
+    }
+
+    /// The word being completed (from `completion_base` to the cursor) is now `word`.
+    fn replace_word(&mut self, word: Vec<char>) {
+        let (base, len) = (self.completion_base, word.len());
+        self.input_chars.splice(base..self.input_cursor, word);
+        self.input_cursor = base + len;
     }
 
     fn push_cmd(&mut self, cmd: &str) {
@@ -652,6 +727,7 @@ impl App {
             in_result: true,
         };
         let line = result_lines(&self.config.command_result, &ctx);
+        self.note_run(ended.code, ended.ms);
         let tail = self.next_line();
         self.blocks.finish(tail, tail + line.len(), exit_code == 0);
         self.scrollback.extend(line);
@@ -799,15 +875,11 @@ impl App {
             self.completion_base = word_start;
             self.completions = result;
             self.completion_idx = 0;
+            // the first one goes on the line straight away
+            self.completion_typed = self.input_chars[word_start..self.input_cursor].to_vec();
+            self.insert_completion();
         } else {
-            let n = self.completions.len();
-            let next = if shift { (self.completion_idx + n - 1) % n } else { (self.completion_idx + 1) % n };
-            self.completion_idx = next;
-            let word: Vec<char> = self.completions[next].chars().collect();
-            let base = self.completion_base;
-            let wlen = word.len();
-            self.input_chars.splice(base..self.input_cursor, word);
-            self.input_cursor = base + wlen;
+            self.step_completion(shift);
         }
     }
 
@@ -855,6 +927,9 @@ impl App {
         if trimmed.is_empty() { return; }
 
         // a command typed with a space before it (a secret), or the same as the last, is not kept
+        // what the history panel will know of this run (nothing of a command kept secret)
+        self.pending_run = (!cmd.starts_with([' ', '\t'])).then(|| (trimmed.clone(), self.cwd.clone(), self.git_branch.clone()));
+
         if should_record(&cmd, self.cmd_history.last().map(String::as_str)) {
             self.push_cmd(&trimmed);
         }

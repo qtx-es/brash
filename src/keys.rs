@@ -4,7 +4,7 @@
 //! Killing  : Ctrl+K Ctrl+U Ctrl+W Alt+D Alt+Backspace Ctrl+Backspace/Delete
 //! Yanking  : Ctrl+Y  Alt+Y (rotate)  Alt+. (last argument)
 //! Editing  : Ctrl+T Alt+T (transpose)  Alt+U/L/C (case)  Ctrl+D  Ctrl+H  Ctrl+_ (undo)
-//! History  : Up/Down Ctrl+P/N  Alt+< Alt+>  Ctrl+R / Ctrl+S (incremental search)
+//! History  : Up/Down Ctrl+P/N  Alt+< Alt+>  Ctrl+R (panel, see `recall`) / Ctrl+S (incremental search)
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -117,6 +117,11 @@ impl App {
             }
             return;
         }
+        if let Some(panel) = self.recall.as_mut() {
+            panel.query.push_str(&text.split_whitespace().collect::<Vec<_>>().join(" "));
+            panel.search();
+            return;
+        }
         if self.ed.search.is_some() {
             self.accept_search();
         }
@@ -147,6 +152,24 @@ impl App {
         }
         if self.ed.search.is_some() {
             return self.handle_search_key(key);
+        }
+        if self.recall.is_some() && self.handle_recall_key(key) {
+            return false;
+        }
+        // with the list of completions open the arrows move in it, and Esc takes it back (Enter, as
+        // any other key, closes the list and does what it always does: it runs the line)
+        if self.completions.len() > 1 && key.modifiers.is_empty() {
+            match key.code {
+                KeyCode::Up | KeyCode::Down => {
+                    self.step_completion(key.code == KeyCode::Up);
+                    return false;
+                }
+                KeyCode::Esc => {
+                    self.cancel_completion();
+                    return false;
+                }
+                _ => {}
+            }
         }
 
         // Shift+Tab: the next bar of the cycle; with completions to choose from, it goes back
@@ -427,6 +450,7 @@ impl App {
                 'p' => self.nav_history(true),
                 'n' => self.nav_history(false),
                 'j' | 'm' => return self.submit(),
+                'r' if self.config.history_panel => self.open_recall(),
                 'r' | 's' => {
                     self.ed.search = Some(Search {
                         query: String::new(),
@@ -509,6 +533,59 @@ impl App {
             _ => {}
         }
         false
+    }
+
+    // ── the history panel (Ctrl+R) ──────────────────────────────────────────
+
+    /// A key while the history panel is open. False if it closed the panel and is still to be
+    /// acted on (an arrow, to edit the chosen command).
+    fn handle_recall_key(&mut self, key: KeyEvent) -> bool {
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let Some(panel) = self.recall.as_mut() else { return false };
+        let chosen = panel.chosen().map(str::to_string);
+        match key.code {
+            KeyCode::Up => panel.step(true),
+            KeyCode::Down => panel.step(false),
+            KeyCode::PageUp => (0..10).for_each(|_| panel.step(true)),
+            KeyCode::PageDown => (0..10).for_each(|_| panel.step(false)),
+            KeyCode::Char(c) if ctrl => match c.to_ascii_lowercase() {
+                'r' | 'p' => panel.step(true),
+                's' | 'n' => panel.step(false),
+                'g' | 'c' => self.close_recall(None),
+                'u' => {
+                    panel.query.clear();
+                    panel.search();
+                }
+                'w' => {
+                    let kept = panel.query.trim_end().rfind(' ').map_or(0, |i| i + 1);
+                    panel.query.truncate(kept);
+                    panel.search();
+                }
+                'h' => {
+                    panel.query.pop();
+                    panel.search();
+                }
+                'j' | 'm' => self.close_recall(chosen),
+                _ => {}
+            },
+            KeyCode::Tab | KeyCode::BackTab => panel.next_scope(),
+            KeyCode::Char(c) if !key.modifiers.contains(KeyModifiers::ALT) => {
+                panel.query.push(c);
+                panel.search();
+            }
+            KeyCode::Backspace => {
+                panel.query.pop();
+                panel.search();
+            }
+            KeyCode::Enter => self.close_recall(chosen),
+            KeyCode::Esc => self.close_recall(None),
+            KeyCode::Left | KeyCode::Right | KeyCode::Home | KeyCode::End => {
+                self.close_recall(chosen);
+                return false;
+            }
+            _ => {}
+        }
+        true
     }
 
     // ── incremental history search (Ctrl+R / Ctrl+S) ────────────────────────
@@ -629,6 +706,11 @@ impl App {
 
     /// What the bar shows while searching: (label, matched line, cursor offset).
     pub fn search_view(&self) -> Option<(String, Vec<char>, usize)> {
+        if let Some(panel) = &self.recall {
+            let query: Vec<char> = panel.query.chars().collect();
+            let len = query.len();
+            return Some(("history: ".to_string(), query, len));
+        }
         let s = self.ed.search.as_ref()?;
         let label = format!(
             "({}{}i-search)`{}': ",
