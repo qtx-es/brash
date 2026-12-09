@@ -900,7 +900,7 @@ mod preview_tests {
         assert!(preview_argv(&Kind::Process, "123", ".").is_some());
         assert!(preview_argv(&Kind::Branch, "-D", ".").is_none());
         assert!(preview_argv(&Kind::Env, "HOME", ".").is_none());
-        let found = preview_run(&["sh".to_string(), "-c".to_string(), "printf 'a\\tb\\n\\x1b[31mred\\nc\\nd\\n'".to_string()], ".", 3, Duration::from_secs(5));
+        let found = preview_run(&["sh".to_string(), "-c".to_string(), "printf 'a\\tb\\n\\033[31mred\\nc\\nd\\n'".to_string()], ".", 3, Duration::from_secs(5));
         assert_eq!(found, vec!["a b", "[31mred", "c"]);
     }
 }
