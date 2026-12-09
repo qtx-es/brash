@@ -3,6 +3,25 @@
 `brash-update` prints the entries of the versions after yours before it offers to update.
 The headings are the version numbers (`## 0.1.5`); keep them that way.
 
+## 0.1.30
+- `brash-tour` is now a menu, as the theme chooser is: about 35 things brash does in groups, with a demonstration
+  playing beside the one you are on, and a short tour of each (`/` narrows, `i` the introduction, `m` back to the menu).
+  `brash-tour json` opens a topic at once.
+- `border = "rounded" | "double" | "thick"` for the boxes and the lines of the bar; `gradient = "#ff5f87, #5f87ff"`
+  paints the bar's lines from one color to the other.
+- `block_bar = 1`: a stripe before each command and its result (green or red); `block_time = 1`: the time it ended.
+- `zebra = dark | light`: a faint background on every other line of output.
+- ERROR, WARN, INFO and DEBUG in logs have their color (`log_colors = 0` turns it off).
+- `icons = nerd | emoji`: icons before the files and directories of the completion list.
+- The progress line of the bar goes from the accent color to the success color, and understands `[3/10]`,
+  `(3/10)` and `Step 3/10`.
+- The message on the bar fades before it goes, and the lines of the bar light up when a command of 10 s or more
+  ends (`fade = 0` or `animations = 0` turn it off).
+- Scrolled back in a long output, marks at the right edge show where its errors and warnings are; a click goes to
+  one (`minimap = 0`).
+- `brash-session save NAME` / `open NAME` / `list` / `rm NAME`: the directory, the variables you exported and the
+  last 20 commands, to come back to.
+
 ## 0.1.29
 - A fast output no longer takes forever: when a command prints a thousand lines or many screens at once (a build, `cat` of a big
   file), only its end is painted; the lines stay in the history to scroll to or search (`fast_output = 0`

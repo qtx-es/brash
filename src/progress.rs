@@ -13,12 +13,41 @@ pub fn percent(text: &str) -> Option<u8> {
             }
         }
     }
+    // `[3/10]`, `(3/10)` and `Step 3/10`: how far it is, the way many programs say it
+    let counted = |from: usize| {
+        let rest = &text[from..];
+        let done: String = rest.chars().take_while(char::is_ascii_digit).collect();
+        let total: String = rest[done.len()..].strip_prefix('/')?.chars().take_while(char::is_ascii_digit).collect();
+        let (done, total): (u64, u64) = (done.parse().ok()?, total.parse().ok()?);
+        (total > 0 && done <= total).then(|| (done * 100 / total) as u8)
+    };
+    for open in ["[", "(", "Step ", "step "] {
+        if let Some(found) = text.rmatch_indices(open).find_map(|(i, _)| counted(i + open.len())) {
+            // (a `[` that is the end of `] ` is the other form, below)
+            return Some(found);
+        }
+    }
     // `] done/total`
     let after = &text[text.rfind("] ")? + 2..];
     let (done, rest) = after.split_once('/')?;
     let total: String = rest.chars().take_while(char::is_ascii_digit).collect();
     let (done, total): (u64, u64) = (done.trim().parse().ok()?, total.parse().ok()?);
     (total > 0 && done <= total).then(|| (done * 100 / total) as u8)
+}
+
+#[cfg(test)]
+mod counted_tests {
+    use super::percent;
+
+    #[test]
+    fn how_far_a_count_says_it_is() {
+        assert_eq!(percent("[3/10] Compiling foo"), Some(30));
+        assert_eq!(percent("(5/5) done"), Some(100));
+        assert_eq!(percent("Step 2/8 : RUN make"), Some(25));
+        assert_eq!(percent("[=====>    ] 45/120"), Some(37));
+        assert_eq!(percent("[12/3] nonsense"), None);
+        assert_eq!(percent("see [docs] for 1/2 cup"), None);
+    }
 }
 
 /// `45s`, `1m20s`, `2h5m`.

@@ -1561,6 +1561,9 @@ fn the_tour_is_walked_and_gives_its_example() {
     let long = Duration::from_secs(10);
     let pause = || std::thread::sleep(Duration::from_millis(600));
     s.send(b"brash-tour\r");
+    // the menu first, with the introduction chosen; Enter opens it
+    assert!(s.wait_for("what would you like to see", long), "{:?}", s.text());
+    s.send(b"\r");
     assert!(s.wait_for("Welcome", long), "{:?}", s.text());
     s.send(b" ");
     pause();

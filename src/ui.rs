@@ -297,9 +297,16 @@ pub fn ansi_line(s: &str) -> Line<'static> {
 /// Blank margin + "cwd (branch) ❯ command"
 /// The first line printed when a command runs (`command_history`), after a blank margin line.
 pub fn header_lines(fmt: &Option<String>, ctx: &crate::prompt::PromptCtx) -> Vec<Line<'static>> {
+    let look = crate::look::get();
     let mut out = vec![Line::from("")];
-    for line in crate::prompt::history_line(fmt, ctx) {
-        out.push(Line::from(prompt_spans(&line)));
+    let lines = crate::prompt::history_line(fmt, ctx);
+    for (i, line) in lines.iter().enumerate() {
+        let mut spans = prompt_spans(line);
+        // a stripe at the side of the block: it begins here (the color says how it ended, in the result)
+        if look.block_bar && i == 0 {
+            spans.insert(0, Span::styled("▌ ", Style::default().fg(crate::theme::colors().accent)));
+        }
+        out.push(Line::from(spans));
     }
     out
 }
@@ -350,9 +357,23 @@ fn prompt_spans(p: &[crate::prompt::Seg]) -> Vec<Span<'static>> {
 
 /// The line printed when a command ends (`command_result`). `ctx.last` is that command's result.
 pub fn result_lines(fmt: &Option<String>, ctx: &crate::prompt::PromptCtx) -> Vec<Line<'static>> {
+    let th = crate::theme::colors();
+    let (bar, time) = (crate::look::get().block_bar, crate::look::get().block_time);
+    let color = if ctx.last.is_none_or(|l| l.code == 0) { th.success } else { th.error };
     crate::prompt::result_line(fmt, ctx)
         .iter()
-        .map(|l| Line::from(prompt_spans(l)))
+        .enumerate()
+        .map(|(i, l)| {
+            let mut spans = prompt_spans(l);
+            if bar && i == 0 {
+                spans.insert(0, Span::styled("▌ ", Style::default().fg(color)));
+            }
+            // when it ended, faint, at the end of the line
+            if time && i == 0 {
+                spans.push(Span::styled(format!("  {}", crate::prompt::strftime("%H:%M")), Style::default().add_modifier(Modifier::DIM)));
+            }
+            Line::from(spans)
+        })
         .collect()
 }
 
@@ -640,17 +661,40 @@ pub fn render(frame: &mut Frame, app: &App) {
     render_bar(frame, app, bar);
 }
 
+/// The lines of the bar in the colors of the gradient (`gradient` in `[style]`), if there is one.
+fn paint_gradient(frame: &mut Frame, area: Rect, line_top: bool, line_bottom: bool) {
+    if crate::look::get().gradient.is_none() || area.width < 2 {
+        return;
+    }
+    let rows = [(line_top, area.y), (line_bottom && area.height > 1, area.y + area.height.saturating_sub(1))];
+    for (on, y) in rows.into_iter().filter(|(on, _)| *on) {
+        let _ = on;
+        for x in 0..area.width {
+            if let Some(color) = crate::look::along(x as usize, area.width as usize) {
+                let cell = &mut frame.buffer_mut()[(area.x + x, y)];
+                // only the line itself: a title drawn over it keeps its own color
+                if matches!(cell.symbol(), "─" | "═" | "━") {
+                    cell.set_fg(color);
+                }
+            }
+        }
+    }
+}
+
 /// The bar's upper line fills up as the running command advances.
 fn draw_progress(frame: &mut Frame, app: &App, area: Rect) {
     let Some(p) = app.progress.filter(|_| app.is_running()) else { return };
     if !app.config.mode.lines().0 || area.height < 2 {
         return;
     }
-    let color = crate::theme::colors().success;
-    for x in area.x..area.x + (u32::from(area.width) * u32::from(p) / 100) as u16 {
+    // the line goes from the accent color to the color of success as it fills up
+    let th = crate::theme::colors();
+    let filled = (u32::from(area.width) * u32::from(p) / 100) as u16;
+    for x in area.x..area.x + filled {
+        let t = f32::from(x - area.x) / f32::from(area.width.max(1));
         let cell = &mut frame.buffer_mut()[(x, area.y)];
         cell.set_symbol("━");
-        cell.set_fg(color);
+        cell.set_fg(crate::look::mix(th.accent, th.success, t));
     }
 }
 
@@ -722,6 +766,8 @@ fn draw_prompts(frame: &mut Frame, app: &App, area: Rect, items: &[(Option<crate
 
 fn render_bar(frame: &mut Frame, app: &App, area: Rect) {
     render_bar_body(frame, app, area);
+    let (top, bottom) = app.config.mode.lines();
+    paint_gradient(frame, area, top, bottom);
     draw_progress(frame, app, area);
     draw_titles(frame, app, area);
 }
@@ -764,7 +810,11 @@ fn draw_command_right(frame: &mut Frame, app: &App, area: Rect, line_top: bool, 
         let fits: String = text.chars().take(room.width.saturating_sub(3) as usize).collect();
         let label = format!(" {fits} ");
         let len = Line::from(label.clone()).width() as u16;
-        let style = Style::default().fg(crate::theme::colors().warn).add_modifier(Modifier::REVERSED | Modifier::BOLD);
+        let mut style = Style::default().fg(crate::theme::colors().warn).add_modifier(Modifier::REVERSED | Modifier::BOLD);
+        // (the last moments: it goes faint before it is gone)
+        if app.toast_fading() {
+            style = Style::default().fg(crate::theme::colors().warn).add_modifier(Modifier::REVERSED | Modifier::DIM);
+        }
         let at = Rect::new(room.x + room.width - len - 1, y, len, 1);
         frame.render_widget(Paragraph::new(Span::styled(label, style)), at);
         return;
@@ -890,8 +940,8 @@ fn render_bar_body(frame: &mut Frame, app: &App, area: Rect) {
     }
     let border = UiBlock::default()
         .borders(borders)
-        .border_type(BorderType::Plain)
-        .border_style(Style::default().fg(th.border));
+        .border_type(crate::look::get().border)
+        .border_style(if app.flash_active() { Style::default().fg(th.accent).add_modifier(Modifier::BOLD) } else { Style::default().fg(th.border) });
 
     if app.is_running() {
         if let Some(ask) = app.waiting.as_ref() {

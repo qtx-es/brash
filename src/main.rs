@@ -38,6 +38,8 @@ mod keymap;
 mod hosts;
 mod aliases;
 mod ask;
+mod sessions;
+mod look;
 
 mod project;
 mod danger;
@@ -64,6 +66,7 @@ mod sysinfo;
 mod theme;
 mod tmux;
 mod tour;
+mod tour_pages;
 mod ui;
 mod upgrade;
 
@@ -420,6 +423,7 @@ fn view_signature(app: &App) -> u64 {
     app.bar_command_right().hash(&mut h);
     app.preview_text().hash(&mut h);
     app.toast_text().hash(&mut h);
+    (app.toast_fading(), app.flash_active()).hash(&mut h);
     // the list that is open, the one chosen in it, and what is shown of it
     app.palette.as_ref().map(|p| (p.selected, &p.query, p.preview_lines())).hash(&mut h);
     app.block_hint().hash(&mut h);
@@ -498,6 +502,39 @@ struct Region {
 
 /// The rows above the bar (`avail` of them, `cols` wide) as the history shows them when the output
 /// is scrolled `offset` rows up from the end, with what is selected marked.
+/// Where the errors (`true`) and warnings (`false`) of the history are, by line: for the marks at the side
+/// (`minimap`). Looked for again only when the history changed.
+fn trouble_lines(app: &App) -> Vec<(usize, bool)> {
+    type Kept = ((usize, usize, usize), Vec<(usize, bool)>);
+    thread_local! {
+        static KEPT: std::cell::RefCell<Kept> = const { std::cell::RefCell::new(((usize::MAX, 0, 0), Vec::new())) };
+    }
+    // (the last line counts too: a line that grew is another one)
+    let key = (app.history.len(), app.blocks.base, app.history.last().map_or(0, |l| l.width()));
+    KEPT.with(|k| {
+        let mut k = k.borrow_mut();
+        if k.0 != key {
+            let found = app.history.iter().enumerate().filter_map(|(i, l)| {
+                let text: String = l.spans.iter().map(|s| s.content.as_ref()).collect();
+                look::trouble(&text).map(|e| (i, e))
+            });
+            *k = (key, found.collect());
+        }
+        k.1.clone()
+    })
+}
+
+/// The first line with an error or a warning that the mark at screen row `row` stands for.
+fn minimap_hit(app: &App, avail: u16, row: u16) -> Option<usize> {
+    let n = app.history.len();
+    trouble_lines(app).into_iter().map(|(i, _)| i).find(|&i| mark_row_of(i, n, avail) == row)
+}
+
+/// The row of `avail` that line `i` of `n` is at in the marks.
+fn mark_row_of(i: usize, n: usize, avail: u16) -> u16 {
+    (i * avail as usize / n.max(1)).min(avail.saturating_sub(1) as usize) as u16
+}
+
 fn region(app: &App, cols: u16, avail: u16, offset: usize) -> Region {
     // in block mode the output makes room for the box of its keys
     let full = avail;
@@ -560,6 +597,23 @@ fn region(app: &App, cols: u16, avail: u16, offset: usize) -> Region {
             for y in 0..avail {
                 let here = current.as_ref().is_some_and(|r| usize::try_from(top_end - y as i64).is_ok_and(|row| r.contains(&row)));
                 find.mark(&mut buf, y, here.then_some(color));
+            }
+        }
+        // when the output is scrolled back and long: where its errors and warnings are, at the right edge
+        if offset > 0 && app.config.minimap && cols > 40 && app.history.len() > 2 * avail as usize {
+            let th = crate::theme::colors();
+            let n = app.history.len();
+            let mut at: std::collections::HashMap<u16, bool> = std::collections::HashMap::new();
+            for (i, error) in trouble_lines(app) {
+                let e = at.entry(mark_row_of(i, n, avail)).or_insert(false);
+                *e |= error;
+            }
+            for (y, error) in at {
+                let cell = &mut buf[(cols - 1, y)];
+                if cell.symbol() == " " {
+                    cell.set_symbol("▐");
+                    cell.set_fg(if error { th.error } else { th.warn });
+                }
             }
         }
         covered = panel::draw(app, &mut buf);
@@ -733,7 +787,8 @@ fn on_own_screen<T>(terminal: &mut Term, app: &mut App, view: impl FnOnce() -> i
 
 fn show_tour(terminal: &mut Term, app: &mut App) -> io::Result<()> {
     let (logo, _) = banner::startup_lines(&app.config, &app.cwd, None);
-    if let Some(example) = on_own_screen(terminal, app, || tour::Tour::new(logo).show())? {
+    let ask = std::mem::take(&mut app.tour_ask);
+    if let Some(example) = on_own_screen(terminal, app, || tour::Tour::new(logo, &ask).show())? {
         app.take_command(example);
     }
     Ok(())
@@ -1186,6 +1241,14 @@ fn handle_mouse(terminal: &mut Term, app: &mut App, m: crossterm::event::MouseEv
             snap_to_live(terminal, app)?;
             if let Some(text) = app.last_copied.clone() {
                 app.handle_paste(&text);
+            }
+        }
+        // a click on a mark at the right edge of scrolled output: to that error
+        MouseEventKind::Down(MouseButton::Left) if app.config.minimap && app.scroll_off > 0 && m.column + 1 == cols && m.row < avail && app.history.len() > 2 * avail as usize && minimap_hit(app, avail, m.row).is_some() => {
+            if let Some(i) = minimap_hit(app, avail, m.row) {
+                // the line in the middle of the window
+                let target = app.history.len().saturating_sub(i + 1 + avail as usize / 2);
+                scroll_output(terminal, app, target as i64 - app.scroll_off as i64)?;
             }
         }
         // a right click on a path, an address, an IP or a commit: what can be done with it

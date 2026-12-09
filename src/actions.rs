@@ -508,6 +508,40 @@ impl App {
                     Ok(out)
                 }
             },
+            "brash-session" => {
+                let (what, name) = rest.split_once(char::is_whitespace).map_or((rest, ""), |(a, b)| (a, b.trim()));
+                match what {
+                    "" | "list" => {
+                        let all = crate::sessions::list();
+                        Ok(if all.is_empty() { vec!["no sessions yet: brash-session save NAME".to_string()] } else { all.iter().map(|(n, d)| format!("{n:<16} {d}")).collect() })
+                    }
+                    "save" | "open" | "rm" if !crate::sessions::valid_name(name) => Err(format!("brash-session {what} NAME (letters, numbers, - _ .)")),
+                    "save" => {
+                        let now: Vec<(String, String)> = std::env::vars().collect();
+                        let cmds: Vec<String> = self.cmd_history.iter().rev().take(crate::sessions::COMMANDS).rev().cloned().collect();
+                        let s = crate::sessions::Session { cwd: self.cwd.clone(), env: crate::sessions::changed(&self.env_at_start, &now), cmds };
+                        crate::sessions::save(name, &s).map_err(|e| format!("cannot write the session: {e}")).map(|_| vec![format!("{name}: {} · {} variables · {} commands", s.cwd, s.env.len(), s.cmds.len())])
+                    }
+                    "open" => match crate::sessions::load(name) {
+                        None => Err(format!("there is no session {name}")),
+                        Some(s) => {
+                            for (k, v) in &s.env {
+                                std::env::set_var(k, v);
+                                if let Some(shell) = self.session.as_mut() {
+                                    shell.before_next(format!("export {k}='{}'", v.replace('\'', "'\\''")));
+                                }
+                            }
+                            self.cmd_history.extend(s.cmds.iter().cloned());
+                            if !s.cwd.is_empty() && s.cwd != self.cwd {
+                                self.run_command(format!("cd '{}'", s.cwd.replace('\'', "'\\''")));
+                            }
+                            Ok(vec![format!("{name}: {} · {} variables · {} commands in the arrows", s.cwd, s.env.len(), s.cmds.len())])
+                        }
+                    },
+                    "rm" => if crate::sessions::remove(name) { Ok(vec![format!("{name}: gone")]) } else { Err(format!("there is no session {name}")) },
+                    _ => Err("brash-session [list] | save NAME | open NAME | rm NAME".to_string()),
+                }
+            }
             "brash-grep" => {
                 if rest.is_empty() {
                     Err("brash-grep TEXT: the lines of the output of this session that have it, command by command".to_string())
@@ -532,8 +566,9 @@ impl App {
                 }
                 return true;
             }
-            "brash-tour" if rest.is_empty() => {
+            "brash-tour" => {
                 self.tour = true;
+                self.tour_ask = rest.to_string();
                 return true;
             }
             "brash-table" => {

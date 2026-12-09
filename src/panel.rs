@@ -82,6 +82,7 @@ fn boxed(buf: &mut Buffer, x: u16, w: u16, rows: Vec<Line<'static>>, footer: Str
     Clear.render(area, buf);
     let block = Block::default()
         .borders(Borders::ALL)
+        .border_type(crate::look::get().border)
         .border_style(Style::default().fg(theme.border))
         .title_bottom(Line::from(Span::styled(cut(&footer, w.saturating_sub(2) as usize), Style::default().dim())).right_aligned());
     Paragraph::new(rows).block(block).render(area, buf);
@@ -96,7 +97,9 @@ fn completions(app: &App, buf: &mut Buffer) -> Option<u16> {
     let n = app.completions.len();
     let room = COMPLETIONS.min(avail as usize - 2).min(n);
     let from = first(app.completion_idx, n, room);
-    let longest = app.completions.iter().map(|c| width(c)).max().unwrap_or(0);
+    // a file or a directory has its icon, if there are icons (`icons` in `[style]`)
+    let icon = |c: &str| if c.ends_with('/') || c.rsplit_once('.').is_some_and(|(a, e)| !a.is_empty() && !e.is_empty()) { crate::look::icon(c.trim_end_matches('/'), c.ends_with('/')) } else { "" };
+    let longest = app.completions.iter().map(|c| width(c) + width(icon(c))).max().unwrap_or(0);
     // (none is marked while the list only follows what is written)
     let footer = match app.completion_chosen {
         true => format!(" {}/{n} ", app.completion_idx + 1),
@@ -120,7 +123,7 @@ fn completions(app: &App, buf: &mut Buffer) -> Option<u16> {
     let names = longest.min(inner);
     let rows = (from..from + room)
         .map(|i| {
-            let name = cut(&app.completions[i], inner);
+            let name = cut(&format!("{}{}", icon(&app.completions[i]), app.completions[i]), inner);
             let note = app.completion_notes.get(&app.completions[i]).filter(|_| inner > names + 4).map(|n| cut(n, inner - names - 2));
             let chosen = i == app.completion_idx && app.completion_chosen;
             let style = if chosen { accent } else { Style::default() };
@@ -331,6 +334,7 @@ pub fn block_help(app: &App, buf: &mut Buffer) {
     Clear.render(area, buf);
     let frame = Block::default()
         .borders(Borders::ALL)
+        .border_type(crate::look::get().border)
         .border_style(Style::default().fg(theme.border))
         .title_top(title)
         .title_bottom(Line::from(Span::styled(" esc: back to the line ", Style::default().dim())).right_aligned());

@@ -338,8 +338,11 @@ See [section 15](#15-building-releases-and-contributing).
 
 ### How a command runs
 
-New here? Type `brash-tour`: a few pages, each with a little demonstration; `←` `→` move, `Enter`
-takes the example of the page to your line (nothing runs until you press `Enter` again), `q` leaves.
+New here? Type `brash-tour`: a menu of everything brash does, in groups (writing, directories, output,
+running, look), with a little demonstration of the one you are on. `Enter` opens a short tour of it, with a
+demonstration on each page; `/` narrows the list, `i` goes to the introduction. In a tour `←` `→` move,
+`Enter` takes the example of the page to your line (nothing runs until you press `Enter` again), `m` goes
+back to the menu and `q` leaves. `brash-tour json` opens a topic at once (or narrows the menu to what fits).
 
 ![brash-tour: a page for each thing brash does, with a little demonstration](docs/img/tour.gif)
 
@@ -375,7 +378,7 @@ commands: each command is a fresh `shell -c`, unless you turn on the
 | `brash-version` | print the version of brash |
 | `brash-update` | look for a new release, print what is new in it (the `CHANGELOG.md` entries after your version) and ask `Update to brash X? [Y/n]`; on yes it installs it, and you restart brash to use it. It talks on the terminal like any interactive program (`brash --update` does the same from any shell). `brash-upgrade` is its old name |
 | `z words` | go to the [directory you use](#going-to-a-directory-you-use) |
-| `brash-tour` | a walk through what brash does |
+| `brash-tour [topic]` | a menu of tours, one for each thing brash does |
 | `brash-table [file]` | the last output, or a file, [as a table](#tables) |
 | `brash-diff`, `brash-share`, `brash-watch` | [compare, share or watch](#compare-share-and-watch) what ran |
 | `brash-every [TIME] COMMAND` | [run it again and again](#running-a-command-again-and-again), saying what changed |
@@ -2145,7 +2148,7 @@ python3 scripts/demo.py target/release/brash blocks output   # some of them
 | `src/actions.rs`, `src/palette.rs`, `src/recipes.rs` | brash's commands on what ran, the palette, recipes |
 | `src/diff.rs`, `src/share.rs`, `src/watch.rs` | comparing, pictures and Markdown, watching files |
 | `src/multiline.rs`, `src/editor.rs`, `src/table.rs` | commands of several lines, the editor, tables |
-| `src/tour.rs` | `brash-tour` |
+| `src/tour.rs`, `src/tour_pages.rs` | `brash-tour`: the menu and the tours, and what they say |
 | `src/blocks.rs` | command blocks: which lines are of which command, folding |
 | `src/panel.rs`, `src/recall.rs` | the floating panel, and the history panel's search |
 | `src/git.rs`, `src/sysinfo.rs`, `src/net.rs`, `src/segments.rs` | data for tokens |
@@ -2168,3 +2171,11 @@ A right click on a path, a web address, an IP or a commit hash in the output sho
 `Tab` lists show a few lines of the one chosen (the log of a branch, a container or a pod). `Ctrl+O` in the
 search (`Alt+/`) turns it into `brash-grep`, which lists only the matching lines of the session, command by
 command. `brash-stats` tells how you use the shell; `brash-doctor` what your terminal does.
+
+## Looks: borders, gradient, stripes, icons
+
+`border` (`rounded`, `double`, `thick`), `gradient = "#ff5f87, #5f87ff"`, `block_bar`, `block_time`, `zebra`, `icons`,
+`log_colors` and `fade` in `[style]` change how things look; `brash.conf` has each of them with its default.
+Scrolled back in a long output, a mark at the right edge shows each error and warning, and a click goes to it.
+`brash-session save work` keeps the directory, the variables you exported and the last 20 commands; `brash-session
+open work` brings them back.

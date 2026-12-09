@@ -1,6 +1,8 @@
-//! `brash-tour`: a walk through what brash does, on a screen of its own. Each page plays a small
-//! demonstration, and `Enter` takes its example to your line. Nothing is run by the tour.
+//! `brash-tour`: a menu of what brash does, and on a screen of its own a short tour of each thing.
+//! Each page plays a small demonstration, and `Enter` takes its example to your line. Nothing is
+//! run by the tour.
 
+use std::cell::Cell;
 use std::io;
 use std::time::{Duration, Instant};
 
@@ -11,9 +13,11 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Paragraph, Widget, Wrap};
 
+use crate::tour_pages::TOPICS;
+
 /// One moment of a demonstration.
 #[derive(Clone, Copy)]
-enum Step {
+pub enum Step {
     /// typed at the prompt, letter by letter
     Type(&'static str),
     /// a key of its own is pressed
@@ -27,103 +31,27 @@ enum Step {
 }
 use Step::*;
 
-struct Page {
-    title: &'static str,
+#[derive(Clone, Copy)]
+pub struct Page {
+    pub title: &'static str,
     /// what it is, in a few words
-    text: &'static str,
+    pub text: &'static str,
     /// the key or command, and what it does
-    keys: &'static [(&'static str, &'static str)],
-    demo: &'static [Step],
+    pub keys: &'static [(&'static str, &'static str)],
+    pub demo: &'static [Step],
     /// what `Enter` puts on the line
-    example: &'static str,
+    pub example: &'static str,
 }
 
-const PAGES: &[Page] = &[
-    Page {
-        title: "Welcome",
-        text: "brash keeps a bar at the bottom where you write, and your own shell runs what you write. Here is what it adds. Nothing in this tour runs anything.",
-        keys: &[("→ space", "next page"), ("←", "back"), ("Enter", "take the example to your line"), ("q", "leave")],
-        demo: &[Pause(300), Type("echo hello"), Pause(300), Run, Out(" hello"), Out("+ ✓  3ms")],
-        example: "",
-    },
-    Page {
-        title: "It helps while you type",
-        text: "Commands are colored as you write them, a command that does not exist shows in red, and Tab completes names, options and subcommands.",
-        keys: &[("Tab", "complete, with a list"), ("→", "take the suggestion"), ("Alt+P", "everything brash can do")],
-        demo: &[Type("gti status"), Pause(500), Run, Out("! gti: command not found"), Out("! ✗ exit 127"), Out("~ did you mean: git status   → takes it"), Pause(600), Key("→"), Type("git status"), Pause(300), Run, Out(" On branch main"), Out("+ ✓  8ms")],
-        example: "git status",
-    },
-    Page {
-        title: "Commands of several lines",
-        text: "An unfinished command goes on to the next line instead of failing. Move around it with the arrows, or open it in your editor.",
-        keys: &[("Alt+Enter", "a new line anywhere"), ("Ctrl+X Ctrl+E", "edit in your editor")],
-        demo: &[Type("for f in *.rs; do"), Key("Enter"), Type("\n  wc -l \"$f\""), Key("Enter"), Type("\ndone"), Pause(300), Run, Out("  210 main.rs"), Out("   64 lib.rs"), Out("+ ✓  6ms")],
-        example: "for f in *; do\n  echo \"$f\"\ndone",
-    },
-    Page {
-        title: "Every command is a block",
-        text: "Go back through what ran: copy the output, edit the command again, fold it, or search all of it.",
-        keys: &[("Ctrl+↑", "choose a block"), ("c  y  m", "copy output, command, Markdown"), ("space", "fold"), ("Alt+/", "search the output"), ("Ctrl+R", "search the history")],
-        demo: &[Type("make test"), Run, Out(" running 12 tests"), Out(" test result: ok. 12 passed"), Out("+ ✓  2.1s"), Pause(500), Key("Ctrl+↑"), Out("* ▎block 1/1 ✓ make test"), Pause(500), Key("c"), Out("~ copied the output")],
-        example: "",
-    },
-    Page {
-        title: "Use what the output says",
-        text: "Pick a path, a hash or a number out of what was printed, or see columns as a table you can sort and filter.",
-        keys: &[("Alt+O", "take a word of the output"), ("t on a block", "see it as a table"), ("brash-table", "the last output, or a file")],
-        demo: &[Type("git log --oneline -2"), Run, Out(" f929aac Version 0.1.18"), Out(" 5843ece Version 0.1.17"), Pause(400), Type("git show "), Key("Alt+O"), Out("* ▸ f929aac"), Pause(500), Key("Enter"), Type("f929aac")],
-        example: "df -h",
-    },
-    Page {
-        title: "Compare, share, watch",
-        text: "See what changed since the last run, save a command and its output as a picture, or run it again every time your files change.",
-        keys: &[("brash-diff", "against the run before"), ("brash-share", "SVG, or md for Markdown"), ("brash-watch", "again when files change")],
-        demo: &[Type("ls"), Run, Out(" a.txt  b.txt  new.txt"), Out("+ ✓  4ms"), Type("brash-diff"), Run, Out("! - a.txt  b.txt"), Out("+ + a.txt  b.txt  new.txt")],
-        example: "brash-share",
-    },
-    Page {
-        title: "Recipes and shortcuts",
-        text: "Keep the commands you always have to look up, with holes to fill. And jump to a directory by a piece of its name.",
-        keys: &[("recipe add NAME …", "keep one, with {{holes}}"), ("Tab", "go to the next hole"), ("z words", "jump to a directory")],
-        demo: &[Type("recipe add find find . -name '{{what}}'"), Run, Out("~ kept: find"), Type("find . -name '‹what›'"), Pause(700), Key("Tab"), Pause(300), Run, Out(" ./notes.md"), Type("z proj"), Run, Out("~ ~/code/projects")],
-        example: "recipe add find find . -name '{{what}}'",
-    },
-    Page {
-        title: "Go on from an output",
-        text: "Filter what was printed without running it again, jump through the errors, open JSON as a tree, keep an output in sight, or save the session.",
-        keys: &[("| command", "on the last output"), ("Alt+E", "open the next error"), ("brash-json", "JSON as a tree"), ("brash-pin", "keep it above the bar"), ("brash-save x.sh", "also .md and .cast")],
-        demo: &[Type("make"), Run, Out(" warning: unused variable"), Out("! main.c:12:5: error: expected ';'"), Out("! ✗ exit 2"), Pause(400), Type("| grep error"), Run, Out(" main.c:12:5: error: expected ';'"), Pause(500), Key("Alt+E"), Out("~ your editor opens main.c at line 12")],
-        example: "brash-save session.md",
-    },
-    Page {
-        title: "Less to remember",
-        text: "Ask what the options do, pick a branch or a process from a list, leave the next command waiting, and compare two outputs.",
-        keys: &[("Alt+H", "what the options do"), ("Tab", "choose a branch, a process…"), ("Alt+Q", "queue while one runs"), ("v twice", "two blocks side by side"), ("Ctrl+click", "decode a timestamp or JWT")],
-        demo: &[Type("tar -xzf"), Key("Alt+H"), Out("* -x  extract files from an archive"), Out("* -z  filter the archive through gzip"), Out("* -f  use archive file"), Pause(900), Type("git switch "), Key("Tab"), Out("* ▸ feature/login   2 days ago · add the form"), Out("   fix/typo        a week ago · readme")],
-        example: "git switch ",
-    },
-    Page {
-        title: "At hand",
-        text: "Go back to the directory before with a key, put an environment variable on the line, run a command again every few seconds, and let a long one tell you when it ends.",
-        keys: &[("Alt+←  Alt+→", "back / forward in directories"), ("Alt+V", "an environment variable"), ("brash-every 5 cmd", "again every 5 seconds"), ("brash-alias", "a short name for a long command"), ("brash-notify cmd", "tell me when it ends")],
-        demo: &[Type("cd /etc"), Run, Type("cd /var/log"), Run, Key("Alt+←"), Out("~ back in /etc"), Pause(700), Type("brash-every 5 df -h /"), Run, Out(" /dev/sda1  100G  41G  59G  41% /"), Out("~ again in 5s: it says if the output changed")],
-        example: "brash-every 5 date",
-    },
-    Page {
-        title: "A shell that stays",
-        text: "With bash or zsh, one shell runs everything (persistent_shell = 0 turns it off): variables, source and background jobs stay from one command to the next.",
-        keys: &[("Ctrl+Z", "stop the program"), ("fg  bg  jobs", "as always")],
-        demo: &[Type("export STAGE=test"), Run, Type("sleep 100"), Run, Key("Ctrl+Z"), Out("~ [1]+  Stopped   sleep 100"), Type("bg; echo $STAGE"), Run, Out(" [1]+ sleep 100 &"), Out(" test")],
-        example: "jobs",
-    },
-    Page {
-        title: "Make it yours",
-        text: "Several bars, dozens of themes and prompt tokens, your own segments. Click the branch or the directory on the bar to copy it.",
-        keys: &[("Shift+Tab", "another bar"), ("brash-themes", "choose a theme"), ("brash --dump-config", "every option")],
-        demo: &[Type("brash-themes"), Run, Out("* ▸ dracula"), Out("   nord"), Out("   gruvbox-dark"), Out("   tokyo-night"), Pause(500), Out("~ that is the tour: Alt+P has it all at hand")],
-        example: "brash-themes",
-    },
-];
+/// A thing brash does, with a few pages about it.
+pub struct Topic {
+    pub name: &'static str,
+    /// the heading of the menu it is under
+    pub group: &'static str,
+    /// what it is, for the menu
+    pub about: &'static str,
+    pub pages: &'static [Page],
+}
 
 /// Between letters, and what a key, a run and a line of output take, in milliseconds.
 const LETTER: u64 = 35;
@@ -227,9 +155,24 @@ fn demo_lines(shown: &Shown, c: &Colors, height: usize) -> Vec<Line<'static>> {
     lines.split_off(extra)
 }
 
+
+enum Row {
+    Group(&'static str),
+    Topic(usize),
+}
+
 pub struct Tour {
+    /// the topic being toured; none while the menu shows
+    topic: Option<usize>,
     page: usize,
-    /// when the page was opened
+    /// the topic the menu has chosen
+    sel: usize,
+    /// what the menu is narrowed to, and whether it is being written
+    filter: String,
+    typing: bool,
+    /// where the list starts, so that it moves only when the choice leaves it
+    scroll: Cell<usize>,
+    /// when the demonstration on show began
     since: Instant,
     logo: Vec<Line<'static>>,
 }
@@ -237,9 +180,77 @@ pub struct Tour {
 /// What a key asks for: `Some` ends the tour, with what goes on the line.
 type Done = Option<Option<&'static str>>;
 
+const PANE_FROM: u16 = 76;
+const LIST_WIDE: u16 = 32;
+
+fn matches(topic: &Topic, words: &str) -> bool {
+    let hay = format!("{} {} {}", topic.name, topic.about, topic.group).to_lowercase();
+    words.to_lowercase().split_whitespace().all(|w| hay.contains(w))
+}
+
 impl Tour {
-    pub fn new(logo: Vec<Line<'static>>) -> Tour {
-        Tour { page: 0, since: Instant::now(), logo }
+    /// `ask` is what `brash-tour` was given: a topic opens at once if it is the only one that
+    /// fits, otherwise the menu shows those that do.
+    pub fn new(logo: Vec<Line<'static>>, ask: &str) -> Tour {
+        let mut tour = Tour { topic: None, page: 0, sel: 0, filter: String::new(), typing: false, scroll: Cell::new(0), since: Instant::now(), logo };
+        let ask = ask.trim();
+        if !ask.is_empty() {
+            let exact = TOPICS.iter().position(|t| t.name.eq_ignore_ascii_case(ask));
+            let fits: Vec<usize> = (0..TOPICS.len()).filter(|&i| matches(&TOPICS[i], ask)).collect();
+            match (exact, fits.as_slice()) {
+                (Some(i), _) | (None, &[i]) => tour.open(i),
+                _ => {
+                    tour.filter = ask.to_string();
+                    tour.fit();
+                }
+            }
+        }
+        tour
+    }
+
+    /// The topics the menu shows now.
+    fn visible(&self) -> Vec<usize> {
+        (0..TOPICS.len()).filter(|&i| matches(&TOPICS[i], &self.filter)).collect()
+    }
+
+    fn rows(&self) -> Vec<Row> {
+        let mut rows = Vec::new();
+        let mut last = "";
+        for i in self.visible() {
+            if TOPICS[i].group != last {
+                last = TOPICS[i].group;
+                rows.push(Row::Group(last));
+            }
+            rows.push(Row::Topic(i));
+        }
+        rows
+    }
+
+    /// The choice is one of those shown.
+    fn fit(&mut self) {
+        let shown = self.visible();
+        if !shown.contains(&self.sel) {
+            self.sel = shown.first().copied().unwrap_or(0);
+            self.since = Instant::now();
+        }
+    }
+
+    fn step(&mut self, by: isize) {
+        let shown = self.visible();
+        if let Some(at) = shown.iter().position(|&i| i == self.sel) {
+            let to = (at as isize + by).clamp(0, shown.len() as isize - 1) as usize;
+            if shown[to] != self.sel {
+                (self.sel, self.since) = (shown[to], Instant::now());
+            }
+        }
+    }
+
+    fn open(&mut self, topic: usize) {
+        (self.topic, self.page, self.sel, self.since) = (Some(topic), 0, topic, Instant::now());
+    }
+
+    fn menu(&mut self) {
+        (self.topic, self.since) = (None, Instant::now());
     }
 
     fn go(&mut self, page: usize) {
@@ -248,27 +259,100 @@ impl Tour {
         }
     }
 
+    /// The demonstration that plays now.
+    fn demo(&self) -> &'static [Step] {
+        match self.topic {
+            Some(t) => TOPICS[t].pages[self.page].demo,
+            None if self.visible().contains(&self.sel) => TOPICS[self.sel].pages[0].demo,
+            None => &[],
+        }
+    }
+
     fn key(&mut self, k: KeyEvent) -> Done {
+        if k.modifiers.contains(KeyModifiers::CONTROL) && matches!(k.code, KeyCode::Char('c' | 'g' | 'd')) {
+            return Some(None);
+        }
+        match self.topic {
+            None => self.menu_key(k),
+            Some(t) => self.page_key(t, k),
+        }
+    }
+
+    fn menu_key(&mut self, k: KeyEvent) -> Done {
         let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
-        match k.code {
-            KeyCode::Esc | KeyCode::Char('q') => return Some(None),
-            KeyCode::Char('c' | 'g' | 'd') if ctrl => return Some(None),
-            KeyCode::Right | KeyCode::Down | KeyCode::PageDown | KeyCode::Char(' ' | 'l' | 'j' | 'n') | KeyCode::Tab => {
-                if self.page + 1 == PAGES.len() {
-                    return Some(None);
+        if self.typing {
+            match k.code {
+                KeyCode::Esc => {
+                    self.filter.clear();
+                    self.typing = false;
                 }
-                self.go(self.page + 1);
+                KeyCode::Enter => {
+                    self.typing = false;
+                    if let &[only] = self.visible().as_slice() {
+                        self.open(only);
+                    }
+                }
+                KeyCode::Backspace => {
+                    self.filter.pop();
+                    self.typing = !self.filter.is_empty();
+                }
+                KeyCode::Down => self.step(1),
+                KeyCode::Up => self.step(-1),
+                KeyCode::Char(c) if !ctrl => self.filter.push(c),
+                _ => {}
             }
-            KeyCode::Left | KeyCode::Up | KeyCode::PageUp | KeyCode::Backspace | KeyCode::BackTab | KeyCode::Char('h' | 'k' | 'p') => self.go(self.page.saturating_sub(1)),
+            self.fit();
+            return None;
+        }
+        match k.code {
+            KeyCode::Esc if !self.filter.is_empty() => {
+                self.filter.clear();
+                self.fit();
+            }
+            KeyCode::Esc | KeyCode::Char('q') => return Some(None),
+            KeyCode::Down | KeyCode::Char('j' | 'n') | KeyCode::Tab => self.step(1),
+            KeyCode::Up | KeyCode::Char('k' | 'p') | KeyCode::BackTab => self.step(-1),
+            KeyCode::PageDown => self.step(8),
+            KeyCode::PageUp => self.step(-8),
+            KeyCode::Home => self.step(-(TOPICS.len() as isize)),
+            KeyCode::End => self.step(TOPICS.len() as isize),
+            KeyCode::Char('/') => self.typing = true,
+            KeyCode::Enter | KeyCode::Right | KeyCode::Char('l' | ' ') if self.visible().contains(&self.sel) => self.open(self.sel),
+            // the introduction, from anywhere
+            KeyCode::Char('i') => self.open(0),
+            _ => {}
+        }
+        None
+    }
+
+    fn page_key(&mut self, t: usize, k: KeyEvent) -> Done {
+        let pages = TOPICS[t].pages;
+        match k.code {
+            KeyCode::Char('q') => return Some(None),
+            KeyCode::Esc | KeyCode::Char('m') => self.menu(),
+            KeyCode::Right | KeyCode::Down | KeyCode::PageDown | KeyCode::Char(' ' | 'l' | 'j' | 'n') | KeyCode::Tab => {
+                if self.page + 1 == pages.len() {
+                    self.menu();
+                } else {
+                    self.go(self.page + 1);
+                }
+            }
+            KeyCode::Left | KeyCode::Up | KeyCode::PageUp | KeyCode::Backspace | KeyCode::BackTab | KeyCode::Char('h' | 'k' | 'p') => {
+                if self.page == 0 {
+                    self.menu();
+                } else {
+                    self.go(self.page - 1);
+                }
+            }
             KeyCode::Home => self.go(0),
-            KeyCode::End => self.go(PAGES.len() - 1),
-            KeyCode::Char(c @ '1'..='9') => self.go((c as usize - '1' as usize).min(PAGES.len() - 1)),
+            KeyCode::End => self.go(pages.len() - 1),
+            KeyCode::Char(c @ '1'..='9') => self.go((c as usize - '1' as usize).min(pages.len() - 1)),
             // again
             KeyCode::Char('r') => self.since = Instant::now(),
             KeyCode::Enter => {
-                let example = PAGES[self.page].example;
+                let example = pages[self.page].example;
                 if example.is_empty() {
-                    return self.key(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE));
+                    return self.page_key(t, KeyEvent::new(KeyCode::Right, KeyModifiers::NONE));
                 }
                 return Some(Some(example));
             }
@@ -277,10 +361,144 @@ impl Tour {
         None
     }
 
-    fn draw(&self, area: Rect, buf: &mut Buffer, elapsed: u64) {
+    fn colors() -> Colors {
         let theme = crate::theme::colors();
-        let c = Colors { accent: theme.accent, good: theme.success, bad: theme.error, border: theme.border };
-        let page = &PAGES[self.page];
+        Colors { accent: theme.accent, good: theme.success, bad: theme.error, border: theme.border }
+    }
+
+    fn draw(&self, area: Rect, buf: &mut Buffer, elapsed: u64) {
+        match self.topic {
+            None => self.draw_menu(area, buf, elapsed),
+            Some(t) => self.draw_page(t, area, buf, elapsed),
+        }
+    }
+
+    /// The box where a demonstration plays.
+    fn demo_box(frame: Rect, demo: &'static [Step], c: &Colors, elapsed: u64, buf: &mut Buffer) {
+        let shown = at(demo, elapsed);
+        let mark = if shown.done { " r: again " } else { "" };
+        Block::default()
+            .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
+            .border_style(Style::default().fg(c.border))
+            .title_bottom(Line::from(Span::styled(mark, Style::default().add_modifier(Modifier::DIM))).right_aligned())
+            .render(frame, buf);
+        let inside = Rect::new(frame.x + 2, frame.y + 1, frame.width.saturating_sub(4), frame.height.saturating_sub(2));
+        Paragraph::new(demo_lines(&shown, c, inside.height as usize)).render(inside, buf);
+    }
+
+    fn footer(area: Rect, buf: &mut Buffer, c: &Colors, left: String, right: String) {
+        let line = Line::from(vec![Span::styled(left, Style::default().fg(c.accent)), Span::styled(right, Style::default().add_modifier(Modifier::DIM))]);
+        Paragraph::new(line).render(Rect::new(area.x, area.bottom().saturating_sub(1), area.width, 1), buf);
+    }
+
+    fn draw_menu(&self, area: Rect, buf: &mut Buffer, elapsed: u64) {
+        let c = Self::colors();
+        let faint = Style::default().add_modifier(Modifier::DIM);
+        let bold = Style::default().fg(c.accent).add_modifier(Modifier::BOLD);
+        // (too small for a list: it says so)
+        if area.height < 8 || area.width < 24 {
+            Paragraph::new(Span::styled("brash tour: more room, please", faint)).render(Rect::new(area.x, area.y, area.width, area.height.min(1)), buf);
+            return;
+        }
+        let width = area.width.saturating_sub(4).min(100);
+        let left = area.x + (area.width - width) / 2;
+        let bottom = area.bottom().saturating_sub(1);
+        let pane = width >= PANE_FROM;
+        let list_w = if pane { LIST_WIDE } else { width };
+
+        let mut y = area.y + 1;
+        if y < bottom {
+            let title = Line::from(vec![Span::styled("brash tour", bold), Span::styled("   what would you like to see?", faint)]);
+            Paragraph::new(title).render(Rect::new(left, y, width, 1), buf);
+        }
+        y += 2;
+        // (without a pane, the line about the choice goes under the list)
+        let list_h = bottom.saturating_sub(y).saturating_sub(if pane { 1 } else { 3 }).max(1) as usize;
+
+        let rows = self.rows();
+        let sel_row = rows.iter().position(|r| matches!(r, Row::Topic(i) if *i == self.sel)).unwrap_or(0);
+        let want = if sel_row > 0 && matches!(rows[sel_row - 1], Row::Group(_)) { sel_row - 1 } else { sel_row };
+        let mut top = self.scroll.get().min(rows.len().saturating_sub(1));
+        if want < top {
+            top = want;
+        }
+        if sel_row >= top + list_h {
+            top = sel_row + 1 - list_h;
+        }
+        self.scroll.set(top);
+
+        if rows.is_empty() {
+            Paragraph::new(Span::styled("nothing matches", faint)).render(Rect::new(left, y, list_w, 1), buf);
+        }
+        for (n, row) in rows.iter().skip(top).take(list_h).enumerate() {
+            let at = Rect::new(left, y + n as u16, list_w, 1);
+            if at.y >= bottom {
+                break;
+            }
+            let line = match row {
+                Row::Group(g) => Line::from(Span::styled(g.to_uppercase(), faint.add_modifier(Modifier::BOLD))),
+                Row::Topic(i) if *i == self.sel => {
+                    let text = format!(" ▸ {:<w$}", TOPICS[*i].name, w = list_w.saturating_sub(3) as usize);
+                    Line::from(Span::styled(text, Style::default().fg(c.accent).add_modifier(Modifier::REVERSED | Modifier::BOLD)))
+                }
+                Row::Topic(i) => Line::from(Span::raw(format!("   {}", TOPICS[*i].name))),
+            };
+            Paragraph::new(line).render(at, buf);
+        }
+        // there is more above or below
+        if top > 0 {
+            Paragraph::new(Span::styled("↑", faint)).render(Rect::new(left + list_w.saturating_sub(2), y, 1, 1), buf);
+        }
+        if top + list_h < rows.len() && y + (list_h as u16) <= bottom {
+            Paragraph::new(Span::styled("↓", faint)).render(Rect::new(left + list_w.saturating_sub(2), y + list_h as u16 - 1, 1, 1), buf);
+        }
+
+        let chosen = if rows.is_empty() { None } else { Some(&TOPICS[self.sel]) };
+        if let Some(topic) = chosen {
+            let pages = format!("{} {}", topic.pages.len(), if topic.pages.len() == 1 { "page" } else { "pages" });
+            if pane {
+                let x = left + list_w + 3;
+                let w = width - list_w - 3;
+                for row in y..bottom.saturating_sub(1) {
+                    Paragraph::new(Span::styled("│", faint)).render(Rect::new(left + list_w + 1, row, 1, 1), buf);
+                }
+                let mut py = y;
+                Paragraph::new(Span::styled(topic.name, bold)).render(Rect::new(x, py, w, 1), buf);
+                py += 2;
+                let rows_about = Paragraph::new(topic.about).wrap(Wrap { trim: true }).line_count(w.max(1)) as u16;
+                let h = rows_about.min(bottom.saturating_sub(py));
+                Paragraph::new(topic.about).wrap(Wrap { trim: true }).render(Rect::new(x, py, w, h), buf);
+                py += rows_about + 1;
+                let room = bottom.saturating_sub(1).saturating_sub(py).saturating_sub(2);
+                let boxed = room.min(11);
+                if boxed >= 4 {
+                    Self::demo_box(Rect::new(x, py, w, boxed), topic.pages[0].demo, &c, elapsed, buf);
+                    py += boxed + 1;
+                }
+                if py < bottom {
+                    Paragraph::new(Span::styled(format!("{pages} · Enter to start"), faint)).render(Rect::new(x, py, w, 1), buf);
+                }
+            } else {
+                let at = Rect::new(left, bottom.saturating_sub(2), width, 1);
+                Paragraph::new(Span::styled(format!("{} · {pages}", topic.about), faint)).render(at, buf);
+            }
+        }
+
+        let where_ = rows.iter().filter(|r| matches!(r, Row::Topic(_))).position(|r| matches!(r, Row::Topic(i) if *i == self.sel)).map_or(0, |p| p + 1);
+        let total = rows.iter().filter(|r| matches!(r, Row::Topic(_))).count();
+        if self.typing || !self.filter.is_empty() {
+            let cursor = if self.typing { "▏" } else { "" };
+            Self::footer(area, buf, &c, format!(" / {}{cursor}  ", self.filter), format!("{where_}/{total} · ↑↓ choose · Enter open · Esc clear"));
+        } else {
+            Self::footer(area, buf, &c, format!(" {where_}/{total}  "), "↑↓ choose · Enter open · / find · i introduction · q leave".to_string());
+        }
+    }
+
+    fn draw_page(&self, t: usize, area: Rect, buf: &mut Buffer, elapsed: u64) {
+        let c = Self::colors();
+        let topic = &TOPICS[t];
+        let page = &topic.pages[self.page];
         let width = area.width.saturating_sub(4).min(76);
         let left = area.x + (area.width - width) / 2;
         let bottom = area.bottom().saturating_sub(1);
@@ -293,18 +511,23 @@ impl Tour {
         };
 
         // the logo, only where it leaves room for the rest
-        if self.page == 0 && !self.logo.is_empty() && area.height as usize >= self.logo.len() + 19 && width >= 50 {
+        if t == 0 && self.page == 0 && !self.logo.is_empty() && area.height as usize >= self.logo.len() + 19 && width >= 50 {
             y += 1;
             put(y, self.logo.len() as u16, self.logo.clone());
             y += self.logo.len() as u16;
         }
         y += 1;
-        let title = Line::from(vec![
-            Span::styled(format!(" {} ", self.page + 1), Style::default().fg(c.accent).add_modifier(Modifier::REVERSED | Modifier::BOLD)),
+        let badge = format!(" {}/{} ", self.page + 1, topic.pages.len());
+        let mut title = vec![
+            Span::styled(badge, Style::default().fg(c.accent).add_modifier(Modifier::REVERSED | Modifier::BOLD)),
             Span::raw(" "),
             Span::styled(page.title, Style::default().fg(c.accent).add_modifier(Modifier::BOLD)),
-        ]);
-        put(y, 1, vec![title]);
+        ];
+        // (which tour it is of, where it fits)
+        if topic.name != page.title && page.title.chars().count() + topic.name.chars().count() + 12 < width as usize {
+            title.push(Span::styled(format!("   {}", topic.name), Style::default().add_modifier(Modifier::DIM)));
+        }
+        put(y, 1, vec![Line::from(title)]);
         y += 2;
         let text = Paragraph::new(page.text).wrap(Wrap { trim: true });
         let rows = text.line_count(width.max(1)) as u16;
@@ -316,17 +539,7 @@ impl Tour {
         let room = bottom.saturating_sub(y).saturating_sub(keys + 1);
         let boxed = room.clamp(0, 11);
         if boxed >= 4 {
-            let frame = Rect::new(left, y, width, boxed);
-            let shown = at(page.demo, elapsed);
-            let mark = if shown.done { " r: again " } else { "" };
-            Block::default()
-                .borders(Borders::ALL)
-                .border_type(BorderType::Rounded)
-                .border_style(Style::default().fg(c.border))
-                .title_bottom(Line::from(Span::styled(mark, Style::default().add_modifier(Modifier::DIM))).right_aligned())
-                .render(frame, buf);
-            let inside = Rect::new(left + 2, y + 1, width.saturating_sub(4), boxed - 2);
-            Paragraph::new(demo_lines(&shown, &c, inside.height as usize)).render(inside, buf);
+            Self::demo_box(Rect::new(left, y, width, boxed), page.demo, &c, elapsed, buf);
             y += boxed + 1;
         }
 
@@ -342,14 +555,10 @@ impl Tour {
         }
 
         // where you are, and how to move
-        let dots: String = (0..PAGES.len()).map(|i| if i == self.page { '●' } else { '·' }).collect();
-        let enter = if page.example.is_empty() { "" } else { "⏎ try it · " };
-        let last = if self.page + 1 == PAGES.len() { "→ finish" } else { "← → pages" };
-        let footer = Line::from(vec![
-            Span::styled(format!(" {dots}  "), Style::default().fg(c.accent)),
-            Span::styled(format!("{enter}{last} · q leave"), Style::default().add_modifier(Modifier::DIM)),
-        ]);
-        Paragraph::new(footer).render(Rect::new(area.x, bottom, area.width, 1), buf);
+        let dots: String = (0..topic.pages.len()).map(|i| if i == self.page { '●' } else { '·' }).collect();
+        let enter = if page.example.is_empty() { "" } else { "Enter try it · " };
+        let last = if self.page + 1 == topic.pages.len() { "→ menu" } else { "← → pages" };
+        Self::footer(area, buf, &c, format!(" {dots}  "), format!("{enter}{last} · m menu · q leave"));
     }
 
     /// Show it until it is left. Returns what is to be put on the line.
@@ -372,14 +581,16 @@ impl Tour {
                 self.draw(area, f.buffer_mut(), elapsed);
             })?;
             // while it plays, a frame every little while; then only keys move it
-            let wait = if at(PAGES[self.page].demo, elapsed).done { 3_600_000 } else { 30 };
+            let wait = if at(self.demo(), elapsed).done { 3_600_000 } else { 30 };
             if event::poll(Duration::from_millis(wait))? {
-                if let Event::Key(k) = event::read()? {
-                    if k.kind != KeyEventKind::Release {
+                match event::read()? {
+                    Event::Key(k) if k.kind != KeyEventKind::Release => {
                         if let Some(done) = self.key(k) {
                             return Ok(done);
                         }
                     }
+                    // (the size changed: the next turn draws it again)
+                    _ => {}
                 }
             }
         }
@@ -389,12 +600,17 @@ impl Tour {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tour_pages::INTRO;
 
     fn drawn(tour: &Tour, w: u16, h: u16, elapsed: u64) -> String {
         let area = Rect::new(0, 0, w, h);
         let mut buf = Buffer::empty(area);
         tour.draw(area, &mut buf, elapsed);
         (0..h).map(|y| (0..w).map(|x| buf[(x, y)].symbol().to_string()).collect::<String>() + "\n").collect()
+    }
+
+    fn press(t: &mut Tour, code: KeyCode) -> Done {
+        t.key(KeyEvent::new(code, KeyModifiers::NONE))
     }
 
     #[test]
@@ -413,32 +629,122 @@ mod tests {
     }
 
     #[test]
-    fn every_page_fits_in_a_small_terminal_and_none_breaks_in_a_tiny_one() {
-        let mut tour = Tour::new(Vec::new());
-        for (i, page) in PAGES.iter().enumerate() {
-            tour.page = i;
-            let screen = drawn(&tour, 80, 24, 60_000);
-            assert!(screen.contains(page.title) && screen.contains("q leave"), "{screen}");
-            // the last of its keys is in sight too
-            assert!(screen.contains(page.keys.last().unwrap().1), "{screen}");
-            for (w, h) in [(40, 12), (20, 5), (4, 1), (1, 1)] {
-                drawn(&tour, w, h, 500);
+    fn every_page_of_every_topic_fits_in_a_small_terminal_and_none_breaks_in_a_tiny_one() {
+        let mut tour = Tour::new(Vec::new(), "");
+        for (t, topic) in TOPICS.iter().enumerate() {
+            assert!(!topic.pages.is_empty() && !topic.about.is_empty(), "{}", topic.name);
+            for (i, page) in topic.pages.iter().enumerate() {
+                (tour.topic, tour.page) = (Some(t), i);
+                let screen = drawn(&tour, 80, 24, 60_000);
+                assert!(screen.contains(page.title) && screen.contains("q leave"), "{}: {screen}", topic.name);
+                // the last of its keys is in sight too
+                assert!(screen.contains(page.keys.last().unwrap().1), "{}: {screen}", topic.name);
+                assert!(page.keys.len() <= 5, "{}", page.title);
+                for (w, h) in [(40, 12), (20, 5), (4, 1), (1, 1)] {
+                    drawn(&tour, w, h, 500);
+                }
             }
         }
     }
 
     #[test]
-    fn keys_move_and_take_the_example() {
-        let press = |t: &mut Tour, code| t.key(KeyEvent::new(code, KeyModifiers::NONE));
-        let mut tour = Tour::new(Vec::new());
-        // the first page has nothing to take: Enter goes on
+    fn the_menu_shows_every_group_and_fits_where_it_can() {
+        let mut tour = Tour::new(Vec::new(), "");
+        let screen = drawn(&tour, 100, 40, 60_000);
+        for group in ["START", "WRITING", "OUTPUT"] {
+            assert!(screen.contains(group), "{screen}");
+        }
+        assert!(screen.contains("Introduction") && screen.contains("Enter to start"), "{screen}");
+        // every topic is reached by moving down, and each is drawn at its turn
+        for i in 0..TOPICS.len() {
+            assert_eq!(tour.sel, i);
+            let screen = drawn(&tour, 100, 24, 60_000);
+            assert!(screen.contains(TOPICS[i].name), "{}: {screen}", TOPICS[i].name);
+            press(&mut tour, KeyCode::Down);
+        }
+        for (w, h) in [(100, 9), (100, 8), (100, 7), (76, 10), (60, 20), (40, 12), (30, 8), (24, 8), (20, 5), (4, 1), (1, 1)] {
+            drawn(&tour, w, h, 500);
+        }
+        // narrow: the line about the choice is under the list
+        tour.sel = 1;
+        assert!(drawn(&tour, 60, 24, 60_000).contains(&TOPICS[1].about[..20]));
+    }
+
+    #[test]
+    fn the_menu_opens_a_topic_and_comes_back() {
+        let mut tour = Tour::new(Vec::new(), "");
         assert_eq!(press(&mut tour, KeyCode::Enter), None);
+        assert_eq!(tour.topic, Some(0));
+        // → goes on through the pages, and after the last one comes the menu
+        for _ in 0..INTRO.len() {
+            assert_eq!(tour.topic, Some(0));
+            press(&mut tour, KeyCode::Right);
+        }
+        assert_eq!(tour.topic, None);
+        // Esc in a topic is the menu; in the menu it is leaving
+        press(&mut tour, KeyCode::Enter);
+        assert_eq!(press(&mut tour, KeyCode::Esc), None);
+        assert_eq!(tour.topic, None);
+        assert_eq!(press(&mut tour, KeyCode::Esc), Some(None));
+        // q leaves from anywhere
+        press(&mut tour, KeyCode::Enter);
+        assert_eq!(press(&mut tour, KeyCode::Char('q')), Some(None));
+    }
+
+    #[test]
+    fn an_example_goes_to_the_line() {
+        let mut tour = Tour::new(Vec::new(), "");
+        press(&mut tour, KeyCode::Enter);
+        press(&mut tour, KeyCode::Right);
         assert_eq!(tour.page, 1);
         assert_eq!(press(&mut tour, KeyCode::Enter), Some(Some("git status")));
         assert_eq!(press(&mut tour, KeyCode::Left), None);
         assert_eq!(tour.page, 0);
-        press(&mut tour, KeyCode::End);
-        assert_eq!(press(&mut tour, KeyCode::Right), Some(None));
-        assert_eq!(press(&mut tour, KeyCode::Char('q')), Some(None));
+        // back from the first page is the menu
+        assert_eq!(press(&mut tour, KeyCode::Left), None);
+        assert_eq!(tour.topic, None);
+    }
+
+    #[test]
+    fn typing_narrows_the_menu_and_asking_opens_a_topic() {
+        let mut tour = Tour::new(Vec::new(), "");
+        press(&mut tour, KeyCode::Char('/'));
+        for c in "json".chars() {
+            press(&mut tour, KeyCode::Char(c));
+        }
+        assert_eq!(tour.visible().iter().map(|&i| TOPICS[i].name).collect::<Vec<_>>(), ["JSON as a tree"]);
+        assert!(drawn(&tour, 100, 30, 60_000).contains("JSON as a tree"));
+        // one left: Enter opens it
+        press(&mut tour, KeyCode::Enter);
+        assert_eq!(tour.topic.map(|t| TOPICS[t].name), Some("JSON as a tree"));
+
+        // nothing fits: the menu says so, and nothing breaks
+        let mut none = Tour::new(Vec::new(), "zzzz");
+        assert!(none.visible().is_empty() && none.topic.is_none());
+        assert!(drawn(&none, 100, 30, 60_000).contains("nothing matches"));
+        press(&mut none, KeyCode::Enter);
+        assert_eq!(none.topic, None);
+
+        // by name, exactly, or by a piece that only one has
+        assert_eq!(Tour::new(Vec::new(), "tables").topic.map(|t| TOPICS[t].name), Some("Tables"));
+        assert_eq!(Tour::new(Vec::new(), "Introduction").topic, Some(0));
+        // several fit: the menu shows them
+        let some = Tour::new(Vec::new(), "output");
+        assert!(some.topic.is_none() && some.visible().len() > 1);
+    }
+
+    #[test]
+    fn the_names_are_unique_and_the_groups_are_together() {
+        let mut names: Vec<&str> = TOPICS.iter().map(|t| t.name).collect();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), TOPICS.len());
+        let mut seen: Vec<&str> = Vec::new();
+        for t in TOPICS {
+            if seen.last() != Some(&t.group) {
+                assert!(!seen.contains(&t.group), "{} is in two places", t.group);
+                seen.push(t.group);
+            }
+        }
     }
 }

@@ -537,7 +537,7 @@ fn hostname() -> String {
     String::new()
 }
 
-fn strftime(fmt: &str) -> String {
+pub fn strftime(fmt: &str) -> String {
     let Ok(cfmt) = std::ffi::CString::new(fmt) else { return String::new() };
     unsafe {
         let now = libc::time(std::ptr::null_mut());

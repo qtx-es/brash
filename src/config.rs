@@ -208,6 +208,9 @@ pub struct Config {
     pub progress: bool,
     /// `[style] mark_copyable` (default 1): what a click copies (addresses, paths...) has a color.
     pub mark_copyable: bool,
+    /// How things look beyond the colors: `border`, `gradient`, `icons`, `zebra`, `log_colors`,
+    /// `block_bar`, `block_time` and `fade` of `[style]` (see `look`).
+    pub look: crate::look::Look,
     /// `[style] run_summary` (default 1): next to the result of a command, how many lines it printed
     /// and how many were warnings and errors.
     pub run_summary: bool,
@@ -224,6 +227,9 @@ pub struct Config {
     /// `[system] fast_output` (default 1): when a command prints many screens at once (a build, `cat` of
     /// a big file), only the end is painted; all of it stays in the history to scroll to.
     pub fast_output: bool,
+    /// `[style] minimap` (default 1): scrolled back in a long output, marks at the right edge where its
+    /// errors and warnings are; a click goes to one.
+    pub minimap: bool,
     /// `[style] link_menu` (default 1): a right click on a path, an address, an IP or a commit of the
     /// output shows what can be done with it.
     pub link_menu: bool,
@@ -354,12 +360,14 @@ impl Default for Config {
             suggest: true,
             progress: true,
             mark_copyable: true,
+            look: crate::look::Look::default(),
             run_summary: true,
             animations: true,
             ask_bar: true,
             history_live: true,
             project_file: true,
             fast_output: true,
+            minimap: true,
             link_menu: true,
             chooser_preview: true,
             danger_confirm: true,
@@ -816,7 +824,7 @@ pub fn parse_full(text: &str) -> (Config, Vec<String>) {
                         cfg.startup_cmd = Some(value.trim().to_string());
                     }
                 }
-                "banner" | "show_banner" | "mode" | "cycle" | "shift_tab_mode" | "command_preview" | "history_panel" | "highlight" | "suggest" | "progress" | "choosers" | "choosers_skip" | "paste_check" | "fast_output" | "link_menu" | "chooser_preview" | "history_live" | "project_file" | "danger_confirm" | "mark_copyable" | "run_summary" | "animations" | "ask_bar" | "completion_accept" | "completion_anywhere" | "completion_from" | "tmux_title" | "tmux_mark" | "theme" | "logo_fx" | "logo_fx_ms" | "bottom_margin" | "command_history" => {
+                "banner" | "show_banner" | "mode" | "cycle" | "shift_tab_mode" | "command_preview" | "history_panel" | "highlight" | "suggest" | "progress" | "choosers" | "choosers_skip" | "paste_check" | "minimap" | "border" | "gradient" | "icons" | "zebra" | "log_colors" | "block_bar" | "block_time" | "fade" | "fast_output" | "link_menu" | "chooser_preview" | "history_live" | "project_file" | "danger_confirm" | "mark_copyable" | "run_summary" | "animations" | "ask_bar" | "completion_accept" | "completion_anywhere" | "completion_from" | "tmux_title" | "tmux_mark" | "theme" | "logo_fx" | "logo_fx_ms" | "bottom_margin" | "command_history" => {
                     warn(format!("\"{}\" belongs in [style], not in [system]", key))
                 }
                 _ => warn(format!("unknown key \"{}\" in [system] (the keys are shell, fixed_bar, select_hint, auto_upgrade, update_notice, selection, scrollback_lines, history_file, history_size, persistent_shell, hide_secrets, notify, notify_after, notify_when, notify_command, editor and cmd)", key)),
@@ -846,6 +854,41 @@ pub fn parse_full(text: &str) -> (Config, Vec<String>) {
                 Some(b) => cfg.mark_copyable = b,
                 None => warn(format!("mark_copyable must be 0 or 1, not \"{}\"", value)),
             },
+            "border" => match crate::look::parse_border(&value) {
+                Some(b) => cfg.look.border = b,
+                None => warn(format!("border must be plain, rounded, double or thick, not \"{}\"", value)),
+            },
+            "gradient" => match value.trim() {
+                "" | "0" | "none" | "off" => cfg.look.gradient = None,
+                v => match crate::look::parse_gradient(v) {
+                    Some(g) => cfg.look.gradient = Some(g),
+                    None => warn(format!("gradient is two colors apart by a comma, like \"#ff5f87, #5f87ff\", not \"{}\"", value)),
+                },
+            },
+            "icons" => match crate::look::parse_icons(&value) {
+                Some(i) => cfg.look.icons = i,
+                None => warn(format!("icons must be none, nerd or emoji, not \"{}\"", value)),
+            },
+            "zebra" => match crate::look::parse_zebra(&value) {
+                Some(z) => cfg.look.zebra = z,
+                None => warn(format!("zebra must be dark, light or 0, not \"{}\"", value)),
+            },
+            "log_colors" => match parse_bool_opt(&value) {
+                Some(b) => cfg.look.log_colors = b,
+                None => warn(format!("log_colors must be 0 or 1, not \"{}\"", value)),
+            },
+            "block_bar" => match parse_bool_opt(&value) {
+                Some(b) => cfg.look.block_bar = b,
+                None => warn(format!("block_bar must be 0 or 1, not \"{}\"", value)),
+            },
+            "block_time" => match parse_bool_opt(&value) {
+                Some(b) => cfg.look.block_time = b,
+                None => warn(format!("block_time must be 0 or 1, not \"{}\"", value)),
+            },
+            "fade" => match parse_bool_opt(&value) {
+                Some(b) => cfg.look.fade = b,
+                None => warn(format!("fade must be 0 or 1, not \"{}\"", value)),
+            },
             "run_summary" => match parse_bool_opt(&value) {
                 Some(b) => cfg.run_summary = b,
                 None => warn(format!("run_summary must be 0 or 1, not \"{}\"", value)),
@@ -861,6 +904,10 @@ pub fn parse_full(text: &str) -> (Config, Vec<String>) {
             "fast_output" => match parse_bool_opt(&value) {
                 Some(b) => cfg.fast_output = b,
                 None => warn(format!("fast_output must be 0 or 1, not \"{}\"", value)),
+            },
+            "minimap" => match parse_bool_opt(&value) {
+                Some(b) => cfg.minimap = b,
+                None => warn(format!("minimap must be 0 or 1, not \"{}\"", value)),
             },
             "link_menu" => match parse_bool_opt(&value) {
                 Some(b) => cfg.link_menu = b,

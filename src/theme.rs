@@ -147,7 +147,7 @@ fn spec_to_string(s: Spec) -> String {
 }
 
 /// Approximate RGB of a spec (used to derive the logo's shades).
-fn spec_rgb(s: Spec) -> u32 {
+pub(crate) fn spec_rgb(s: Spec) -> u32 {
     match s {
         Spec::Rgb(h) => h,
         Spec::Ansi(c) => ANSI_NAMES.iter().find(|(_, k, _)| *k == c).map_or(0x808080, |(_, _, rgb)| *rgb),

@@ -231,6 +231,8 @@ pub struct App {
     pub table: Option<crate::table::Table>,
     /// `brash-tour` was asked for: the main loop shows it
     pub tour: bool,
+    /// what it was asked for: a topic, or words to narrow the menu
+    pub tour_ask: String,
     /// text to put in the clipboard, and what to call it (the main loop does it)
     pub clipboard: Option<(&'static str, String)>,
     /// JSON to show (the main loop does it)
@@ -272,6 +274,12 @@ pub struct App {
     pub(crate) danger_asked: Option<String>,
     /// lines of a fast output that were kept in the history without being painted
     pub(crate) held_lines: usize,
+    /// the variables brash started with, to know what was exported since (`brash-session`)
+    pub(crate) env_at_start: Vec<(String, String)>,
+    /// until when the bar's lines are lit: a long command just ended
+    flash_until: Option<Instant>,
+    /// the next line of output is one of the striped ones (`zebra`)
+    stripe: bool,
     /// the history file as it was when last read or written, and when it was last looked at
     history_stamp: Option<(std::time::SystemTime, u64)>,
     history_looked: Instant,
@@ -431,6 +439,7 @@ impl App {
         crate::editor::configure(cfg.editor.as_deref());
         crate::segments::init(&cfg.segments, cfg.segment_ttl, &cfg.segment_copy);
         crate::segments::set_danger(&cfg.segment_danger);
+        crate::look::set(cfg.look);
         crate::executor::warm_aliases();
         if cfg.auto_upgrade && crate::upgrade::self_updates() {
             crate::upgrade::start_auto();
@@ -542,6 +551,7 @@ impl App {
             edit: None,
             table: None,
             tour: false,
+            tour_ask: String::new(),
             clipboard: None,
             json: None,
             pin: None,
@@ -564,6 +574,9 @@ impl App {
             paste_warned: false,
             danger_asked: None,
             held_lines: 0,
+            env_at_start: std::env::vars().collect(),
+            flash_until: None,
+            stripe: false,
             history_stamp: None,
             history_looked: Instant::now(),
             project_in_use: None,
@@ -706,6 +719,16 @@ impl App {
     /// A message on the row under the bar for a few seconds.
     pub fn show_toast(&mut self, text: impl Into<String>) {
         self.toast = Some((text.into(), Instant::now() + std::time::Duration::from_secs(4)));
+    }
+
+    /// The lines of the bar are lit (a long command just ended).
+    pub fn flash_active(&self) -> bool {
+        self.flash_until.is_some_and(|t| Instant::now() < t)
+    }
+
+    /// The message is in its last moments: it fades.
+    pub fn toast_fading(&self) -> bool {
+        crate::look::get().fade && self.config.animations && matches!(&self.toast, Some((_, until)) if until.saturating_duration_since(Instant::now()) < std::time::Duration::from_millis(900))
     }
 
     /// The message, while it lasts.
@@ -1038,7 +1061,13 @@ impl App {
         for out in self.running_line_buffer.process(before) {
             match out {
                 Output::Line(l) => {
-                    self.scrollback.push(ansi_line(&l));
+                    let mut line = crate::look::color_level(ansi_line(&l));
+                    // every other line of a command has a faint background (`zebra`)
+                    if let Some(bg) = crate::look::get().zebra.filter(|_| self.stripe) {
+                        line.style = line.style.bg(bg);
+                    }
+                    self.stripe = !self.stripe;
+                    self.scrollback.push(line);
                     ended += 1;
                 }
                 Output::Rewrite { back, line } => {
@@ -1109,6 +1138,10 @@ impl App {
             return;
         }
         let duration_ms = self.running_start.elapsed().as_millis();
+        // a command that took a while: the lines of the bar light up for a moment, to see it ended
+        if self.config.animations && crate::look::get().fade && duration_ms >= 10_000 {
+            self.flash_until = Some(Instant::now() + std::time::Duration::from_millis(900));
+        }
         let ended = LastRun { code: exit_code as i32, ms: duration_ms };
         let ctx = PromptCtx {
             cwd: &self.running_cwd,
@@ -1712,6 +1745,7 @@ impl App {
         self.scrollback.extend(head);
         self.running_body = self.next_line();
         self.held_lines = 0;
+        self.stripe = false;
         self.running_start = Instant::now();
         self.usual = if self.config.progress {
             let runs: Vec<_> = self.history_store().meta().load().iter().filter_map(|l| crate::recall::Run::parse(l)).collect();
