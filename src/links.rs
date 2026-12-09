@@ -60,7 +60,8 @@ pub fn read(word: &str, cwd: &str) -> Option<Link> {
     let word = word.trim_start_matches(around).trim_end_matches(|c| around(c) || c == '.' || c == ':');
     if let Some(i) = word.find("://") {
         // back to the start of the scheme (`see=https://...`)
-        let start = word[..i].rfind(|c: char| !c.is_ascii_alphanumeric() && !"+-.".contains(c)).map_or(0, |k| k + 1);
+        // (after the character before it, whatever its size in bytes)
+        let start = word[..i].char_indices().rev().find(|(_, c)| !c.is_ascii_alphanumeric() && !"+-.".contains(*c)).map_or(0, |(k, c)| k + c.len_utf8());
         return (start < i && word.len() > i + 3).then(|| Link::Url(word[start..].to_string()));
     }
     let (name, line, column) = split_position(word);
@@ -304,5 +305,33 @@ mod tests {
         assert_eq!(fg(19), Color::Reset);
         assert_eq!(fg(23), Color::Green);
         assert_eq!(fg(30), Color::Red);
+    }
+
+    #[test]
+    fn strange_text_does_not_break_it() {
+        use ratatui::{buffer::Buffer, layout::Rect, style::Color};
+        // a character of several bytes right before the `://`
+        assert_eq!(read("é://abc", "/"), None);
+        assert_eq!(copyable("\u{fffd}\u{fffd}://x.y", "/"), None);
+        assert_eq!(read("日本https://x.y/z", "/"), Some(Link::Url("https://x.y/z".to_string())));
+        // whatever the output has, coloring it does not panic
+        let mut seed = 0x2545_f491_4f6c_dd1du64;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        let alphabet: Vec<char> = "ab1:/.@-_ é\u{fffd}日://%~[(,xyzABC09".chars().collect();
+        for _ in 0..300 {
+            let mut buf = Buffer::empty(Rect::new(0, 0, 60, 1));
+            let text: String = (0..80).map(|_| alphabet[(next() % alphabet.len() as u64) as usize]).collect();
+            buf.set_string(0, 0, &text, ratatui::style::Style::default());
+            mark(&mut buf, 0, "/", Color::Cyan);
+            let _ = copyable(&text, "/");
+            for word in text.split(' ') {
+                let _ = read(word, "/");
+            }
+        }
     }
 }

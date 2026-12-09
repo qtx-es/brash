@@ -1835,9 +1835,13 @@ fn run_loop(
             // while the output is scrolled back, what is new waits (the screen would jump)
             let scrolled = app.scroll_off > 0 || app.blocks.selected.is_some() || app.find.is_some();
             let had_output = !scrolled && (!app.scrollback.is_empty() || app.rewritten > 0 || app.pending_clear);
-            if !scrolled {
-                flush_scrollback(terminal, app, &mut fill_row)?;
+            // the new lines and the bar reach the screen as one: the terminal shows both together
+            // (not when the logo plays, which takes its time)
+            let together = had_output && !app.pending_clear && !app.startup_clear;
+            if together {
+                execute!(io::stdout(), crossterm::terminal::BeginSynchronizedUpdate)?;
             }
+            let flushed = if scrolled { Ok(()) } else { flush_scrollback(terminal, app, &mut fill_row) };
             // `[system] cmd`: once, right after the logo has been printed
             if let Some(cmd) = app.startup_cmd.take() {
                 app.run_startup_command(cmd);
@@ -1848,10 +1852,14 @@ fn run_loop(
             // which breaks scrolling the scrollback with the mouse wheel.
             app.update_preview();
             let sig = view_signature(app);
+            // (the bar is drawn again with new output too: it shows things the signature does not,
+            // like the jobs; the terminal is only sent what changed)
             if had_output || last_sig != Some(sig) {
                 // one synchronized update: the terminal shows the whole frame at once
                 // (terminals that do not know the sequences ignore it)
-                execute!(io::stdout(), crossterm::terminal::BeginSynchronizedUpdate)?;
+                if !together {
+                    execute!(io::stdout(), crossterm::terminal::BeginSynchronizedUpdate)?;
+                }
                 let drawn = terminal.draw(|f| ui::render(f, app)).map(|_| ());
                 // Park the (hidden) real cursor on the input row so a resize can find the viewport.
                 let area = terminal.get_frame().area();
@@ -1861,6 +1869,7 @@ fn run_loop(
                 parked?;
                 last_sig = Some(sig);
             }
+            flushed?;
         } else {
             last_sig = None; // force a redraw once the program is done
         }

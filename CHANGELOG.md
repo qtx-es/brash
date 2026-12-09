@@ -3,6 +3,12 @@
 `brash-update` prints the entries of the versions after yours before it offers to update.
 The headings are the version numbers (`## 0.1.5`); keep them that way.
 
+## 0.1.28
+- Fixed a crash with output that is not text (`cat /dev/urandom`): coloring what a click copies cut a word in the
+  middle of a character. A test now sends random bytes through brash.
+- The output no longer makes the bar flicker: new lines scroll only the rows above the bar (scrolling regions),
+  and they reach the terminal together with the bar's drawing.
+
 ## 0.1.27
 - What a click copies is shown in the theme's `path` color (`mark_copyable = 0` turns it off).
 - A click on a web address, a path, an e-mail, an IP address, a UUID or a hash in the output copies it, and says so.

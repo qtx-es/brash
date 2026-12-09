@@ -128,7 +128,7 @@ impl Session {
         loop {
             {
                 let out = self.out.lock().unwrap();
-                if needles.iter().any(|n| find(&out, n.as_bytes()).is_some()) {
+                if needles.iter().any(|n| seen(&out, n)) {
                     return true;
                 }
             }
@@ -182,6 +182,20 @@ impl Drop for Session {
         let _ = self.child.kill();
         let _ = std::fs::remove_dir_all(&self.home);
     }
+}
+
+/// Is `needle` in what was printed? The spaces of a line may not be written (the terminal is told
+/// where the next word goes instead): between words, a space or any escape sequence counts.
+fn seen(out: &[u8], needle: &str) -> bool {
+    if find(out, needle.as_bytes()).is_some() {
+        return true;
+    }
+    if !needle.contains(' ') {
+        return false;
+    }
+    let words: Vec<String> = needle.split(' ').map(regex::escape).collect();
+    let gap = r"(?:[ ]|\x1b\[[0-9;:?]*[A-Za-z])+";
+    regex::bytes::Regex::new(&words.join(gap)).is_ok_and(|re| re.is_match(out))
 }
 
 fn wait_ready(s: &Session) {
@@ -1909,4 +1923,15 @@ fn the_arrow_alone_can_go_by_prefix() {
     s.send(b"echo zq\x1b[A\x1b[A\r");
     assert!(s.wait_for("zq-1-2", Duration::from_secs(10)), "{:?}", s.text());
     assert!(!s.text().contains("other-2"), "{:?}", s.text());
+}
+
+#[test]
+fn random_bytes_do_not_break_it() {
+    let s = Session::start("noise", "command_preview = 0\nhighlight = 0\n", &[], &[]);
+    wait_ready(&s);
+    std::thread::sleep(Duration::from_millis(500));
+    s.clear();
+    s.send(b"head -c 1500000 /dev/urandom; echo FIN-$((6*7))\r");
+    assert!(s.wait_for("FIN-42", Duration::from_secs(60)), "{:?}", &s.text()[s.text().len().saturating_sub(600)..]);
+    assert!(!s.text().contains("internal error"), "it panicked");
 }

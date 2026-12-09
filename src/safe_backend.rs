@@ -53,6 +53,13 @@ impl<B: Backend> Backend for SafeBackend<B> {
     fn append_lines(&mut self, n: u16) -> io::Result<()> {
         self.0.append_lines(n)
     }
+    // (the output scrolls only the rows above the bar: the bar is not moved nor drawn again)
+    fn scroll_region_up(&mut self, region: std::ops::Range<u16>, amount: u16) -> io::Result<()> {
+        self.0.scroll_region_up(region, amount)
+    }
+    fn scroll_region_down(&mut self, region: std::ops::Range<u16>, amount: u16) -> io::Result<()> {
+        self.0.scroll_region_down(region, amount)
+    }
     fn hide_cursor(&mut self) -> io::Result<()> {
         self.0.hide_cursor()
     }
