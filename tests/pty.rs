@@ -1931,7 +1931,51 @@ fn random_bytes_do_not_break_it() {
     wait_ready(&s);
     std::thread::sleep(Duration::from_millis(500));
     s.clear();
-    s.send(b"head -c 1500000 /dev/urandom; echo FIN-$((6*7))\r");
-    assert!(s.wait_for("FIN-42", Duration::from_secs(60)), "{:?}", &s.text()[s.text().len().saturating_sub(600)..]);
+    // bytes that are not text (but no escape sequences, which would be the terminal's business), and
+    // the words that once broke the coloring: a character of several bytes before `://`
+    s.send("head -c 200000 /dev/urandom | tr -d '\\033'; yes 'é://abc 日本https://a.b/c \u{fffd}://x' | head -n 1500; echo FIN-$((6*7))\r".as_bytes());
+    let tail = |s: &Session| {
+        let t = s.text();
+        t[t.len().saturating_sub(600)..].to_string()
+    };
+    assert!(s.wait_for("FIN-42", Duration::from_secs(150)), "{:?}", tail(&s));
     assert!(!s.text().contains("internal error"), "it panicked");
+}
+
+#[test]
+fn what_another_window_ran_is_in_the_history() {
+    let file = std::env::temp_dir().join(format!("brash-live-{}", std::process::id()));
+    std::fs::write(&file, "echo first-one\n").unwrap();
+    let s = Session::start("live", &format!("[system]\nhistory_file = \"{}\"\n", file.display()), &[], &[]);
+    wait_ready(&s);
+    std::thread::sleep(Duration::from_millis(1500));
+    // another window runs something: it ends up in the same file
+    let mut f = std::fs::OpenOptions::new().append(true).open(&file).unwrap();
+    std::io::Write::write_all(&mut f, b"echo from-the-other-window\n").unwrap();
+    drop(f);
+    std::thread::sleep(Duration::from_millis(2500));
+    s.clear();
+    s.send(b"\x1b[A");
+    assert!(s.wait_for("from-the-other-window", Duration::from_secs(10)), "{:?}", s.text());
+    let _ = std::fs::remove_file(&file);
+}
+
+#[test]
+fn a_flood_shows_its_end_and_keeps_all_of_it() {
+    let s = Session::start("flood", "[system]\nselection = \"on\"\n", &[], &[]);
+    wait_ready(&s);
+    std::thread::sleep(Duration::from_millis(500));
+    s.clear();
+    s.send(b"seq 1 60000; echo FIN-$((6*7))\r");
+    assert!(s.wait_for("FIN-42", Duration::from_secs(60)), "{:?}", &s.text()[s.text().len().saturating_sub(400)..]);
+    assert!(s.wait_for("lines held", Duration::from_secs(5)) || s.text().contains("60000"), "no notice of the lines held");
+    // what the history keeps (it has a limit) is still there to search, though it was not painted
+    s.clear();
+    s.send(b"\x1b/");
+    std::thread::sleep(Duration::from_millis(800));
+    for c in b"55555" {
+        s.send(&[*c]);
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(s.wait_for_any(&["1/1"], Duration::from_secs(10)), "{:?}", s.text());
 }

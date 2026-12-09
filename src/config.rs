@@ -208,9 +208,31 @@ pub struct Config {
     pub progress: bool,
     /// `[style] mark_copyable` (default 1): what a click copies (addresses, paths...) has a color.
     pub mark_copyable: bool,
+    /// `[style] run_summary` (default 1): next to the result of a command, how many lines it printed
+    /// and how many were warnings and errors.
+    pub run_summary: bool,
+    /// `[style] animations` (default 1): the logo comes in with an effect and the spinner turns.
+    /// With 0 neither moves (for accessibility, or a slow connection).
+    pub animations: bool,
     /// `[style] ask_bar` (default 1): a question that a running command asks (`[y/N]`, a password)
     /// is shown on the bar, highlighted, with what can be answered.
     pub ask_bar: bool,
+    /// `[system] history_live` (default 1): what another window of brash ran is in `↑` and `Ctrl+R` here too.
+    pub history_live: bool,
+    /// `[system] project_file` (default 1): a `.brash` in the directory (or above) is offered, and loaded once trusted.
+    pub project_file: bool,
+    /// `[system] fast_output` (default 1): when a command prints many screens at once (a build, `cat` of
+    /// a big file), only the end is painted; all of it stays in the history to scroll to.
+    pub fast_output: bool,
+    /// `[style] link_menu` (default 1): a right click on a path, an address, an IP or a commit of the
+    /// output shows what can be done with it.
+    pub link_menu: bool,
+    /// `[style] chooser_preview` (default 1): in the list of `Tab`, a few lines of the one chosen
+    /// (the log of a branch or a container, what a process is, the top of a script).
+    pub chooser_preview: bool,
+    /// `[style] danger_confirm` (default 1): in a context shown in red (`prod`), a command that changes
+    /// something asks for `Enter` twice.
+    pub danger_confirm: bool,
     /// `[style] paste_check` (default 1): what you paste is read for what is dangerous in it.
     pub paste_check: bool,
     /// `[keys]`: the keys of brash's own actions.
@@ -283,6 +305,9 @@ pub struct Config {
     pub segment_ttl: Option<u64>,
     /// `copy` in `[segments]`: the segments whose output a click copies.
     pub segment_copy: Vec<String>,
+    /// `danger` in `[segments]`: words that, in the output of a segment, show it in red
+    /// (default prod, production, live). Empty: never.
+    pub segment_danger: Vec<String>,
     /// Entrance effect of the logo (`brash` prints the effect names with a bad value).
     pub logo_fx: Option<String>,
     /// How long the effect takes, in milliseconds.
@@ -329,7 +354,15 @@ impl Default for Config {
             suggest: true,
             progress: true,
             mark_copyable: true,
+            run_summary: true,
+            animations: true,
             ask_bar: true,
+            history_live: true,
+            project_file: true,
+            fast_output: true,
+            link_menu: true,
+            chooser_preview: true,
+            danger_confirm: true,
             paste_check: true,
             keymap: Default::default(),
             notify: crate::notify::How::Bell,
@@ -362,6 +395,7 @@ impl Default for Config {
             segments: Vec::new(),
             segment_ttl: None,
             segment_copy: Vec::new(),
+            segment_danger: ["prod", "production", "live"].map(String::from).to_vec(),
             logo_fx: None,
             logo_fx_ms: None,
             bottom_margin: 0,
@@ -674,6 +708,8 @@ pub fn parse_full(text: &str) -> (Config, Vec<String>) {
                     }
                     Err(_) => warn(format!("ttl must be a number of seconds, not \"{}\"", value)),
                 }
+            } else if key == "danger" {
+                cfg.segment_danger = value.split(|c: char| c == ',' || c.is_whitespace()).filter(|n| !n.is_empty()).map(|n| n.to_lowercase()).collect();
             } else if key == "copy" {
                 cfg.segment_copy = value.split(|c: char| c == ',' || c.is_whitespace()).filter(|n| !n.is_empty()).map(String::from).collect();
             } else if key.is_empty() || !key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
@@ -780,7 +816,7 @@ pub fn parse_full(text: &str) -> (Config, Vec<String>) {
                         cfg.startup_cmd = Some(value.trim().to_string());
                     }
                 }
-                "banner" | "show_banner" | "mode" | "cycle" | "shift_tab_mode" | "command_preview" | "history_panel" | "highlight" | "suggest" | "progress" | "choosers" | "choosers_skip" | "paste_check" | "mark_copyable" | "ask_bar" | "completion_accept" | "completion_anywhere" | "completion_from" | "tmux_title" | "tmux_mark" | "theme" | "logo_fx" | "logo_fx_ms" | "bottom_margin" | "command_history" => {
+                "banner" | "show_banner" | "mode" | "cycle" | "shift_tab_mode" | "command_preview" | "history_panel" | "highlight" | "suggest" | "progress" | "choosers" | "choosers_skip" | "paste_check" | "fast_output" | "link_menu" | "chooser_preview" | "history_live" | "project_file" | "danger_confirm" | "mark_copyable" | "run_summary" | "animations" | "ask_bar" | "completion_accept" | "completion_anywhere" | "completion_from" | "tmux_title" | "tmux_mark" | "theme" | "logo_fx" | "logo_fx_ms" | "bottom_margin" | "command_history" => {
                     warn(format!("\"{}\" belongs in [style], not in [system]", key))
                 }
                 _ => warn(format!("unknown key \"{}\" in [system] (the keys are shell, fixed_bar, select_hint, auto_upgrade, update_notice, selection, scrollback_lines, history_file, history_size, persistent_shell, hide_secrets, notify, notify_after, notify_when, notify_command, editor and cmd)", key)),
@@ -810,9 +846,41 @@ pub fn parse_full(text: &str) -> (Config, Vec<String>) {
                 Some(b) => cfg.mark_copyable = b,
                 None => warn(format!("mark_copyable must be 0 or 1, not \"{}\"", value)),
             },
+            "run_summary" => match parse_bool_opt(&value) {
+                Some(b) => cfg.run_summary = b,
+                None => warn(format!("run_summary must be 0 or 1, not \"{}\"", value)),
+            },
+            "animations" => match parse_bool_opt(&value) {
+                Some(b) => cfg.animations = b,
+                None => warn(format!("animations must be 0 or 1, not \"{}\"", value)),
+            },
             "ask_bar" => match parse_bool_opt(&value) {
                 Some(b) => cfg.ask_bar = b,
                 None => warn(format!("ask_bar must be 0 or 1, not \"{}\"", value)),
+            },
+            "fast_output" => match parse_bool_opt(&value) {
+                Some(b) => cfg.fast_output = b,
+                None => warn(format!("fast_output must be 0 or 1, not \"{}\"", value)),
+            },
+            "link_menu" => match parse_bool_opt(&value) {
+                Some(b) => cfg.link_menu = b,
+                None => warn(format!("link_menu must be 0 or 1, not \"{}\"", value)),
+            },
+            "chooser_preview" => match parse_bool_opt(&value) {
+                Some(b) => cfg.chooser_preview = b,
+                None => warn(format!("chooser_preview must be 0 or 1, not \"{}\"", value)),
+            },
+            "history_live" => match parse_bool_opt(&value) {
+                Some(b) => cfg.history_live = b,
+                None => warn(format!("history_live must be 0 or 1, not \"{}\"", value)),
+            },
+            "project_file" => match parse_bool_opt(&value) {
+                Some(b) => cfg.project_file = b,
+                None => warn(format!("project_file must be 0 or 1, not \"{}\"", value)),
+            },
+            "danger_confirm" => match parse_bool_opt(&value) {
+                Some(b) => cfg.danger_confirm = b,
+                None => warn(format!("danger_confirm must be 0 or 1, not \"{}\"", value)),
             },
             "paste_check" => match parse_bool_opt(&value) {
                 Some(b) => cfg.paste_check = b,

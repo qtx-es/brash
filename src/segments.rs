@@ -38,9 +38,43 @@ struct Registry {
     ttl: Duration,
     /// the segments whose output a click copies (`copy` in `[segments]`)
     copy: Vec<String>,
+    /// words that make a value dangerous (`danger` in `[segments]`)
+    danger: Vec<String>,
+    /// the names that come from a `.brash`
+    project: Vec<String>,
 }
 
-static REGISTRY: Mutex<Registry> = Mutex::new(Registry { entries: Vec::new(), ttl: Duration::from_secs(DEFAULT_TTL), copy: Vec::new() });
+static REGISTRY: Mutex<Registry> = Mutex::new(Registry { entries: Vec::new(), ttl: Duration::from_secs(DEFAULT_TTL), copy: Vec::new(), danger: Vec::new(), project: Vec::new() });
+
+/// The segments of the project you are in (`.brash`, once trusted): they replace the ones of the last one.
+pub fn set_project(defs: &[(String, String)]) {
+    let mut r = REGISTRY.lock().unwrap_or_else(|e| e.into_inner());
+    let old = std::mem::take(&mut r.project);
+    r.entries.retain(|e| !old.contains(&e.name));
+    for (n, c) in defs {
+        r.entries.retain(|e| &e.name != n);
+        r.entries.push(Entry { name: n.clone(), command: c.clone(), value: String::new(), cwd: String::new(), at: None, fetching: false });
+    }
+    r.project = defs.iter().map(|(n, _)| n.clone()).collect();
+}
+
+/// The words (lowercase) that make a value dangerous: a context called `prod` shows in red.
+pub fn set_danger(words: &[String]) {
+    REGISTRY.lock().unwrap_or_else(|e| e.into_inner()).danger = words.to_vec();
+}
+
+/// Is a segment in the prompts showing a dangerous value (a `prod` context) right now?
+pub fn any_danger() -> bool {
+    let values: Vec<String> = REGISTRY.lock().unwrap_or_else(|e| e.into_inner()).entries.iter().map(|e| e.value.clone()).collect();
+    values.iter().any(|v| is_danger(v))
+}
+
+/// Does `value` hold one of the words, as a word of its own (`prod-eu`, `eks/production`; not `reproduce`)?
+pub fn is_danger(value: &str) -> bool {
+    let r = REGISTRY.lock().unwrap_or_else(|e| e.into_inner());
+    let lower = value.to_lowercase();
+    lower.split(|c: char| !c.is_alphanumeric()).any(|w| r.danger.iter().any(|d| d == w))
+}
 
 /// Does a click on the output of segment `name` copy it? Only if `copy` in `[segments]` names it.
 pub fn copyable(name: &str) -> bool {

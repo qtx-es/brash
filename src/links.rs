@@ -62,7 +62,18 @@ pub fn read(word: &str, cwd: &str) -> Option<Link> {
         // back to the start of the scheme (`see=https://...`)
         // (after the character before it, whatever its size in bytes)
         let start = word[..i].char_indices().rev().find(|(_, c)| !c.is_ascii_alphanumeric() && !"+-.".contains(*c)).map_or(0, |(k, c)| k + c.len_utf8());
-        return (start < i && word.len() > i + 3).then(|| Link::Url(word[start..].to_string()));
+        // a real address: a scheme of letters, then a host of letters, digits, dots and dashes
+        let scheme = &word[start..i];
+        let url: String = word[start..].chars().take_while(|c| c.is_ascii_graphic()).collect();
+        let rest = url.get(i - start + 3..).unwrap_or("");
+        let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+        let host = host.rsplit('@').next().unwrap_or(host);
+        let host = host.split(':').next().unwrap_or(host);
+        let ok = scheme.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
+            && scheme.chars().all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c))
+            && host.chars().next().is_some_and(|c| c.is_ascii_alphanumeric() || c == '[')
+            && host.chars().all(|c| c.is_ascii_alphanumeric() || "-._[]:".contains(c));
+        return (ok && url.len() == word.len() - start).then_some(Link::Url(url));
     }
     let (name, line, column) = split_position(word);
     let find = |name: &str| {
@@ -105,7 +116,15 @@ pub fn copyable(word: &str, cwd: &str) -> Option<String> {
         let host = word.split_once(':').map_or(word, |(h, _)| h);
         host.split('.').count() == 4 && host.split('.').all(|p| p.parse::<u8>().is_ok())
     };
-    let is_mail = word.split_once('@').is_some_and(|(user, host)| !user.is_empty() && host.contains('.') && !host.starts_with('.') && !host.ends_with('.') && !host.contains('@'));
+    let is_mail = word.split_once('@').is_some_and(|(user, host)| {
+        let tld = host.rsplit('.').next().unwrap_or("");
+        !user.is_empty()
+            && user.chars().all(|c| c.is_ascii_alphanumeric() || "._%+-".contains(c))
+            && host.split('.').count() >= 2
+            && host.split('.').all(|l| !l.is_empty() && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
+            && tld.len() >= 2
+            && tld.chars().all(|c| c.is_ascii_alphabetic())
+    });
     (is_uuid || is_hash || is_ip || is_mail).then(|| word.to_string())
 }
 
@@ -308,6 +327,26 @@ mod tests {
     }
 
     #[test]
+    fn random_bytes_are_not_copyable() {
+        let mut x: u64 = 0x2545F4914F6CDD1D;
+        let mut next = || {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x
+        };
+        let mut found = Vec::new();
+        for _ in 0..20000 {
+            let bytes: Vec<u8> = (0..(next() % 40 + 1)).map(|_| next() as u8).collect();
+            let text = String::from_utf8_lossy(&bytes).replace(char::is_whitespace, "_");
+            if let Some(c) = copyable(&text, "/tmp") {
+                found.push(c);
+            }
+        }
+        assert!(found.len() <= 2, "{} words of noise look copyable: {:?}", found.len(), &found[..found.len().min(5)]);
+    }
+
+    #[test]
     fn strange_text_does_not_break_it() {
         use ratatui::{buffer::Buffer, layout::Rect, style::Color};
         // a character of several bytes right before the `://`
@@ -334,4 +373,9 @@ mod tests {
             }
         }
     }
+}
+
+/// Is `hash` a commit of the repository of `cwd`? (A word that only looks like one is not offered `git show`.)
+pub fn git_hash_exists(hash: &str, cwd: &str) -> bool {
+    std::process::Command::new("git").args(["cat-file", "-e", &format!("{hash}^{{commit}}")]).current_dir(cwd).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success())
 }

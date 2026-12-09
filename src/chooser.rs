@@ -277,6 +277,50 @@ type Found = Vec<(String, String)>;
 static KEEP: Mutex<Vec<(String, Instant, Found)>> = Mutex::new(Vec::new());
 
 /// What there is, each as what goes on the line and what is known of it.
+/// What to run to see more of `value` (a few lines): the log of a branch, of a container or a pod,
+/// what a process is, the top of a script. `None`: there is nothing to see of this kind.
+pub fn preview_argv(kind: &Kind, value: &str, cwd: &str) -> Option<Vec<String>> {
+    let s = |v: &[&str]| Some(v.iter().map(|a| a.to_string()).collect::<Vec<_>>());
+    // (through `sh`, so that what goes to the error output is seen too)
+    let sh = |script: &str, arg: &str| s(&["sh", "-c", script, "sh", arg]);
+    if value.is_empty() || value.starts_with('-') {
+        return None;
+    }
+    match kind {
+        Kind::Branch => s(&["git", "log", "--oneline", "--decorate", "--color=never", "-n", "8", value, "--"]),
+        Kind::Process => s(&["ps", "-o", "pid=,user=,etime=,pcpu=,pmem=,args=", "-p", value]),
+        Kind::Container { program, .. } => sh(&format!("{program} logs --tail 8 \"$1\" 2>&1"), value),
+        Kind::Query(q) if q.argv.first().map(String::as_str) == Some("kubectl") && q.argv.iter().any(|a| a == "pods" || a == "pod") => sh("kubectl logs --tail=8 \"$1\" 2>&1", value),
+        Kind::Local(Local::Scripts | Local::Requirements | Local::Examples) => {
+            let path = std::path::Path::new(cwd).join(value);
+            path.is_file().then(|| vec!["head".to_string(), "-n".to_string(), "8".to_string(), path.display().to_string()])
+        }
+        _ => None,
+    }
+}
+
+/// The first lines of what `argv` prints (at most `n`, each cut), if it ends in `timeout`.
+pub fn preview_run(argv: &[String], cwd: &str, n: usize, timeout: Duration) -> Vec<String> {
+    let Some((program, args)) = argv.split_first() else { return Vec::new() };
+    let mut c = Command::new(program);
+    c.args(args).current_dir(cwd).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null());
+    let Ok(mut child) = crate::executor::detach_from_tty(&mut c).spawn() else { return Vec::new() };
+    let Some(mut out) = child.stdout.take() else { return Vec::new() };
+    let reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = std::io::Read::read_to_end(&mut std::io::Read::take(&mut out, 16384), &mut buf);
+        buf
+    });
+    let start = Instant::now();
+    while child.try_wait().ok().flatten().is_none() && start.elapsed() < timeout {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    let text = reader.join().unwrap_or_default();
+    String::from_utf8_lossy(&text).lines().take(n).map(|l| l.chars().filter(|c| !c.is_control() || *c == '\t').map(|c| if c == '\t' { ' ' } else { c }).take(200).collect()).collect()
+}
+
 pub fn list(kind: &Kind, cwd: &str) -> Vec<(String, String)> {
     let command = match kind {
         Kind::Branch => {
@@ -842,5 +886,21 @@ mod variables_tests {
         let all = variables();
         assert!(all.contains(&("$BRASH_TEST_VARIABLE".to_string(), "yes".to_string())));
         assert!(all.windows(2).all(|w| w[0].0 <= w[1].0));
+    }
+}
+
+#[cfg(test)]
+mod preview_tests {
+    use super::*;
+
+    #[test]
+    fn what_to_show_of_each() {
+        let argv = preview_argv(&Kind::Branch, "main", ".").unwrap();
+        assert_eq!(argv[..3], ["git", "log", "--oneline"]);
+        assert!(preview_argv(&Kind::Process, "123", ".").is_some());
+        assert!(preview_argv(&Kind::Branch, "-D", ".").is_none());
+        assert!(preview_argv(&Kind::Env, "HOME", ".").is_none());
+        let found = preview_run(&["sh".to_string(), "-c".to_string(), "printf 'a\\tb\\n\\x1b[31mred\\nc\\nd\\n'".to_string()], ".", 3, Duration::from_secs(5));
+        assert_eq!(found, vec!["a b", "[31mred", "c"]);
     }
 }

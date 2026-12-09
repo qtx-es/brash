@@ -664,6 +664,13 @@ impl App {
             self.show_toast(format!("{said} · Enter again runs it"));
             return false;
         }
+        // a command that changes something, in a context shown in red: one `Enter` more
+        if self.config.danger_confirm && !line.trim().is_empty() && self.danger_asked.as_deref() != Some(line.as_str()) && crate::segments::any_danger() && crate::danger::destructive(&line) {
+            self.danger_asked = Some(line);
+            self.show_toast("this changes something and a context is in red (prod) · Enter again runs it");
+            return false;
+        }
+        self.danger_asked = None;
         self.submit()
     }
 

@@ -77,6 +77,22 @@ fn cache() -> &'static Mutex<Option<Vec<(String, String)>>> {
 
 /// Every alias of brash.
 pub fn all() -> Vec<(String, String)> {
+    let mut list = user();
+    let project = PROJECT.lock().unwrap_or_else(|e| e.into_inner());
+    list.retain(|(n, _)| !project.iter().any(|(p, _)| p == n));
+    list.extend(project.iter().cloned());
+    list
+}
+
+/// The aliases of the project you are in (`.brash`, once trusted); they are not written to the file.
+static PROJECT: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+
+pub fn set_project(list: Vec<(String, String)>) {
+    *PROJECT.lock().unwrap_or_else(|e| e.into_inner()) = list;
+}
+
+/// Only the aliases of the file of the user.
+fn user() -> Vec<(String, String)> {
     let mut c = cache().lock().unwrap_or_else(|e| e.into_inner());
     c.get_or_insert_with(|| path().and_then(|p| std::fs::read_to_string(p).ok()).map(|t| parse(&t)).unwrap_or_default()).clone()
 }
@@ -97,7 +113,7 @@ fn write(list: &[(String, String)]) -> std::io::Result<()> {
 
 /// Keep `name` as `command` (a name that exists is changed).
 pub fn save(name: &str, command: &str) -> std::io::Result<()> {
-    let mut list = all();
+    let mut list = user();
     list.retain(|(n, _)| n != name);
     list.push((name.to_string(), command.trim().to_string()));
     write(&list)
@@ -105,7 +121,7 @@ pub fn save(name: &str, command: &str) -> std::io::Result<()> {
 
 /// Take `name` away: false if there was no such alias.
 pub fn remove(name: &str) -> std::io::Result<bool> {
-    let mut list = all();
+    let mut list = user();
     let before = list.len();
     list.retain(|(n, _)| n != name);
     if list.len() == before {

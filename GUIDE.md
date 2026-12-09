@@ -379,6 +379,7 @@ commands: each command is a fresh `shell -c`, unless you turn on the
 | `brash-table [file]` | the last output, or a file, [as a table](#tables) |
 | `brash-diff`, `brash-share`, `brash-watch` | [compare, share or watch](#compare-share-and-watch) what ran |
 | `brash-every [TIME] COMMAND` | [run it again and again](#running-a-command-again-and-again), saying what changed |
+| `brash-stats`, `brash-grep`, `brash-trust`, `brash-doctor` | what the history says of you; lines of the output that match; a project's `.brash`; what the terminal does |
 | `brash-alias`, `brash-notify` | [short names](#short-names-for-long-commands) and [being told](#telling-you-when-a-command-ends) |
 | `recipe` | your [commands with holes](#recipes) |
 | `brash-themes` | the [gallery of themes](#choosing-one-and-base16-schemes) |
@@ -2148,3 +2149,22 @@ python3 scripts/demo.py target/release/brash blocks output   # some of them
 | `src/blocks.rs` | command blocks: which lines are of which command, folding |
 | `src/panel.rs`, `src/recall.rs` | the floating panel, and the history panel's search |
 | `src/git.rs`, `src/sysinfo.rs`, `src/net.rs`, `src/segments.rs` | data for tokens |
+
+## A project's own aliases: `.brash`
+
+A file called `.brash` in a directory (or above the one you are in) can say `alias deploy='./scripts/deploy.sh staging'`
+and `segment env = cat .env-name`. brash offers it when you enter and loads it only after `brash-trust yes`;
+`brash-trust` shows what it says first. It never runs anything by itself, and if the file changes it asks again.
+
+## Prod in red
+
+A segment whose output holds `prod`, `production` or `live` (`danger` in `[segments]` changes the words) is shown
+in red, and a command that changes something (`kubectl delete`, `terraform apply`, `rm -rf`, `docker system prune`...)
+needs `Enter` twice while it is there (`danger_confirm = 0` turns that off).
+
+## Right click, previews and the rest
+
+A right click on a path, a web address, an IP or a commit hash in the output shows what can be done with it.
+`Tab` lists show a few lines of the one chosen (the log of a branch, a container or a pod). `Ctrl+O` in the
+search (`Alt+/`) turns it into `brash-grep`, which lists only the matching lines of the session, command by
+command. `brash-stats` tells how you use the shell; `brash-doctor` what your terminal does.

@@ -125,6 +125,8 @@ pub enum Role {
     DateFormat,
     /// the value of `$NAME` / `${NAME}`
     Variable,
+    /// the output of a segment that holds a dangerous word (`prod`): in red
+    Danger,
     /// `\i`
     Ip,
     /// `\I`
@@ -214,6 +216,7 @@ impl Role {
             Role::Date => "date",
             Role::DateFormat => "date_format",
             Role::Variable => "variable",
+            Role::Danger => "exit_fail",
             Role::Command => "command",
             Role::Mark => "mark",
             Role::Arrow => "arrow",
@@ -901,8 +904,9 @@ fn expand_with(fmt: &str, ctx: &PromptCtx, banner: bool) -> Prompt {
             // a custom segment: \x{name}
             'x' if chars.get(i) == Some(&'{') => {
                 if let Some((name, next)) = brace_arg(&chars, i) {
-                    let role = Role::Segment(crate::segments::copyable(&name));
-                    b.push(&crate::segments::value(&name, ctx.cwd), role);
+                    let value = crate::segments::value(&name, ctx.cwd);
+                    let role = if crate::segments::is_danger(&value) { Role::Danger } else { Role::Segment(crate::segments::copyable(&name)) };
+                    b.push(&value, role);
                     i = next;
                 }
             }
@@ -1352,6 +1356,12 @@ mod tests {
         crate::segments::set_for_test("kube", "prod-cluster", "/tmp");
         assert_eq!(ex("ctx=\\x{kube}!"), "ctx=prod-cluster!");
         assert_eq!(roles("\\x{kube}")[0].1, Role::Segment(false));
+        // a dangerous word turns it red, as a word of its own
+        crate::segments::set_danger(&["prod".to_string()]);
+        assert_eq!(roles("\\x{kube}")[0].1, Role::Danger);
+        crate::segments::set_for_test("kube", "reproduce", "/tmp");
+        assert_eq!(roles("\\x{kube}")[0].1, Role::Segment(false));
+        crate::segments::set_danger(&[]);
         // an undefined segment is empty; without braces it is not a segment at all
         assert_eq!(ex("[\\x{nope}]"), "[]");
         assert_eq!(ex("\\x"), "\\x");

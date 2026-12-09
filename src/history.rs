@@ -48,6 +48,12 @@ impl Store {
         }
     }
 
+    /// When the file changed and how long it is: another window of brash that wrote to it changes this.
+    pub fn stamp(&self) -> Option<(std::time::SystemTime, u64)> {
+        let m = std::fs::metadata(self.path.as_ref()?).ok()?;
+        Some((m.modified().ok()?, m.len()))
+    }
+
     pub fn append(&self, cmd: &str) {
         if let Some(p) = &self.path {
             if self.size > 0 {

@@ -483,7 +483,43 @@ impl App {
                 }
                 _ => Err("brash-share [svg|md]".to_string()),
             },
-            "brash-doctor" => Ok(crate::executor::shell_report().into_iter().chain([format!("persistent:  {}", if self.config.persistent_shell { "on" } else { "off" })]).collect()),
+            "brash-doctor" => {
+                let env = |k: &str| match k {
+                    "@tmux set-clipboard" => std::process::Command::new("tmux").args(["show-options", "-gv", "set-clipboard"]).output().ok().and_then(|o| String::from_utf8(o.stdout).ok()),
+                    _ => std::env::var(k).ok(),
+                };
+                let terminal = crate::doctor::terminal_report(&env, (self.term_cols, self.term_rows), self.config.fixed_bar, self.own_selection);
+                Ok(crate::executor::shell_report().into_iter().chain([format!("persistent:  {}", if self.config.persistent_shell { "on" } else { "off" })]).chain(terminal).collect())
+            }
+            "brash-trust" => match self.project_in_use.clone() {
+                None => Err("there is no .brash here or above".to_string()),
+                Some((path, hash)) if matches!(rest, "yes" | "y" | "trust") => crate::project::trust(&path, &hash)
+                    .map_err(|e| format!("cannot write the list of trusted files: {e}"))
+                    .map(|_| {
+                        self.project_in_use = None;
+                        self.check_project();
+                        vec![format!("{}: trusted as it is now; if it changes, it is asked again", path.display())]
+                    }),
+                Some((path, hash)) => {
+                    let text = std::fs::read_to_string(&path).unwrap_or_default();
+                    let mut out = vec![format!("{} ({})", path.display(), if crate::project::is_trusted(&path, &hash) { "trusted" } else { "NOT trusted" }), String::new()];
+                    out.extend(text.lines().map(|l| format!("  {l}")));
+                    out.extend([String::new(), "brash-trust yes  loads what it says (aliases and segments; it runs nothing by itself)".to_string()]);
+                    Ok(out)
+                }
+            },
+            "brash-grep" => {
+                if rest.is_empty() {
+                    Err("brash-grep TEXT: the lines of the output of this session that have it, command by command".to_string())
+                } else {
+                    let commands: Vec<(String, String)> = (0..self.blocks.len()).filter_map(|i| Some((self.blocks.get(i)?.command.clone(), self.blocks.output(i, &self.history)?))).collect();
+                    Ok(crate::find::only_matching(rest, &commands))
+                }
+            }
+            "brash-stats" => {
+                let runs: Vec<_> = self.history_store().meta().load().iter().filter_map(|l| crate::recall::Run::parse(l)).collect();
+                Ok(crate::stats::report(&runs))
+            }
             "brash-watch" => return self.start_watch(rest),
             "brash-every" => return self.start_every(rest),
             "brash-alias" => self.alias_command(rest),
@@ -773,6 +809,7 @@ impl App {
                         }
                     }
                     Action::Run(command) => self.run_command(command),
+                    Action::Copy(text) => self.clipboard = Some(("it", text)),
                     Action::Insert(thing) => self.insert_thing(&thing),
                     Action::Edit => self.edit = Some(crate::editor::Edit::Line),
                     Action::Do(action) => {

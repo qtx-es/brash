@@ -35,6 +35,34 @@ fn places(text: &[char], query: &str) -> Vec<usize> {
     (0..=text.len() - n).filter(|&i| (0..n).all(|k| folded(text[i + k], exact) == q[k])).collect()
 }
 
+/// The lines that have `query` (as `Find` reads it), command by command, the newest last:
+/// `$ command` and then its matching lines. At most `MAX` lines are said.
+pub fn only_matching(query: &str, commands: &[(String, String)]) -> Vec<String> {
+    const MAX: usize = 400;
+    let mut out = Vec::new();
+    let (mut found, mut hidden) = (0, 0);
+    for (command, output) in commands {
+        let hits: Vec<&str> = output.lines().filter(|l| !places(&l.chars().collect::<Vec<_>>(), query).is_empty()).collect();
+        if hits.is_empty() {
+            continue;
+        }
+        found += hits.len();
+        if out.len() >= MAX {
+            hidden += hits.len();
+            continue;
+        }
+        out.push(format!("$ {command}"));
+        out.extend(hits.into_iter().map(|l| format!("  {l}")));
+    }
+    if out.is_empty() {
+        return vec![format!("nothing has \"{query}\" in the output that is remembered")];
+    }
+    if hidden > 0 {
+        out.push(format!("… and {hidden} more lines in later commands ({found} in all)"));
+    }
+    out
+}
+
 impl Find {
     /// Look again, from the newest match.
     pub fn search(&mut self, history: &[Line<'static>]) {
@@ -183,5 +211,20 @@ mod tests {
         assert_eq!(places(&t, "ab"), [0, 2, 4]);
         assert_eq!(places(&t, "AB"), [2]);
         assert_eq!(places(&t, "abababab"), Vec::<usize>::new());
+    }
+}
+
+#[cfg(test)]
+mod only_tests {
+    use super::*;
+
+    #[test]
+    fn only_the_lines_that_match_by_command() {
+        let c = |a: &str, b: &str| (a.to_string(), b.to_string());
+        let out = only_matching("error", &[c("make", "ok\nan ERROR here\nfine"), c("ls", "a\nb"), c("make", "Error: again")]);
+        assert_eq!(out, vec!["$ make", "  an ERROR here", "$ make", "  Error: again"]);
+        // a capital asks for the case as it is
+        assert_eq!(only_matching("Error", &[c("make", "an ERROR here\nError: x")]), vec!["$ make", "  Error: x"]);
+        assert!(only_matching("zzz", &[c("ls", "a")])[0].contains("nothing has"));
     }
 }

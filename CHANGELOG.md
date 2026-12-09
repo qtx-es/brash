@@ -3,6 +3,28 @@
 `brash-update` prints the entries of the versions after yours before it offers to update.
 The headings are the version numbers (`## 0.1.5`); keep them that way.
 
+## 0.1.29
+- A fast output no longer takes forever: when a command prints a thousand lines or many screens at once (a build, `cat` of a big
+  file), only its end is painted; the lines stay in the history to scroll to or search (`fast_output = 0`
+  turns it off). 200 000 lines go from ~24 s to ~1 s.
+- Next to the result of a command: how many lines it printed and how many were warnings and errors
+  (`run_summary = 0` turns it off).
+- A right click on a path, a web address, an IP or a commit of the output shows what can be done with it
+  (`link_menu = 0`).
+- In the list of `Tab`, a few lines of the one chosen: the log of a branch, a container or a pod, what a process
+  is, the top of a script (`chooser_preview = 0`).
+- A segment whose output has `prod`, `production` or `live` shows in red, and a command that changes something
+  (`kubectl delete`, `terraform apply`, `rm -rf`...) needs a second `Enter` then (`danger` in `[segments]`,
+  `danger_confirm = 0`).
+- `.brash` in a project: `alias` and `segment` lines that load when you enter it, only after `brash-trust yes`
+  (asked again if the file changes). `project_file = 0` ignores it.
+- `Ctrl+O` in the search of the output (`Alt+/`) writes `brash-grep TEXT`: only the lines that have it, of the
+  whole session, command by command.
+- What another window of brash ran is in the arrows and `Ctrl+R` of this one (`history_live = 0`).
+- `brash-stats`: the commands you use most, which fail most, which take most time, and which you type again and
+  again. `brash-doctor` now also says what the terminal does (colors, copying, mouse, flicker) and how to fix it.
+- `animations = 0`: no effect for the logo and a still spinner.
+
 ## 0.1.28
 - Fixed a crash with output that is not text (`cat /dev/urandom`): coloring what a click copies cut a word in the
   middle of a character. A test now sends random bytes through brash.

@@ -38,6 +38,12 @@ mod keymap;
 mod hosts;
 mod aliases;
 mod ask;
+
+mod project;
+mod danger;
+mod stats;
+mod summary;
+mod doctor;
 mod git;
 mod history;
 mod line_buffer;
@@ -257,7 +263,7 @@ fn play_banner(
         Paragraph::new(notes).wrap(Wrap { trim: false }).render(narea, &mut nbuf);
         draw_rows(terminal, &nbuf, row0 + h)?;
     }
-    let (fx_kind, ms) = if failed {
+    let (fx_kind, ms) = if failed && app.config.animations {
         (fx::Fx::Shake, 450.0)
     } else {
         (app.logo_fx, app.config.logo_fx_ms.unwrap_or(700).clamp(50, 5000) as f64)
@@ -340,6 +346,10 @@ fn write_scrollback(
             let at = app.history.len() - lines.len();
             app.history.remove(at);
             app.blocks.removed(app.blocks.base + at);
+            // (where the output of the running command begins is a line less)
+            if app.running_body > app.blocks.base + at {
+                app.running_body -= 1;
+            }
         }
         while start < lines.len() && row < region_h {
             let para = Paragraph::new(lines[start].clone()).wrap(Wrap { trim: false });
@@ -371,6 +381,15 @@ fn write_scrollback(
         *fill_row = if row < region_h { Some(row) } else { None };
     }
 
+    // a burst of many screens (20 or more, and 1000 lines at least): only the end is painted (the rest is in the history, to scroll to)
+    if fill_row.is_none() && app.config.fixed_bar && app.config.fast_output && lines.len() - start > (20 * region_h as usize).max(1000) {
+        let keep = region_h.max(8) as usize + 4;
+        let held = lines.len() - start - keep;
+        start += held;
+        app.held_lines += held;
+        let total = app.held_lines;
+        app.show_toast(format!("fast output: only its end is shown, {total} lines held (scroll up or Alt+/ to read them)"));
+    }
     for chunk in lines[start..].chunks(40) {
         let para = Paragraph::new(chunk.to_vec()).wrap(Wrap { trim: false });
         let h = para.line_count(width) as u16;
@@ -401,6 +420,8 @@ fn view_signature(app: &App) -> u64 {
     app.bar_command_right().hash(&mut h);
     app.preview_text().hash(&mut h);
     app.toast_text().hash(&mut h);
+    // the list that is open, the one chosen in it, and what is shown of it
+    app.palette.as_ref().map(|p| (p.selected, &p.query, p.preview_lines())).hash(&mut h);
     app.block_hint().hash(&mut h);
     app.watch_hint().hash(&mut h);
     app.eta_text().hash(&mut h);
@@ -756,7 +777,7 @@ fn panel_signature(app: &App) -> Option<u64> {
         (&p.query, p.selected, p.matches.len(), p.scope.name()).hash(&mut h);
     }
     if let Some(p) = &app.palette {
-        (&p.query, p.selected, p.shown.len()).hash(&mut h);
+        (&p.query, p.selected, p.shown.len(), p.preview_lines()).hash(&mut h);
     }
     Some(h.finish())
 }
@@ -1038,6 +1059,14 @@ fn find_key(terminal: &mut Term, app: &mut App, k: crossterm::event::KeyEvent, f
     match k.code {
         KeyCode::Esc => snap_to_live(terminal, app)?,
         KeyCode::Char('c' | 'g') if ctrl => snap_to_live(terminal, app)?,
+        // only the lines that match, of the whole session: `brash-grep` is written, to be run
+        KeyCode::Char('o') if ctrl => {
+            let query = app.find.as_ref().map(|f| f.query.clone()).unwrap_or_default();
+            snap_to_live(terminal, app)?;
+            if !query.is_empty() {
+                app.take_command(&format!("brash-grep {query}"));
+            }
+        }
         KeyCode::Up | KeyCode::Enter | KeyCode::Down => {
             if let Some(find) = app.find.as_mut() {
                 find.step(k.code != KeyCode::Down);
@@ -1157,6 +1186,16 @@ fn handle_mouse(terminal: &mut Term, app: &mut App, m: crossterm::event::MouseEv
             snap_to_live(terminal, app)?;
             if let Some(text) = app.last_copied.clone() {
                 app.handle_paste(&text);
+            }
+        }
+        // a right click on a path, an address, an IP or a commit: what can be done with it
+        MouseEventKind::Down(MouseButton::Right) if app.own_selection && app.config.link_menu && m.row < avail && app.palette.is_none() && !app.is_running() => {
+            let reg = region(app, cols, avail, app.scroll_off);
+            let rows: Vec<_> = (0..avail).map(|y| selection::buffer_row(&reg.buf, y)).collect();
+            let menu = links::word_at(&rows, m.row as usize, m.column as usize).and_then(|w| palette::Palette::for_word(&w, &app.cwd));
+            match menu {
+                Some(p) => app.palette = Some(p),
+                None => app.show_select_hint("Hold Shift for the terminal's mouse"),
             }
         }
         MouseEventKind::Down(MouseButton::Middle | MouseButton::Right) => {
@@ -2081,6 +2120,11 @@ fn run_loop(
         }
 
         app.tick_spinner();
+        app.poll_history();
+        let cwd = app.cwd.clone();
+        if let Some(p) = app.palette.as_mut() {
+            p.update_preview(&cwd);
+        }
         app.tick_watch();
         app.tick_ask();
         if !app.notice.is_empty() {

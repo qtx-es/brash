@@ -16,6 +16,8 @@ pub enum Action {
     /// what a key of `[keys]` does, whatever key it has
     Do(crate::keymap::Action),
     Run(String),
+    /// put this in the clipboard
+    Copy(String),
 }
 
 #[derive(Debug)]
@@ -34,6 +36,22 @@ pub struct Palette {
     pub selected: usize,
     /// what `Enter` does, to say it
     pub verb: &'static str,
+    /// more of the one chosen (a log, a process): what is listed, and where to see it
+    pub preview: Option<Preview>,
+}
+
+/// The few lines that show more of the entry chosen, asked for in the background.
+pub struct Preview {
+    pub kind: crate::chooser::Kind,
+    /// the value they were asked for, and what came
+    pub slot: std::sync::Arc<std::sync::Mutex<(String, Vec<String>)>>,
+    asked: String,
+}
+
+impl std::fmt::Debug for Preview {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Preview({:?})", self.kind)
+    }
 }
 
 fn entries(recipes: &[crate::recipes::Recipe], keys: &crate::keymap::Keymap) -> Vec<Entry> {
@@ -85,14 +103,20 @@ impl Palette {
     pub fn new(recipes: &[crate::recipes::Recipe], keys: &crate::keymap::Keymap) -> Palette {
         let entries = entries(recipes, keys);
         let shown = (0..entries.len()).collect();
-        Palette { query: String::new(), entries, shown, selected: 0, verb: "do it" }
+        Palette { query: String::new(), entries, shown, selected: 0, verb: "do it", preview: None }
     }
 
     /// The things in `lines` (the newest first), to put one on the line.
     pub fn picker(lines: &[String]) -> Palette {
         let entries: Vec<Entry> = things(lines).into_iter().map(|t| Entry { title: t.clone(), how: String::new(), action: Action::Insert(t) }).collect();
         let shown = (0..entries.len()).collect();
-        Palette { query: String::new(), entries, shown, selected: 0, verb: "take it" }
+        Palette { query: String::new(), entries, shown, selected: 0, verb: "take it", preview: None }
+    }
+
+    /// Say what to show of the one chosen, of this kind of list (`preview_argv`).
+    pub fn with_preview(mut self, kind: crate::chooser::Kind) -> Palette {
+        self.preview = Some(Preview { kind, slot: Default::default(), asked: String::new() });
+        self
     }
 
     /// Branches, processes or containers (what goes on the line, and what is known of it),
@@ -100,9 +124,52 @@ impl Palette {
     pub fn chooser(found: &[(String, String)], query: &str) -> Palette {
         let widest = found.iter().map(|f| f.0.chars().count()).max().unwrap_or(0).min(32);
         let entries: Vec<Entry> = found.iter().map(|(value, about)| Entry { title: format!("{value:<widest$}  {about}"), how: String::new(), action: Action::Insert(value.clone()) }).collect();
-        let mut p = Palette { query: query.to_string(), entries, shown: Vec::new(), selected: 0, verb: "take it" };
+        let mut p = Palette { query: query.to_string(), entries, shown: Vec::new(), selected: 0, verb: "take it", preview: None };
         p.search();
         p
+    }
+
+    /// What can be done with a word of the output (a right click): a file, a directory, a web
+    /// address, an IP address or a commit. `None`: it is nothing of that.
+    pub fn for_word(word: &str, cwd: &str) -> Option<Palette> {
+        let q = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
+        let text = crate::links::copyable(word, cwd)?;
+        let item = |title: &str, how: String, action: Action| Entry { title: title.to_string(), how, action };
+        let mut entries = Vec::new();
+        let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+        match crate::links::read(&text, cwd) {
+            Some(crate::links::Link::Url(url)) => {
+                entries.push(item("open in the browser", String::new(), Action::Run(format!("{opener} {} >/dev/null 2>&1", q(&url)))));
+                entries.push(item("see its headers", "curl -I".into(), Action::Run(format!("curl -sSI {}", q(&url)))));
+            }
+            Some(crate::links::Link::File { path, .. }) => {
+                let dir = path.parent().map(|d| d.display().to_string()).unwrap_or_default();
+                let file = path.display().to_string();
+                entries.push(item("edit it", "$EDITOR".into(), Action::Line(format!("${{EDITOR:-vi}} {}", q(&file)))));
+                entries.push(item("see its first lines", "head".into(), Action::Run(format!("head -n 40 {}", q(&file)))));
+                entries.push(item("details", "ls -l".into(), Action::Run(format!("ls -l {}", q(&file)))));
+                entries.push(item("go to its directory", "cd".into(), Action::Run(format!("cd {}", q(&dir)))));
+            }
+            None => {
+                let name = text.split_once(':').map_or(text.as_str(), |(h, _)| h);
+                let path = if let (Some(rest), Some(home)) = (text.strip_prefix("~/"), dirs::home_dir()) { home.join(rest) } else { std::path::Path::new(cwd).join(&text) };
+                let is_ip = name.split('.').count() == 4 && name.split('.').all(|p| p.parse::<u8>().is_ok());
+                let hex = text.len() >= 7 && text.len() <= 40 && text.chars().all(|c| c.is_ascii_hexdigit());
+                if path.is_dir() {
+                    entries.push(item("go there", "cd".into(), Action::Run(format!("cd {}", q(&path.display().to_string())))));
+                    entries.push(item("list it", "ls -l".into(), Action::Run(format!("ls -l {}", q(&path.display().to_string())))));
+                } else if is_ip {
+                    entries.push(item("ping it", "ping -c 3".into(), Action::Run(format!("ping -c 3 {}", q(name)))));
+                    entries.push(item("connect with ssh", "ssh".into(), Action::Line(format!("ssh {name}"))));
+                } else if hex && crate::links::git_hash_exists(&text, cwd) {
+                    entries.push(item("see the commit", "git show".into(), Action::Run(format!("git show --stat {}", q(&text)))));
+                }
+            }
+        }
+        let shown: String = text.chars().take(40).collect();
+        entries.push(item(&format!("copy {shown}"), String::new(), Action::Copy(text)));
+        let shown = (0..entries.len()).collect();
+        Some(Palette { query: String::new(), entries, shown, selected: 0, verb: "do it", preview: None })
     }
 
     /// What can be done with the jobs of the shell.
@@ -118,7 +185,7 @@ impl Palette {
             entries.push(Entry { title: format!("end it              {what}"), how: format!("kill %{n}"), action: Action::Run(format!("kill %{n}")) });
         }
         let shown = (0..entries.len()).collect();
-        Palette { query: String::new(), entries, shown, selected: 0, verb: "do it" }
+        Palette { query: String::new(), entries, shown, selected: 0, verb: "do it", preview: None }
     }
 
     /// Those that have every word of what is typed.
@@ -131,6 +198,48 @@ impl Palette {
             })
             .collect();
         self.selected = 0;
+    }
+
+    /// The value that is chosen, if it is one to put on the line.
+    pub fn chosen_value(&self) -> Option<&str> {
+        match &self.entry(self.selected)?.action {
+            Action::Insert(v) => Some(v),
+            _ => None,
+        }
+    }
+
+    /// What is shown of the one chosen (empty while it is not there yet).
+    pub fn preview_lines(&self) -> Vec<String> {
+        match (&self.preview, self.chosen_value()) {
+            (Some(pv), Some(v)) => {
+                let s = pv.slot.lock().unwrap_or_else(|e| e.into_inner());
+                if s.0 == v { s.1.clone() } else { Vec::new() }
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// Ask for the preview of what is chosen now, if it is not the one already asked.
+    pub fn update_preview(&mut self, cwd: &str) {
+        let Some(value) = self.chosen_value().map(String::from) else { return };
+        let Some(pv) = self.preview.as_mut() else { return };
+        if pv.asked == value {
+            return;
+        }
+        pv.asked = value.clone();
+        let Some(argv) = crate::chooser::preview_argv(&pv.kind, &value, cwd) else {
+            *pv.slot.lock().unwrap_or_else(|e| e.into_inner()) = (value, Vec::new());
+            return;
+        };
+        let (slot, cwd) = (pv.slot.clone(), cwd.to_string());
+        std::thread::spawn(move || {
+            let lines = crate::chooser::preview_run(&argv, &cwd, 6, std::time::Duration::from_millis(1500));
+            let mut s = slot.lock().unwrap_or_else(|e| e.into_inner());
+            // (only if it is still the one that is wanted: a later answer is already there)
+            if s.0 != value || s.1.is_empty() {
+                *s = (value, lines);
+            }
+        });
     }
 
     pub fn entry(&self, i: usize) -> Option<&Entry> {

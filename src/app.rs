@@ -220,7 +220,7 @@ pub struct App {
     /// it was said that there are jobs: leaving again leaves
     jobs_warned: bool,
     /// where the output of the command that runs begins
-    running_body: usize,
+    pub(crate) running_body: usize,
     /// what the last command, which failed, may have meant
     pub(crate) suggestion: Option<String>,
     pub watch: Option<crate::watch::Watch>,
@@ -268,6 +268,17 @@ pub struct App {
     /// what is on the line was pasted, and it has been warned about
     pub(crate) paste_pending: bool,
     pub(crate) paste_warned: bool,
+    /// the command that was asked about for a dangerous context: the same one is then run
+    pub(crate) danger_asked: Option<String>,
+    /// lines of a fast output that were kept in the history without being painted
+    pub(crate) held_lines: usize,
+    /// the history file as it was when last read or written, and when it was last looked at
+    history_stamp: Option<(std::time::SystemTime, u64)>,
+    history_looked: Instant,
+    /// the `.brash` in use: where it is, and its fingerprint
+    pub(crate) project_in_use: Option<(std::path::PathBuf, String)>,
+    /// the aliases it brought to the shell that stays, to take away when it is left
+    project_aliases: Vec<String>,
     /// `Alt+H`: what the options on the line do
     pub explain: Option<crate::explain::Explain>,
     /// the line as it was when `Tab` opened a list of branches, processes or containers
@@ -419,6 +430,7 @@ impl App {
         problems.extend(crate::executor::init_shell(cfg.shell.as_deref()));
         crate::editor::configure(cfg.editor.as_deref());
         crate::segments::init(&cfg.segments, cfg.segment_ttl, &cfg.segment_copy);
+        crate::segments::set_danger(&cfg.segment_danger);
         crate::executor::warm_aliases();
         if cfg.auto_upgrade && crate::upgrade::self_updates() {
             crate::upgrade::start_auto();
@@ -439,6 +451,8 @@ impl App {
             problems.into_iter().map(|w| Line::from(ratatui::text::Span::styled(w, warn))).collect();
         let cfg_startup = cfg.startup_cmd.clone();
         let logo_fx = match cfg.logo_fx.as_deref().map(crate::fx::Fx::parse) {
+            // no movement asked for
+            _ if !cfg.animations => crate::fx::Fx::None,
             // not configured: slide in from the left
             None => crate::fx::Fx::Scroll,
             Some(Some(fx)) => fx,
@@ -548,6 +562,12 @@ impl App {
             moving: false,
             paste_pending: false,
             paste_warned: false,
+            danger_asked: None,
+            held_lines: 0,
+            history_stamp: None,
+            history_looked: Instant::now(),
+            project_in_use: None,
+            project_aliases: Vec::new(),
             explain: None,
             chooser_saved: None,
             typing_next: None,
@@ -676,6 +696,10 @@ impl App {
     }
 
     pub fn spinner_char(&self) -> &str {
+        // (still: it does not turn)
+        if !self.config.animations {
+            return "…";
+        }
         SPINNER_FRAMES[self.spinner_frame % SPINNER_FRAMES.len()]
     }
 
@@ -705,7 +729,7 @@ impl App {
 
     pub fn tick_spinner(&mut self) {
         let now = Instant::now();
-        if now.duration_since(self.last_spinner_tick).as_millis() >= 80 {
+        if self.config.animations && now.duration_since(self.last_spinner_tick).as_millis() >= 80 {
             self.spinner_frame = (self.spinner_frame + 1) % SPINNER_FRAMES.len();
             self.last_spinner_tick = now;
         }
@@ -728,6 +752,41 @@ impl App {
         *self.git_info.lock().unwrap_or_else(|e| e.into_inner()) = GitInfo::default();
         self.cwd = new_cwd;
         self.refresh_git_state();
+        self.check_project();
+    }
+
+    /// The `.brash` of the directory: loaded if it is trusted, asked about if not.
+    pub(crate) fn check_project(&mut self) {
+        let found = if self.config.project_file { crate::project::find(&self.cwd) } else { None };
+        let text = found.as_ref().and_then(|p| std::fs::read_to_string(p).ok());
+        let now = found.zip(text).map(|(p, t)| (p, crate::project::hash(&t), t));
+        if now.as_ref().map(|(p, h, _)| (p.clone(), h.clone())) == self.project_in_use {
+            return;
+        }
+        // what the last one brought goes away
+        for name in std::mem::take(&mut self.project_aliases) {
+            if let Some(shell) = self.session.as_mut() {
+                shell.before_next(format!("unalias {name} 2>/dev/null"));
+            }
+        }
+        crate::aliases::set_project(Vec::new());
+        crate::segments::set_project(&[]);
+        self.project_in_use = now.as_ref().map(|(p, h, _)| (p.clone(), h.clone()));
+        let Some((path, hash, text)) = now else { return };
+        if !crate::project::is_trusted(&path, &hash) {
+            self.show_toast("a .brash is here and not trusted yet: brash-trust shows it, brash-trust yes loads it");
+            return;
+        }
+        let project = crate::project::parse(&text);
+        for (name, command) in &project.aliases {
+            if let Some(shell) = self.session.as_mut() {
+                shell.before_next(crate::aliases::line(name, command));
+            }
+        }
+        self.project_aliases = project.aliases.iter().map(|(n, _)| n.clone()).collect();
+        self.show_toast(format!(".brash loaded: {} aliases, {} segments", project.aliases.len(), project.segments.len()));
+        crate::aliases::set_project(project.aliases);
+        crate::segments::set_project(&project.segments);
     }
 
     /// The position (see `blocks`) of the next line of output.
@@ -787,7 +846,7 @@ impl App {
         }
     }
 
-    fn history_store(&self) -> crate::history::Store {
+    pub(crate) fn history_store(&self) -> crate::history::Store {
         crate::history::Store::new(self.config.history_file.as_deref(), self.config.history_size)
     }
 
@@ -932,7 +991,31 @@ impl App {
 
     fn push_cmd(&mut self, cmd: &str) {
         self.cmd_history.push(cmd.to_string());
-        crate::history::Store::new(self.config.history_file.as_deref(), self.config.history_size).append(cmd);
+        let store = crate::history::Store::new(self.config.history_file.as_deref(), self.config.history_size);
+        store.append(cmd);
+        self.history_stamp = store.stamp();
+    }
+
+    /// What another window of brash ran is in `↑` and `Ctrl+R` here too: the file is looked at
+    /// once a second, and read again only when it changed (not while you walk through the history).
+    pub fn poll_history(&mut self) {
+        if !self.config.history_live || self.history_looked.elapsed() < std::time::Duration::from_secs(1) {
+            return;
+        }
+        self.history_looked = Instant::now();
+        let store = crate::history::Store::new(self.config.history_file.as_deref(), self.config.history_size);
+        let stamp = store.stamp();
+        if self.history_stamp.is_none() {
+            self.history_stamp = stamp;
+        }
+        if stamp == self.history_stamp || stamp.is_none() || self.hist_idx != -1 || self.recall.is_some() {
+            return;
+        }
+        self.history_stamp = stamp;
+        let loaded = store.load();
+        if !loaded.is_empty() {
+            self.cmd_history = loaded;
+        }
     }
 
     pub fn on_pty_output(&mut self, data: Vec<u8>) {
@@ -1037,7 +1120,16 @@ impl App {
             last: Some(ended),
             in_result: true,
         };
-        let line = result_lines(&self.config.command_result, &ctx);
+        let mut line = result_lines(&self.config.command_result, &ctx);
+        // what it printed, in a few words next to its result
+        // (not if the history was cut during the run: the count would be wrong)
+        if self.config.run_summary && self.running_body >= self.blocks.base {
+            let skip = self.running_body.saturating_sub(self.blocks.base);
+            let printed: Vec<String> = self.history.iter().chain(&self.scrollback).skip(skip).map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect()).collect();
+            if let (Some(text), Some(last)) = (crate::summary::of(&printed).text(), line.last_mut()) {
+                last.spans.push(ratatui::text::Span::styled(format!("  · {text}"), ratatui::style::Style::default().add_modifier(ratatui::style::Modifier::DIM)));
+            }
+        }
         self.suggest(ended.code, self.running_body);
         self.offer_recipe(ended.code);
         self.note_run(ended.code, ended.ms);
@@ -1324,6 +1416,7 @@ impl App {
         if palette.shown.is_empty() {
             return false;
         }
+        let palette = if self.config.chooser_preview { palette.with_preview(kind.clone()) } else { palette };
         self.chooser_saved = Some((self.input_chars.clone(), self.input_cursor));
         self.input_chars.drain(start..cursor);
         self.input_cursor = start;
@@ -1618,6 +1711,7 @@ impl App {
         self.blocks.begin(at, head.len(), &self.running_command);
         self.scrollback.extend(head);
         self.running_body = self.next_line();
+        self.held_lines = 0;
         self.running_start = Instant::now();
         self.usual = if self.config.progress {
             let runs: Vec<_> = self.history_store().meta().load().iter().filter_map(|l| crate::recall::Run::parse(l)).collect();

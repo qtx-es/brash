@@ -216,12 +216,15 @@ fn palette(app: &App, buf: &mut Buffer) -> Option<u16> {
         return None;
     }
     let n = p.shown.len();
-    let room = HISTORY.min(avail as usize - 2).min(n.max(1));
+    // what the one chosen looks like: a few lines under the list
+    let seen = p.preview_lines();
+    let seen: Vec<String> = if avail as usize >= seen.len() + 7 { seen } else { Vec::new() };
+    let room = HISTORY.min(avail as usize - 2 - seen.len() - usize::from(!seen.is_empty())).min(n.max(1));
     let from = first(p.selected, n, room);
     let w = cols.min(76);
     let inner = w as usize - 2;
     let theme = crate::theme::colors();
-    let rows = (from..from + room)
+    let mut rows: Vec<Line<'static>> = (from..from + room)
         .map(|i| {
             let Some(e) = p.entry(i) else { return Line::from(Span::styled(" nothing matches", Style::default().dim())) };
             let chosen = i == p.selected;
@@ -237,6 +240,10 @@ fn palette(app: &App, buf: &mut Buffer) -> Option<u16> {
             ])
         })
         .collect();
+    if !seen.is_empty() {
+        rows.push(Line::from(Span::styled("─".repeat(inner), Style::default().dim())));
+        rows.extend(seen.iter().map(|l| Line::from(Span::styled(format!(" {}", cut(l, inner.saturating_sub(2))), Style::default().dim()))));
+    }
     let footer = format!(" {} · ⏎ {} · esc ", if p.query.is_empty() { "type to find".to_string() } else { p.query.clone() }, p.verb);
     Some(boxed(buf, 0, w, rows, footer))
 }
