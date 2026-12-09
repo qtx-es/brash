@@ -106,6 +106,26 @@ fn unquote(raw: &str) -> (String, Option<char>) {
     (out, quote)
 }
 
+/// A single directory ends with `/`, to go on into it. When there is nothing to go on to (for
+/// `cd`: no directory inside; for the rest: nothing at all) it is left as the name it is.
+pub fn bare_if_nothing_inside(found: Vec<String>, before: &str, cwd: &str) -> Vec<String> {
+    let [only] = found.as_slice() else { return found };
+    let Some(shown) = only.strip_suffix('/').filter(|d| !d.is_empty() && *d != "~") else { return found };
+    let (path, _) = unquote(shown);
+    let path = match path.strip_prefix("~/") {
+        Some(rest) => dirs::home_dir().map(|h| h.join(rest)).unwrap_or_default(),
+        None => Path::new(cwd).join(&path),
+    };
+    let only_directories = matches!(crate::explain::words(before).first(), Some(&("cd" | "pushd")));
+    let Ok(entries) = fs::read_dir(&path) else { return found };
+    let goes_on = entries.flatten().filter(|e| !e.file_name().to_string_lossy().starts_with('.')).any(|e| !only_directories || fs::metadata(e.path()).is_ok_and(|m| m.is_dir()));
+    if goes_on {
+        found
+    } else {
+        vec![shown.to_string()]
+    }
+}
+
 /// A file name written so the shell reads it back as the same name.
 fn escape_name(name: &str) -> String {
     let mut out = String::new();
@@ -541,5 +561,32 @@ mod path_tests {
             assert_eq!(String::from_utf8_lossy(&out.stdout).trim_end_matches('\n').trim_end_matches('/'), unquote(&f).0.trim_end_matches('/'));
         }
         let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_directory_with_nothing_to_go_on_to_has_no_slash() {
+        let dir = std::env::temp_dir().join(format!("brash-bare-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        for d in ["leaf", "files", "nested/inner", "empty"] {
+            fs::create_dir_all(dir.join(d)).unwrap();
+        }
+        fs::write(dir.join("files/a.txt"), "").unwrap();
+        fs::write(dir.join("leaf/.hidden"), "").unwrap();
+        let cwd = dir.to_string_lossy().into_owned();
+        let one = |name: &str, line: &str| bare_if_nothing_inside(vec![format!("{name}/")], line, &cwd);
+        // `cd`: only a directory inside is something to go on to
+        assert_eq!(one("leaf", "cd "), ["leaf"]);
+        assert_eq!(one("files", "cd "), ["files"]);
+        assert_eq!(one("nested", "cd "), ["nested/"]);
+        assert_eq!(one("files", "pushd "), ["files"]);
+        // the rest: anything inside is
+        assert_eq!(one("files", "ls "), ["files/"]);
+        assert_eq!(one("empty", "ls -l "), ["empty"]);
+        assert_eq!(one("nested", "sudo ls "), ["nested/"]);
+        // several, files, and what cannot be read are left as they are
+        assert_eq!(bare_if_nothing_inside(vec!["leaf/".into(), "files/".into()], "cd ", &cwd).len(), 2);
+        assert_eq!(bare_if_nothing_inside(vec!["a.txt".into()], "cat ", &cwd), ["a.txt"]);
+        assert_eq!(one("missing", "cd "), ["missing/"]);
+        let _ = fs::remove_dir_all(&dir);
     }
 }

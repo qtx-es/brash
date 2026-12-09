@@ -169,6 +169,8 @@ pub struct App {
     pub input_cursor: usize,
     pub hist_idx: i64,
     pub saved_input: Vec<char>,
+    /// what was written when `↑` began to go through the history (the commands that begin so)
+    pub hist_prefix: String,
 
     // Completions
     pub completions: Vec<String>,
@@ -497,6 +499,7 @@ impl App {
             input_cursor: 0,
             hist_idx: -1,
             saved_input: Vec::new(),
+            hist_prefix: String::new(),
             completions: Vec::new(),
             completion_idx: 0,
             completion_base: 0,
@@ -1205,27 +1208,49 @@ impl App {
         }
     }
 
-    pub(crate) fn nav_history(&mut self, up: bool) {
+    /// `↑` and `↓` through the commands run. `by_prefix`: only those that begin like what was written.
+    pub(crate) fn nav_history(&mut self, up: bool, by_prefix: bool) {
+        let len = self.cmd_history.len() as i64;
+        let entry = |app: &App, i: i64| app.cmd_history[(len - 1 - i) as usize].clone();
         if up {
-            if self.cmd_history.is_empty() { return; }
+            if self.cmd_history.is_empty() {
+                return;
+            }
             if self.hist_idx == -1 {
                 self.saved_input = self.input_chars.clone();
+                let upto = self.input_cursor.min(self.input_chars.len());
+                self.hist_prefix = self.input_chars[..upto].iter().collect();
             }
-            let next = (self.hist_idx + 1).min(self.cmd_history.len() as i64 - 1);
-            if next == self.hist_idx { return; }
+            let here: String = self.input_chars.iter().collect();
+            let prefix = if by_prefix { self.hist_prefix.clone() } else { String::new() };
+            // (with a prefix, what is already on the line is not offered again)
+            let next = ((self.hist_idx + 1)..len).find(|&i| {
+                let e = entry(self, i);
+                e.starts_with(&prefix) && (prefix.is_empty() || e != here)
+            });
+            let Some(next) = next else { return };
             self.hist_idx = next;
-            let entry = &self.cmd_history[self.cmd_history.len() - 1 - next as usize];
-            self.input_chars = entry.chars().collect();
+            self.input_chars = entry(self, next).chars().collect();
             self.input_cursor = self.input_chars.len();
         } else {
-            if self.hist_idx == -1 { return; }
-            let next = self.hist_idx - 1;
-            self.hist_idx = next;
-            if next == -1 {
-                self.input_chars = self.saved_input.clone();
-            } else {
-                let entry = &self.cmd_history[self.cmd_history.len() - 1 - next as usize];
-                self.input_chars = entry.chars().collect();
+            if self.hist_idx == -1 {
+                return;
+            }
+            let here: String = self.input_chars.iter().collect();
+            let prefix = if by_prefix { self.hist_prefix.clone() } else { String::new() };
+            let next = (0..self.hist_idx).rev().find(|&i| {
+                let e = entry(self, i);
+                e.starts_with(&prefix) && (prefix.is_empty() || e != here)
+            });
+            match next {
+                Some(i) => {
+                    self.hist_idx = i;
+                    self.input_chars = entry(self, i).chars().collect();
+                }
+                None => {
+                    self.hist_idx = -1;
+                    self.input_chars = self.saved_input.clone();
+                }
             }
             self.input_cursor = self.input_chars.len();
         }
@@ -1254,6 +1279,8 @@ impl App {
         self.completion_pool = None;
         self.completion_runs = self.history_store().meta().load().iter().filter_map(|l| crate::recall::Run::parse(l)).collect();
         let found = self.matches(word_start);
+        let before: String = self.input_chars[..word_start].iter().collect();
+        let found = crate::completion::bare_if_nothing_inside(found, &before, &self.cwd);
         let word: String = self.input_chars[word_start..self.input_cursor].iter().collect();
         if found.is_empty() || found == [word.as_str()] {
             return;
@@ -1288,6 +1315,10 @@ impl App {
         }
         let before: String = self.input_chars[..start].iter().collect();
         let Some(kind) = crate::chooser::kind(&before) else { return false };
+        let program = crate::explain::words(&before).first().copied().unwrap_or("");
+        if self.config.choosers_skip.iter().any(|p| p == program) {
+            return false;
+        }
         let list = crate::chooser::list(&kind, &self.cwd);
         let palette = crate::palette::Palette::chooser(&list, &word);
         if palette.shown.is_empty() {

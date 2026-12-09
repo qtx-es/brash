@@ -457,12 +457,14 @@ The bar is edited like bash's readline:
 | `Alt+O` | [take a word of the output](#taking-things-from-the-output) |
 | `Alt+←` / `Alt+→` on an empty line | [back / forward](#back-to-the-directory-before) in the directories you went through |
 | `Alt+V` | an [environment variable](#an-environment-variable-on-the-line) on the line |
+| `Alt+J` | the [jobs in the background](#jobs-in-the-background) |
 | `Alt+P`, `F1` | the [palette](#the-palette) |
 | `Ctrl+D` | delete the character under the cursor; exit on an empty line |
 | `Ctrl+L` | clear the screen |
 | `Ctrl+↑` | choose among the [command blocks](#command-blocks) |
 | `Ctrl+C` | clear the line (while a command runs, the key goes to the program and interrupts it) |
 | `↑` / `↓`, `Ctrl+P` / `Ctrl+N` | previous / next command in the history |
+| `Alt+↑` / `Alt+↓` | the same, but only through the commands that begin with what is written (`grep` and `Alt+↑`: your last greps). With `history_up = "up"` and `history_down = "down"` in [`[keys]`](#keys-of-brash) the arrow alone does it |
 | `Alt+<` / `Alt+>` | first / last entry of the history |
 | `Ctrl+R` | the [history panel](#the-history-panel) (with `history_panel = 0`, incremental search backwards) |
 | `Alt+/` | [search the output](#searching-the-output) |
@@ -488,6 +490,10 @@ alphabetical order. So `c` and `Tab` offers `cargo` before a `cal` you never run
 | `→` | takes it |
 | `Enter` | runs the line as you see it |
 | `Esc` | back to what you wrote, and the list closes |
+
+A single directory is completed with a `/` at the end, to go on into it (`cd repos/` then `Tab`
+again). When there is nothing to go on to it is left without it: for `cd`, a directory with no
+directories inside (`cd solo`); for the rest, an empty one.
 
 While the list is open it follows what you write and rub out: it hides when nothing completes the
 word, comes back when something does, and is over when you go on to another word. To narrow with
@@ -633,14 +639,49 @@ by one). It follows as you write, and with an option half written lists those th
 `--help`, and only programs installed in the system (`/usr`, `/bin`, `/opt`, Homebrew, cargo): a
 script of your own is never run for this.
 
-### Choosing a branch, a process or a container
+### Choosing from a list with `Tab`
 
-`Tab` after `git switch`, `checkout`, `merge`, `rebase` or `branch -d`, after `kill`, and after
-`docker` (or `podman`) `exec`, `logs`, `stop`, `rm`... opens a list with what is known of each: when
-and what was the last commit of a branch, the CPU, time and command of a process, the image and
-state of a container. Type any of it to find one, `Enter` puts it on the line, `Esc` leaves the
-line as it was. When nothing there has what you had written, `Tab` completes as always.
-`choosers = 0` in `[style]` turns it off.
+Where a name goes that a program can list, `Tab` opens a list with what is known of each. Type
+any of it to find one, `Enter` puts it on the line, `Esc` leaves the line as it was. When nothing
+there has what you had written, `Tab` completes as always.
+
+| After | The list |
+|---|---|
+| `git switch`, `checkout`, `merge`, `rebase`, `branch -d` | branches and tags: when, and the last commit |
+| `git add`, `restore`, `checkout --` | the files that changed, and how (modified, staged, untracked...) |
+| `git stash apply`, `pop`, `drop`, `show` | the stashes, with their message |
+| `git cherry-pick`, `show`, `revert` | the last commits, with author and date |
+| `git tag -d` | the tags |
+| `git push`, `pull`, `fetch`, `remote remove`... | the remotes, with their address |
+| `git worktree remove`, `git submodule update` | the worktrees and the submodules |
+| `kill` | the processes: CPU, time and command |
+| `docker` or `podman` `exec`, `logs`, `stop`, `rm`... | the containers: image and state |
+| `docker rmi`, `run`, `image rm`; `volume rm`; `network rm` | images, volumes, networks |
+| `docker compose up`, `logs`, `restart`... (`docker-compose`) | the services of the compose file |
+| `kubectl logs`, `exec`, `describe pod`... | the pods, with their state (follows `-n` and `--context`) |
+| `kubectl -n`, `kubens` | the namespaces |
+| `kubectl config use-context`, `--context`, `kubectx` | the contexts, the current one marked |
+| `systemctl restart`, `status`...; `journalctl -u` | the units, failed first (`--user` is followed) |
+| `mount`, `umount` | the disks that are not mounted, the ones that are |
+| `export`, `unset` | the environment variables |
+| `npm run`, `pnpm run`, `yarn run`, `bun run` | the scripts of `package.json`, with their command |
+| `make`, `just`, `task` | the targets, with their comment |
+| `cargo run --example`, `--bin`, `--test`, `--bench` | those of the project |
+| `pip install -r`, `python -m`, `source` | requirement files, modules, virtual environments |
+| `tmux attach -t` (and `kill-session -t`...) | the sessions, with their windows |
+| `gh pr checkout`, `view`...; `gh issue close`...; `gh run view`... | pull requests, issues, runs |
+
+A program that is not installed, or does not answer in two seconds, offers nothing and `Tab` goes on
+as always; what comes from a cluster or a service is kept for five seconds, so a second `Tab` is
+immediate. `choosers = 0` in `[style]` turns all of it off, and `choosers_skip = kubectl, gh` only
+for those programs.
+
+### Jobs in the background
+
+With the persistent shell, `Alt+J` (`jobs` in `[keys]`) opens a list of the jobs the shell has
+(`sleep 60 &`, `Ctrl+Z` on a program), each with what can be done to it: **bring it to the front**
+(`fg %1`), **go on behind** (`bg %1`, for the stopped ones) or **end it** (`kill %1`). Type to find
+one and `Enter` does it. The list is what the shell said when it last waited for a command.
 
 ### Queuing the next command
 
@@ -842,6 +883,9 @@ counted. `paste_check = 0` in `[style]` turns it off.
 cd_back = "alt+left"
 cd_forward = "alt+right"
 variables = "alt+v"
+jobs = "alt+j"
+history_up = "alt+up"                             # ↑ through the commands that begin like the line ("up": the arrow alone)
+history_down = "alt+down"
 ```
 
 A key is its modifiers (`ctrl`, `alt`, `shift`) and a name, joined with `+`: `alt+left`, `ctrl+shift+k`,
@@ -898,6 +942,7 @@ from the newest (`find 2/7:`).
 |---|---|
 | `↑`, `Enter`, `Alt+/` | the match before (older) |
 | `↓` | the match after (newer) |
+| `Tab`, `Shift+Tab` | the first match of the command after (before): from command to command. The bar says how many commands have it (`find 2/7 in 3 commands:`) |
 | `Esc`, `Ctrl+G` | back to the line |
 
 Small letters match capitals too; a capital in what you write asks for the case as it is. It needs

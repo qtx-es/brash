@@ -23,13 +23,20 @@ pub enum Action {
     CdBack,
     CdForward,
     Variables,
+    Jobs,
+    /// `↑` through the commands that begin like what is written
+    HistoryUp,
+    HistoryDown,
 }
 
 /// Every action: its name in `[keys]`, and its key if the file says nothing.
-pub const ACTIONS: [(Action, &str, &str); 3] = [
+pub const ACTIONS: [(Action, &str, &str); 6] = [
     (Action::CdBack, "cd_back", "alt+left"),
     (Action::CdForward, "cd_forward", "alt+right"),
     (Action::Variables, "variables", "alt+v"),
+    (Action::Jobs, "jobs", "alt+j"),
+    (Action::HistoryUp, "history_up", "alt+up"),
+    (Action::HistoryDown, "history_down", "alt+down"),
 ];
 
 /// A key as it is compared: letters lowercase, with shift told apart only where it means

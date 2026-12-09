@@ -986,6 +986,7 @@ fn find_again(terminal: &mut Term, app: &mut App, change: impl FnOnce(&mut Strin
     if let Some(find) = app.find.as_mut() {
         change(&mut find.query);
         find.search(&app.history);
+        find.index(&app.blocks);
     }
     show_find(terminal, app)
 }
@@ -1026,6 +1027,13 @@ fn find_key(terminal: &mut Term, app: &mut App, k: crossterm::event::KeyEvent, f
         KeyCode::Char('/') if alt => {
             if let Some(find) = app.find.as_mut() {
                 find.step(true);
+            }
+            show_find(terminal, app)?;
+        }
+        // from command to command
+        KeyCode::Tab | KeyCode::BackTab => {
+            if let Some(find) = app.find.as_mut() {
+                find.step_command(k.code == KeyCode::BackTab);
             }
             show_find(terminal, app)?;
         }

@@ -69,6 +69,7 @@ fn entries(recipes: &[crate::recipes::Recipe], keys: &crate::keymap::Keymap) -> 
         configured("Back to the directory before", crate::keymap::Action::CdBack),
         configured("Forward to the directory after", crate::keymap::Action::CdForward),
         configured("Put an environment variable on the line", crate::keymap::Action::Variables),
+        configured("Show the jobs in the background", crate::keymap::Action::Jobs),
         Entry { title: "Run a command again every few seconds".into(), how: "brash-every".into(), action: Line("brash-every 5 ".into()) },
         Entry { title: "Give a long command a short name (alias)".into(), how: "brash-alias".into(), action: Line("brash-alias ".into()) },
         Entry { title: "Tell me when a command ends".into(), how: "brash-notify".into(), action: Line("brash-notify ".into()) },
@@ -102,6 +103,22 @@ impl Palette {
         let mut p = Palette { query: query.to_string(), entries, shown: Vec::new(), selected: 0, verb: "take it" };
         p.search();
         p
+    }
+
+    /// What can be done with the jobs of the shell.
+    pub fn jobs(jobs: &[crate::session::Job]) -> Palette {
+        let mut entries = Vec::new();
+        for j in jobs {
+            let n = j.number;
+            let what = format!("[{n}] {}  {}", if j.stopped { "stopped" } else { "running" }, j.command);
+            entries.push(Entry { title: format!("bring to the front   {what}"), how: format!("fg %{n}"), action: Action::Run(format!("fg %{n}")) });
+            if j.stopped {
+                entries.push(Entry { title: format!("go on behind       {what}"), how: format!("bg %{n}"), action: Action::Run(format!("bg %{n}")) });
+            }
+            entries.push(Entry { title: format!("end it              {what}"), how: format!("kill %{n}"), action: Action::Run(format!("kill %{n}")) });
+        }
+        let shown = (0..entries.len()).collect();
+        Palette { query: String::new(), entries, shown, selected: 0, verb: "do it" }
     }
 
     /// Those that have every word of what is typed.

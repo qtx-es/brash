@@ -11,6 +11,8 @@ pub struct Find {
     pub hits: Vec<usize>,
     /// which of them is being looked at
     pub current: usize,
+    /// the command each of the `hits` belongs to
+    owners: Vec<Option<usize>>,
 }
 
 /// Lower case matches both cases; a capital in what is looked for asks for the case as it is.
@@ -46,6 +48,45 @@ impl Find {
             .map(|(i, _)| i)
             .collect();
         self.current = self.hits.len().saturating_sub(1);
+    }
+
+    /// Say which command each match is in (`base`: the position of `history[0]`).
+    pub fn index(&mut self, blocks: &crate::blocks::Blocks) {
+        let base = blocks.base;
+        self.owners = self
+            .hits
+            .iter()
+            .map(|&h| {
+                let at = base + h;
+                (0..blocks.len()).find(|&i| blocks.get(i).is_some_and(|b| b.start <= at && at < b.end))
+            })
+            .collect();
+    }
+
+    /// In how many commands there are matches.
+    pub fn commands(&self) -> usize {
+        let mut seen: Vec<Option<usize>> = self.owners.clone();
+        seen.sort();
+        seen.dedup();
+        seen.len()
+    }
+
+    /// To the first match of the command before (`older`) or after the one being looked at, going round.
+    pub fn step_command(&mut self, older: bool) {
+        let n = self.hits.len();
+        if n == 0 || self.owners.len() != n {
+            return self.step(older);
+        }
+        let here = self.owners[self.current];
+        let mut at = self.current;
+        for _ in 0..n {
+            at = (at + if older { n - 1 } else { 1 }) % n;
+            if self.owners[at] != here {
+                let owner = self.owners[at];
+                self.current = self.owners.iter().position(|o| *o == owner).unwrap_or(at);
+                return;
+            }
+        }
     }
 
     /// To the match before (`older`) or after, going round.
@@ -118,6 +159,22 @@ mod tests {
         f.query = String::new();
         f.search(&h);
         assert_eq!((f.hits.len(), f.line()), (0, None));
+    }
+
+    #[test]
+    fn it_goes_from_command_to_command() {
+        let mut f = Find { hits: vec![1, 2, 5, 8, 9], current: 4, owners: vec![Some(0), Some(0), Some(1), Some(2), Some(2)], ..Find::default() };
+        assert_eq!(f.commands(), 3);
+        // from the newest command to the one before: its first match
+        f.step_command(true);
+        assert_eq!(f.current, 2);
+        f.step_command(true);
+        assert_eq!(f.current, 0);
+        // round, to the newest
+        f.step_command(true);
+        assert_eq!(f.current, 3);
+        f.step_command(false);
+        assert_eq!(f.current, 0);
     }
 
     #[test]

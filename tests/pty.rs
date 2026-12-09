@@ -1834,3 +1834,78 @@ fn a_dangerous_paste_needs_a_second_enter_and_a_command_can_repeat() {
     std::thread::sleep(Duration::from_millis(1500));
     assert!(!s.text().contains("changed"), "it went on after Esc: {:?}", s.text());
 }
+
+#[test]
+fn tab_lists_what_a_project_has_and_the_jobs_are_at_hand() {
+    let s = Session::start("lists", "command_preview = 0\nhighlight = 0\n[system]\npersistent_shell = 1\n", &[], &[("SHELL", "/bin/bash")]);
+    wait_ready(&s);
+    std::fs::write(s.home.join("package.json"), r#"{ "scripts": { "build": "tsc -p .", "test": "jest --ci" } }"#).unwrap();
+    // the scripts of the project, with what each does
+    std::thread::sleep(Duration::from_millis(500));
+    s.send(b"npm run \t");
+    assert!(s.wait_for("tsc -p .", Duration::from_secs(10)), "{:?}", s.text());
+    // writing finds one, and Enter takes it
+    s.send(b"te\r");
+    std::thread::sleep(Duration::from_millis(500));
+    s.send(b"\x01echo GOT: \r");
+    assert!(s.wait_for("GOT: npm run test", Duration::from_secs(10)), "{:?}", s.text());
+    std::thread::sleep(Duration::from_millis(500));
+    // a job in the background: Alt+J says what can be done with it
+    s.clear();
+    s.send(b"sleep 60 &\r");
+    assert!(s.wait_for("✓", Duration::from_secs(10)), "{:?}", s.text());
+    std::thread::sleep(Duration::from_millis(500));
+    s.clear();
+    s.send(b"\x1bj");
+    assert!(s.wait_for("bring to the front", Duration::from_secs(10)), "{:?}", s.text());
+    assert!(s.text().contains("sleep 60"), "{:?}", s.text());
+    // ending it from there
+    s.send(b"end\r");
+    std::thread::sleep(Duration::from_millis(800));
+    s.clear();
+    s.send(b"jobs; echo DONE$((1+1))\r");
+    assert!(s.wait_for("DONE2", Duration::from_secs(10)), "{:?}", s.text());
+    assert!(!s.text().contains("Running"), "{:?}", s.text());
+}
+
+#[test]
+fn up_goes_through_the_commands_that_begin_like_what_is_written() {
+    let s = Session::start("upprefix", "command_preview = 0\nhighlight = 0\n", &[], &[]);
+    wait_ready(&s);
+    let run = runner(&s);
+    run("echo zq-1-$((1+1))", "zq-1-2");
+    run("echo other-$((1+1))", "other-2");
+    run("echo zq-3-$((1+1))", "zq-3-2");
+    std::thread::sleep(Duration::from_millis(700));
+    s.clear();
+    // `echo zq` and two Alt+Up: the one before the last that begins so, not `other`
+    s.send(b"echo zq\x1b[1;3A\x1b[1;3A\r");
+    assert!(s.wait_for("zq-1-2", Duration::from_secs(10)), "{:?}", s.text());
+    assert!(!s.text().contains("other-2"), "{:?}", s.text());
+    // down comes back to what was written
+    std::thread::sleep(Duration::from_millis(700));
+    s.clear();
+    s.send(b"echo zq\x1b[1;3A\x1b[1;3B-end$((1+1))\r");
+    assert!(s.wait_for("zq-end2", Duration::from_secs(10)), "{:?}", s.text());
+    // the arrow alone goes through all of them: the last, whatever it begins with
+    run("echo plain-$((1+1))", "plain-2");
+    std::thread::sleep(Duration::from_millis(700));
+    s.clear();
+    s.send(b"echo zq\x1b[A\r");
+    assert!(s.wait_for("plain-2", Duration::from_secs(10)), "{:?}", s.text());
+}
+
+#[test]
+fn the_arrow_alone_can_go_by_prefix() {
+    let s = Session::start("uparrow", "command_preview = 0\nhighlight = 0\n[keys]\nhistory_up = \"up\"\nhistory_down = \"down\"\n", &[], &[]);
+    wait_ready(&s);
+    let run = runner(&s);
+    run("echo zq-1-$((1+1))", "zq-1-2");
+    run("echo other-$((1+1))", "other-2");
+    run("echo zq-3-$((1+1))", "zq-3-2");
+    std::thread::sleep(Duration::from_millis(700));
+    s.clear();
+    s.send(b"echo zq\x1b[A\x1b[A\r");
+    assert!(s.wait_for("zq-1-2", Duration::from_secs(10)), "{:?}", s.text());
+    assert!(!s.text().contains("other-2"), "{:?}", s.text());
+}

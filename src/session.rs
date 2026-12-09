@@ -176,6 +176,7 @@ __brash_mark() {{
     export {quiet}
     command env -0 >| {env} 2>/dev/null
     compgen -A alias -A function >| {names_file} 2>/dev/null
+    {{ jobs -l -r; jobs -l -s; }} >| {jobs_file} 2>/dev/null
     printf '\033]6973;{word};%s;%s;%s\007' "$__brash_ec" "$(jobs -p | command wc -l)" "$PWD"
 }}
 PROMPT_COMMAND='__brash_ec=$?; for __brash_p in "${{__brash_user_pc[@]}}"; do __brash_ret "$__brash_ec"; eval "$__brash_p"; done >/dev/null; PS0= PS1= PS2=; __brash_mark'
@@ -183,6 +184,7 @@ PROMPT_COMMAND='__brash_ec=$?; for __brash_p in "${{__brash_user_pc[@]}}"; do __
         aliases = own_aliases_line(),
         names = names.join(" "),
         names_file = shell_quote(&format!("{dir}/names")),
+        jobs_file = shell_quote(&format!("{dir}/jobs")),
         quiet = quiet.join(" "),
     )
 }
@@ -247,6 +249,7 @@ __brash_mark() {{
     export {quiet}
     command env -0 >| {env} 2>/dev/null
     print -rl -- ${{(k)aliases}} ${{(k)functions}} >| {names_file} 2>/dev/null
+    {{ jobs -l -r; jobs -l -s; }} >| {jobs_file} 2>/dev/null
     printf '\033]6973;{word};%s;%s;%s\007' "$__brash_ec" "${{#jobstates}}" "$PWD"
 }}
 __brash_exit() {{ command rm -rf -- {dir} }}
@@ -258,6 +261,7 @@ zshexit_functions+=(__brash_exit)
         quiet = quiet.join(" "),
         env = shell_quote(&format!("{dir}/env")),
         names_file = shell_quote(&format!("{dir}/names")),
+        jobs_file = shell_quote(&format!("{dir}/jobs")),
         dir = shell_quote(dir),
     )
 }
@@ -344,6 +348,11 @@ impl Shell {
             }
         }
         Ok(shell)
+    }
+
+    /// The jobs the shell had when it last waited for a command.
+    pub fn jobs_list(&self) -> Vec<Job> {
+        parse_jobs(&std::fs::read_to_string(self.dir.join("jobs")).unwrap_or_default())
     }
 
     /// Have `line` (`alias gs='git status'`) run in the shell before the next command.
@@ -446,8 +455,57 @@ impl Shell {
     }
 }
 
+/// A job of the shell, as `jobs -l` says it.
+#[derive(Debug, PartialEq, Clone)]
+pub struct Job {
+    pub number: u32,
+    pub stopped: bool,
+    pub command: String,
+}
+
+/// The jobs in what `jobs -l` printed (bash: `[1]+ 123 Stopped   vim a`; zsh: `[1]  + 123 suspended  vim a`).
+pub fn parse_jobs(text: &str) -> Vec<Job> {
+    let mut jobs: Vec<Job> = text
+        .lines()
+        .filter_map(|line| {
+            let rest = line.trim_start().strip_prefix('[')?;
+            let (number, rest) = rest.split_once(']')?;
+            let mut words = rest.split_whitespace().skip_while(|w| matches!(*w, "+" | "-")).peekable();
+            let first = words.next()?;
+            // (`+` or `-` may be stuck to the bracket: `]+`)
+            let first = if first.chars().all(|c| c.is_ascii_digit()) { first } else { words.next()? };
+            let _pid: u32 = first.parse().ok()?;
+            let state = words.next()?;
+            let mut command: Vec<&str> = words.collect();
+            // (`(tty output)`, `(signal)`)
+            if command.first().is_some_and(|w| w.starts_with('(')) {
+                if let Some(end) = command.iter().position(|w| w.ends_with(')')) {
+                    command.drain(..=end);
+                }
+            }
+            let command = command.join(" ");
+            let command = command.strip_suffix(" &").unwrap_or(&command).to_string();
+            Some(Job { number: number.trim().parse().ok()?, stopped: matches!(state.to_lowercase().as_str(), "stopped" | "suspended"), command })
+        })
+        .collect();
+    jobs.sort_by_key(|j| j.number);
+    jobs.dedup_by_key(|j| j.number);
+    jobs
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_jobs_are_read() {
+        use super::*;
+        let bash = "[2]- 4242 Running                 sleep 100 &\n[1]+ 4241 Stopped                 vim a b\n";
+        assert_eq!(parse_jobs(bash), vec![Job { number: 1, stopped: true, command: "vim a b".into() }, Job { number: 2, stopped: false, command: "sleep 100".into() }]);
+        let zsh = "[1]  - 4241 running    sleep 100\n[2]  + 4242 suspended  less x\n[3]    4243 suspended (tty output)  cat\n";
+        let found = parse_jobs(zsh);
+        assert_eq!(found.iter().map(|j| (j.number, j.stopped, j.command.as_str())).collect::<Vec<_>>(), [(1, false, "sleep 100"), (2, true, "less x"), (3, true, "cat")]);
+        assert!(parse_jobs("").is_empty());
+    }
+
     use super::*;
 
     #[test]

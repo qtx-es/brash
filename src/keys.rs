@@ -492,6 +492,7 @@ impl App {
         }
         if self.hist_idx == -1 {
             self.saved_input = self.input_chars.clone();
+            self.hist_prefix.clear();
         }
         self.hist_idx = idx;
         self.input_chars = if idx < 0 {
@@ -568,8 +569,8 @@ impl App {
                     self.input_cursor = 0;
                     self.hist_idx = -1;
                 }
-                'p' => self.nav_history(true),
-                'n' => self.nav_history(false),
+                'p' => self.nav_history(true, false),
+                'n' => self.nav_history(false, false),
                 'j' | 'm' => return self.enter(),
                 'r' if self.config.history_panel => self.open_recall(),
                 'r' | 's' => {
@@ -634,7 +635,7 @@ impl App {
 
     /// `↑`/`↓` inside a command of several lines. (Going through the history, with the cursor
     /// still at the end, they go on through it.)
-    fn line_step(&mut self, up: bool) -> bool {
+    pub(crate) fn line_step(&mut self, up: bool) -> bool {
         if self.hist_idx >= 0 && self.input_cursor == self.input_chars.len() {
             return false;
         }
@@ -670,8 +671,8 @@ impl App {
         match code {
             KeyCode::Up if self.line_step(true) => {}
             KeyCode::Down if self.line_step(false) => {}
-            KeyCode::Up => self.nav_history(true),
-            KeyCode::Down => self.nav_history(false),
+            KeyCode::Up => self.nav_history(true, false),
+            KeyCode::Down => self.nav_history(false, false),
             KeyCode::Left => self.input_cursor = self.input_cursor.saturating_sub(1),
             KeyCode::Right | KeyCode::End if self.accept_preview() => {}
             KeyCode::Right => self.input_cursor = (self.input_cursor + 1).min(self.input_chars.len()),
@@ -889,6 +890,7 @@ impl App {
                 0 if len == 0 => "find: ".to_string(),
                 0 => "find (nothing): ".to_string(),
                 // counted from the newest, which is where it starts
+                _ if find.commands() > 1 => format!("find {}/{n} in {} commands: ", n - find.current, find.commands()),
                 _ => format!("find {}/{n}: ", n - find.current),
             };
             return Some((label, query, len));

@@ -251,6 +251,8 @@ pub struct Config {
     pub hide_secrets: bool,
     /// `[style] choosers` (default 1): `Tab` opens a list of branches, processes or containers.
     pub choosers: bool,
+    /// `[style] choosers_skip`: programs whose arguments `Tab` does not list (`kubectl, gh`)
+    pub choosers_skip: Vec<String>,
     /// `[system] select_hint` (default 1): tell, when the mouse tries to select text and brash does
     /// not, that `Shift` is needed.
     pub select_hint: bool,
@@ -345,6 +347,7 @@ impl Default for Config {
             persistent_shell: true,
             hide_secrets: true,
             choosers: true,
+            choosers_skip: Vec::new(),
             select_hint: true,
             auto_upgrade: true,
             auto_upgrade_line: None,
@@ -774,7 +777,7 @@ pub fn parse_full(text: &str) -> (Config, Vec<String>) {
                         cfg.startup_cmd = Some(value.trim().to_string());
                     }
                 }
-                "banner" | "show_banner" | "mode" | "cycle" | "shift_tab_mode" | "command_preview" | "history_panel" | "highlight" | "suggest" | "progress" | "choosers" | "paste_check" | "ask_bar" | "completion_accept" | "completion_anywhere" | "completion_from" | "tmux_title" | "tmux_mark" | "theme" | "logo_fx" | "logo_fx_ms" | "bottom_margin" | "command_history" => {
+                "banner" | "show_banner" | "mode" | "cycle" | "shift_tab_mode" | "command_preview" | "history_panel" | "highlight" | "suggest" | "progress" | "choosers" | "choosers_skip" | "paste_check" | "ask_bar" | "completion_accept" | "completion_anywhere" | "completion_from" | "tmux_title" | "tmux_mark" | "theme" | "logo_fx" | "logo_fx_ms" | "bottom_margin" | "command_history" => {
                     warn(format!("\"{}\" belongs in [style], not in [system]", key))
                 }
                 _ => warn(format!("unknown key \"{}\" in [system] (the keys are shell, fixed_bar, select_hint, auto_upgrade, update_notice, selection, scrollback_lines, history_file, history_size, persistent_shell, hide_secrets, notify, notify_after, notify_when, notify_command, editor and cmd)", key)),
@@ -808,6 +811,7 @@ pub fn parse_full(text: &str) -> (Config, Vec<String>) {
                 Some(b) => cfg.paste_check = b,
                 None => warn(format!("paste_check must be 0 or 1, not \"{}\"", value)),
             },
+            "choosers_skip" => cfg.choosers_skip = value.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect(),
             "choosers" => match parse_bool_opt(&value) {
                 Some(b) => cfg.choosers = b,
                 None => warn(format!("choosers must be 0 or 1, not \"{}\"", value)),

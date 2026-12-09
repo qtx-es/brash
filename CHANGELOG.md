@@ -3,6 +3,22 @@
 `brash-update` prints the entries of the versions after yours before it offers to update.
 The headings are the version numbers (`## 0.1.5`); keep them that way.
 
+## 0.1.26
+- `Tab` opens a list in many more places: changed files, stashes, commits, tags, remotes and worktrees of
+  `git`; pods, namespaces and contexts of `kubectl`; compose services, images, volumes and networks of
+  `docker`; units of `systemctl` and `journalctl -u`; disks for `mount`/`umount`; `export`/`unset`;
+  scripts of `package.json`; `make`, `just` and `task` targets; cargo examples, bins and tests; requirement
+  files, modules and virtual environments; `tmux` sessions; and pull requests, issues and runs of `gh`.
+  What comes from a cluster or a service is kept five seconds. `choosers_skip = kubectl, gh` turns it off
+  for some programs.
+- `Alt+↑` and `Alt+↓` go through the commands that begin with what is written (`grep` and `Alt+↑`: your last
+  greps). `history_up = "up"` and `history_down = "down"` in `[keys]` make the arrows alone do it.
+- A single directory is completed without the final `/` when there is nothing to go on to: for `cd`, one with
+  no directories inside; for the rest, an empty one.
+- `Alt+J` (`jobs` in `[keys]`): the jobs in the background, to bring one to the front, send it behind or end it.
+- Searching the output (`Alt+/`): `Tab` and `Shift+Tab` go from command to command, and the bar says in how many
+  commands there are matches.
+
 ## 0.1.25
 - A command that waits for you (`[Y/n]`, a password, `Press Enter`, a menu) shows its question **on the
   bar**, highlighted: the list of answers in color, what you type next to it, the default underlined, and

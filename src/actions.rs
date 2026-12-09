@@ -385,6 +385,20 @@ impl App {
                 self.dismiss_completions();
                 self.open_variables();
             }
+            A::HistoryUp | A::HistoryDown => {
+                let up = action == A::HistoryUp;
+                // (set to the arrow itself, it still moves in the list of completions, and in the lines of a command)
+                if !self.completions.is_empty() {
+                    return false;
+                }
+                if !self.line_step(up) {
+                    self.nav_history(up, true);
+                }
+            }
+            A::Jobs => {
+                self.dismiss_completions();
+                self.open_jobs();
+            }
         }
         true
     }
@@ -430,6 +444,20 @@ impl App {
             self.input_cursor = start;
         }
         self.palette = Some(palette);
+    }
+
+    /// The jobs of the shell that stays, to bring one back, send it behind or end it.
+    pub(crate) fn open_jobs(&mut self) {
+        if self.is_running() {
+            self.show_toast("a command is running");
+            return;
+        }
+        let jobs = self.session.as_ref().map(|s| s.jobs_list()).unwrap_or_default();
+        if jobs.is_empty() {
+            self.show_toast(if self.session.is_some() { "no jobs in the background" } else { "jobs need the persistent shell (persistent_shell = 1)" });
+            return;
+        }
+        self.palette = Some(crate::palette::Palette::jobs(&jobs));
     }
 
     /// The table in what block `i` printed.
