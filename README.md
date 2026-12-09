@@ -39,7 +39,7 @@ so your aliases and tools keep working.
   environment variable on the line, `Tab` after `ssh` offers your hosts, `brash-every` repeats a
   command saying what changed, a long command tells you when it ends, repeated commands are offered
   an alias, and a dangerous paste asks for a second `Enter`. The keys can be changed in `[keys]`.
-* **A persistent shell** if you want it (`persistent_shell = 1`, bash or zsh): variables, `source` and jobs
+* **A persistent shell** by default (bash or zsh; `persistent_shell = 0` turns it off): variables, functions (oh-my-zsh), `source` and jobs
   (`Ctrl+Z`, `fg`, `bg`) stay.
 * **Click to copy**: a click on the git branch, tag or remote, the directory, the IP addresses
   (and the segments you choose) copies it. `pushd` / `popd` (`+` / `-`) keep a stack of

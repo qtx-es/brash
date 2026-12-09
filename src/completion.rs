@@ -329,6 +329,14 @@ fn complete_first_token(word: &str, cwd: &str, anywhere: bool) -> Vec<String> {
     for p in complete_file_path(word, cwd, true, anywhere) {
         matches.insert(p);
     }
+    // the aliases (and, in the shell that stays, its functions): oh-my-zsh is made of them
+    if !word.is_empty() {
+        for name in crate::executor::alias_names().into_iter().chain(crate::session::all_names()) {
+            if fits(&name, word, anywhere) {
+                matches.insert(name);
+            }
+        }
+    }
     matches.extend(builtin_matches(word, anywhere));
 
     let mut v: Vec<String> = matches.into_iter().collect();

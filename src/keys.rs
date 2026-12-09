@@ -161,6 +161,13 @@ impl App {
     // Returns true if the app should exit.
     pub fn handle_key(&mut self, key: KeyEvent) -> bool {
         if self.is_running() {
+            // `Esc` ends brash-watch and brash-every even while a run is going: it is for them, not for
+            // what runs (a full-screen program keeps every key)
+            if self.watch.is_some() && key.code == KeyCode::Esc && key.modifiers.is_empty() && !self.relay.active && self.typing_next.is_none() {
+                self.watch = None;
+                self.show_toast("no longer watching");
+                return false;
+            }
             if !self.queue_key(key) {
                 self.forward_key_to_pty(key);
             }

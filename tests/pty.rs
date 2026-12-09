@@ -1807,6 +1807,7 @@ fn a_dangerous_paste_needs_a_second_enter_and_a_command_can_repeat() {
     s.send(b"brash-every 0.5 date +%s%N\r");
     assert!(s.wait_for("changed: +1", Duration::from_secs(15)), "{:?}", s.text());
     s.send(b"\x1b");
+    assert!(s.wait_for("no longer watching", Duration::from_secs(10)), "{:?}", s.text());
     std::thread::sleep(Duration::from_millis(1500));
     s.clear();
     std::thread::sleep(Duration::from_millis(1500));

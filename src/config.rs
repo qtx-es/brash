@@ -240,7 +240,8 @@ pub struct Config {
     /// `[system] fixed_bar` (default 1): brash scrolls the output with the mouse wheel itself, and the
     /// bar (with the rows above and under it) stays where it is.
     pub fixed_bar: bool,
-    /// `[system] persistent_shell` (default 0): one bash runs every command (see `session`).
+    /// `[system] persistent_shell` (default 1): one bash or zsh runs every command (see `session`); 0 runs
+    /// each one apart.
     pub persistent_shell: bool,
     /// `[system] hide_secrets` (default 1): what looks like a password or a token is hidden in
     /// what is made to share.
@@ -337,7 +338,7 @@ impl Default for Config {
             editor: None,
             startup_cmd: None,
             fixed_bar: true,
-            persistent_shell: false,
+            persistent_shell: true,
             hide_secrets: true,
             choosers: true,
             select_hint: true,
@@ -954,6 +955,12 @@ pub fn parse_full(text: &str) -> (Config, Vec<String>) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_shell_stays_unless_told_otherwise() {
+        assert!(parse("").persistent_shell);
+        assert!(!parse("[system]\npersistent_shell = 0").persistent_shell);
+    }
+
     fn shown(c: &Config) -> [Option<String>; BAR_PROMPTS] {
         c.clone().bar_fields().map(|f| f.clone())
     }

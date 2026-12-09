@@ -100,8 +100,12 @@ impl LineBuffer {
         self.escape.push(ch);
         let bytes = self.escape.as_bytes();
         let csi = bytes.get(1) == Some(&b'[');
+        // `ESC ] ... BEL` (or `ESC \`): the title of the window, the directory, a hyperlink...
+        let osc = bytes.get(1) == Some(&b']');
         let ended = if csi {
             bytes.len() > 2 && !('\x20'..='\x3f').contains(&ch)
+        } else if osc {
+            ch == '\x07' || (ch == '\\' && self.escape.ends_with("\x1b\\"))
         } else {
             // not a CSI: nothing here moves the cursor, so it goes into the text as it comes
             true
@@ -110,6 +114,14 @@ impl LineBuffer {
             return;
         }
         let seq = std::mem::take(&mut self.escape);
+        if osc {
+            // it is for the terminal, not for the text (oh-my-zsh sets the title after every command);
+            // only a hyperlink goes on, for whoever shows the line
+            if ended && seq.starts_with("\x1b]8;") {
+                seq.chars().for_each(|c| self.write(c));
+            }
+            return;
+        }
         let params = if csi { &seq[2..seq.len() - ch.len_utf8()] } else { "" };
         let n = params.parse::<usize>().unwrap_or(0);
         match ch {
@@ -153,6 +165,18 @@ impl LineBuffer {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn what_is_for_the_terminal_is_not_text() {
+        let mut b = LineBuffer::default();
+        // the title of the window, ended by BEL or by ST, in the middle of the text
+        assert_eq!(b.process(b"a\x1b]2;user@host:~/dir\x07b\x1b]0;other\x1b\\c\n"), vec![line("abc")]);
+        // in two pieces
+        assert!(b.process(b"x\x1b]2;tit").is_empty());
+        assert_eq!(b.process(b"le\x07y\n"), vec![line("xy")]);
+        // a hyperlink stays, for whoever shows the line
+        assert_eq!(b.process(b"\x1b]8;;http://x.org\x1b\\link\x1b]8;;\x1b\\\n"), vec![line("\x1b]8;;http://x.org\x1b\\link\x1b]8;;\x1b\\")]);
+    }
+
     use super::*;
     use Output::{Line, Rewrite};
 

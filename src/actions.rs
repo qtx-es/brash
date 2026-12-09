@@ -419,6 +419,7 @@ impl App {
                 }
                 _ => Err("brash-share [svg|md]".to_string()),
             },
+            "brash-doctor" => Ok(crate::executor::shell_report().into_iter().chain([format!("persistent:  {}", if self.config.persistent_shell { "on" } else { "off" })]).collect()),
             "brash-watch" => return self.start_watch(rest),
             "brash-every" => return self.start_every(rest),
             "brash-alias" => self.alias_command(rest),
@@ -729,6 +730,13 @@ impl App {
         let lines: Vec<String> = self.history.iter().chain(&self.scrollback).skip(skip).map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect()).collect();
         let output = lines[lines.len().saturating_sub(LOOKED_AT)..].join("\n");
         let names = if code == 127 { crate::completion::command_names() } else { Vec::new() };
+        // a function of your shell (oh-my-zsh is full of them) does not exist in a command run apart:
+        // that is what to say, not a guess at a typo
+        let function = if self.config.persistent_shell { None } else { crate::executor::missing_command(&output).filter(|n| crate::executor::is_shell_function(n)) };
+        if let Some(name) = function {
+            self.show_toast(format!("{name} is a function of your shell: persistent_shell = 1 in [system] makes it work"));
+            return;
+        }
         self.suggestion = crate::suggest::after(&self.running_command, code, &output, &names, &self.cmd_history);
         if self.suggestion.is_some() {
             self.show_toast("did you mean this? → takes it");

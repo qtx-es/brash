@@ -391,8 +391,9 @@ brash does not change directory.
 
 ### The persistent shell and its jobs
 
-With `persistent_shell = 1` in `[system]`, and bash or zsh as your shell, one shell stays for the
-whole session and runs every command:
+With bash or zsh as your shell (and `persistent_shell = 1` in `[system]`, which is the default), one
+shell stays for the whole session and runs every command; with another shell, or with
+`persistent_shell = 0`, each command runs apart (your aliases are read, but not your functions):
 
 * variables, functions, `source venv/bin/activate`, `shopt`/`setopt` and the like stay from one
   command to the next, and your `.bashrc` or `.zshrc` is read as any interactive shell reads it
@@ -993,7 +994,7 @@ Rules:
 | Key | Default | Meaning |
 |---|---|---|
 | `shell` | `$SHELL` | The shell commands run with: a path (`/bin/zsh`) or a name found in the `PATH` (`fish`). `~` is expanded. |
-| `persistent_shell` | `0` | `0` or `1`: with bash or zsh, [one shell runs every command](#the-persistent-shell-and-its-jobs): variables, functions and jobs stay. |
+| `persistent_shell` | `1` | `1` or `0`: with bash or zsh (other shells run each command apart), [one shell runs every command](#the-persistent-shell-and-its-jobs): variables, functions and jobs stay. |
 | `hide_secrets` | `1` | `0` or `1`: [hide what looks like a password or a token](#hidden-secrets) in what is made to share. |
 | `notify` | `bell` | How a [long command that ends](#telling-you-when-a-command-ends) elsewhere is told: `bell`, `osc`, `command` or `0`. |
 | `notify_after` | `30` | Seconds that make a command long; `0` never. |

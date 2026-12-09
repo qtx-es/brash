@@ -174,10 +174,11 @@ fn shell_kind(shell: &str) -> ShellKind {
 /// file may print things of its own (and what is read here is going to be run).
 fn alias_listing_command(kind: ShellKind) -> &'static str {
     match kind {
-        ShellKind::Zsh => "alias -L",
+        ShellKind::Zsh => "alias -L; echo BRASH-FUNCTIONS; print -rl -- ${(k)functions}",
         ShellKind::Fish => {
             "echo BRASH-ALIASES-BEGIN; for f in (functions -n); if string match -q 'alias *' -- (functions -Dv $f)[-1]; functions $f; end; end; echo BRASH-ALIASES-END"
         }
+        ShellKind::Bash => "alias; echo BRASH-FUNCTIONS; compgen -A function",
         _ => "alias",
     }
 }
@@ -232,8 +233,71 @@ fn load_aliases() -> String {
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
     // a startup file that never finishes costs the aliases, not the whole session
-    let Some((_, out)) = output_within(&mut c, ALIAS_TIMEOUT) else { return String::new() };
-    parse_aliases(&String::from_utf8_lossy(&out), kind)
+    let started = std::time::Instant::now();
+    let Some((_, out)) = output_within(&mut c, ALIAS_TIMEOUT) else {
+        let _ = STATUS.set((started.elapsed(), false));
+        return String::new();
+    };
+    let _ = STATUS.set((started.elapsed(), true));
+    let text = String::from_utf8_lossy(&out);
+    // (after the marker: the names of the functions of the shell, which a command run apart does not have)
+    let (aliases, functions) = text.split_once("BRASH-FUNCTIONS\n").unwrap_or((&text, ""));
+    let names: std::collections::HashSet<String> = functions.lines().map(str::trim).filter(|n| !n.is_empty() && !n.starts_with('_') && n.chars().all(|c| c.is_alphanumeric() || "_-.:+".contains(c))).map(String::from).collect();
+    let _ = FUNCTIONS.set(names);
+    parse_aliases(aliases, kind)
+}
+
+/// How long the shell took to list its aliases, and whether it did (it is given a few seconds).
+static STATUS: std::sync::OnceLock<(std::time::Duration, bool)> = std::sync::OnceLock::new();
+/// The functions of the interactive shell (zsh and bash): what oh-my-zsh is made of, besides aliases.
+static FUNCTIONS: std::sync::OnceLock<std::collections::HashSet<String>> = std::sync::OnceLock::new();
+
+/// Is `name` a function of your interactive shell? (False while it is still being read.)
+pub fn is_shell_function(name: &str) -> bool {
+    FUNCTIONS.get().is_some_and(|f| f.contains(name))
+}
+
+/// The command that "command not found" is about, in what a failed command printed.
+pub fn missing_command(output: &str) -> Option<String> {
+    output.lines().find_map(|line| {
+        let line = line.trim();
+        if let Some((_, name)) = line.split_once("command not found: ") {
+            return name.split_whitespace().next().map(String::from);
+        }
+        let before = line.strip_suffix(": command not found")?;
+        before.rsplit(": ").next().map(|n| n.trim().to_string())
+    })
+}
+
+/// What `brash-doctor` says of the aliases and functions of your shell.
+pub fn shell_report() -> Vec<String> {
+    let shell = shell();
+    let kind = shell_kind(&shell);
+    // (waits for the reading, if it is still going)
+    let defs = ALIASES.get_or_init(load_aliases);
+    let (took, read) = STATUS.get().copied().unwrap_or_default();
+    let aliases = defs.matches("alias ").count();
+    let functions = FUNCTIONS.get().map_or(0, |f| f.len());
+    let mut out = vec![format!("shell:      {shell} ({kind:?})")];
+    if kind == ShellKind::Other {
+        out.push("            only bash, zsh and fish are asked for their aliases".to_string());
+    } else if read {
+        out.push(format!("aliases:    {aliases} read from your startup files in {:.1}s", took.as_secs_f32()));
+        if aliases == 0 {
+            out.push("            none found: are they defined in a file that an interactive shell does not read?".to_string());
+        }
+    } else {
+        out.push(format!("aliases:    NOT read: the shell did not finish its startup in {}s (a slow plugin? a question it asks?)", ALIAS_TIMEOUT.as_secs()));
+        out.push("            try:  time zsh -i -c exit     (or with bash)".to_string());
+    }
+    if matches!(kind, ShellKind::Zsh | ShellKind::Bash) {
+        out.push(format!("functions:  {functions} in your shell: they only exist with persistent_shell = 1 in [system]"));
+    }
+    if std::env::var_os("ZSH").is_some() || std::path::Path::new(&std::env::var("HOME").unwrap_or_default()).join(".oh-my-zsh").is_dir() {
+        out.push("oh-my-zsh:  found. Its utilities (take, extract, git_current_branch...) are functions, and so are the".to_string());
+        out.push("            aliases that call them (gpsup...): they work with persistent_shell = 1".to_string());
+    }
+    out
 }
 
 /// Start loading aliases in the background (first command waits if still running).
@@ -314,6 +378,25 @@ fn alias_body(defs: &str, name: &str) -> Option<String> {
         rest = &after[after.char_indices().nth(k).map_or(after.len(), |(b, _)| b)..];
     }
     None
+}
+
+/// The names of the aliases of `defs` (the `alias a='x'; alias b='y'; ` text of `parse_aliases`).
+fn names_in(defs: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for part in defs.split("alias ").skip(1) {
+        let name: String = part.chars().take_while(|c| !c.is_whitespace() && *c != '=').collect();
+        if !name.is_empty() && !name.starts_with('-') && !out.contains(&name) {
+            out.push(name);
+        }
+    }
+    out
+}
+
+/// The aliases there are (those of your shell, once read, and those of brash).
+pub fn alias_names() -> Vec<String> {
+    let mut names = ALIASES.get().map(|d| names_in(d)).unwrap_or_default();
+    names.extend(crate::aliases::all().into_iter().map(|(n, _)| n));
+    names
 }
 
 /// Is there an alias `name`? (False while they are still being read.)
@@ -836,6 +919,23 @@ mod shell_tests {
 
 #[cfg(test)]
 mod tests {
+    use super::{missing_command, names_in};
+
+    #[test]
+    fn the_names_of_the_aliases() {
+        assert_eq!(names_in("alias gst='git status'; alias ll='ls -lah'; alias -- -='cd -'; alias gst='x'; "), vec!["gst", "ll"]);
+        assert!(names_in("").is_empty());
+    }
+
+    #[test]
+    fn the_command_that_was_not_found() {
+        assert_eq!(missing_command("(eval):1: command not found: take"), Some("take".into()));
+        assert_eq!(missing_command("zsh:1: command not found: gpsup extra"), Some("gpsup".into()));
+        assert_eq!(missing_command("bash: line 1: take: command not found"), Some("take".into()));
+        assert_eq!(missing_command("take: command not found"), Some("take".into()));
+        assert_eq!(missing_command("some other error"), None);
+    }
+
     #[test]
     fn an_alias_of_a_builtin_is_expanded_for_brash() {
         use super::expand_builtin_alias_in;

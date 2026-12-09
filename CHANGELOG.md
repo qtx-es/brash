@@ -3,6 +3,16 @@
 `brash-update` prints the entries of the versions after yours before it offers to update.
 The headings are the version numbers (`## 0.1.5`); keep them that way.
 
+## 0.1.24
+- (The release of 0.1.23 did not get published: what it brought is here, with what follows.)
+- **The shell now stays by default** (`persistent_shell = 1`) with bash or zsh: your functions (oh-my-zsh
+  is made of them), `source` and jobs work from one command to the next. `persistent_shell = 0` brings
+  back one shell for each command.
+- oh-my-zsh: the title of the window that it sets after each command is no longer printed as text, the
+  aliases (and functions) are completed with `Tab`, and `brash-doctor` says what brash read from your
+  shell. Without the persistent shell, a command that is a function of your shell says so.
+- `Esc` stops `brash-every` and `brash-watch` even while a run is going.
+
 ## 0.1.23
 - `Alt+←` / `Alt+→` go back and forward through the directories you went through; `Alt+V` puts an
   environment variable on the line (secrets are not shown). Their keys, and more to come, are in the

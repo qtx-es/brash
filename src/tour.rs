@@ -111,7 +111,7 @@ const PAGES: &[Page] = &[
     },
     Page {
         title: "A shell that stays",
-        text: "With persistent_shell = 1 in brash.conf, one bash or zsh runs everything: variables, source and background jobs stay from one command to the next.",
+        text: "With bash or zsh, one shell runs everything (persistent_shell = 0 turns it off): variables, source and background jobs stay from one command to the next.",
         keys: &[("Ctrl+Z", "stop the program"), ("fg  bg  jobs", "as always")],
         demo: &[Type("export STAGE=test"), Run, Type("sleep 100"), Run, Key("Ctrl+Z"), Out("~ [1]+  Stopped   sleep 100"), Type("bg; echo $STAGE"), Run, Out(" [1]+ sleep 100 &"), Out(" test")],
         example: "jobs",
