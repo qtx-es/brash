@@ -76,6 +76,108 @@ pub fn read(word: &str, cwd: &str) -> Option<Link> {
     Some(Link::File { path, line, column })
 }
 
+/// What a click on `word` copies, if it is something that is copied (a web address, a path that
+/// exists, an e-mail, an IP address, a UUID or a commit hash), as it is written.
+pub fn copyable(word: &str, cwd: &str) -> Option<String> {
+    let around = |c: char| "\"'`()[]{}<>,;".contains(c);
+    let word = word.trim_start_matches(around).trim_end_matches(|c| around(c) || c == '.' || c == ':');
+    if word.is_empty() {
+        return None;
+    }
+    if let Some(Link::Url(url)) = read(word, cwd) {
+        return Some(url);
+    }
+    // a path, with or without the `:line:column` that follows it
+    let (name, ..) = split_position(word);
+    let path = match (name.strip_prefix("~/"), dirs::home_dir()) {
+        (Some(rest), Some(home)) => home.join(rest),
+        _ => Path::new(cwd).join(name),
+    };
+    let pathlike = name.contains('/') || name.contains('.') || path.is_dir();
+    if !name.is_empty() && pathlike && path.exists() {
+        return Some(word.to_string());
+    }
+    let hex = |s: &str| s.chars().all(|c| c.is_ascii_hexdigit());
+    let is_uuid = word.len() == 36 && word.split('-').map(str::len).eq([8, 4, 4, 4, 12]) && word.split('-').all(hex);
+    let is_hash = (7..=64).contains(&word.len()) && hex(word) && word.chars().any(|c| c.is_ascii_digit()) && word.chars().any(|c| c.is_ascii_alphabetic());
+    let is_ip = {
+        let host = word.split_once(':').map_or(word, |(h, _)| h);
+        host.split('.').count() == 4 && host.split('.').all(|p| p.parse::<u8>().is_ok())
+    };
+    let is_mail = word.split_once('@').is_some_and(|(user, host)| !user.is_empty() && host.contains('.') && !host.starts_with('.') && !host.ends_with('.') && !host.contains('@'));
+    (is_uuid || is_hash || is_ip || is_mail).then(|| word.to_string())
+}
+
+thread_local! {
+    /// What `copyable` said of each word, for a few seconds (a path is looked for on disk).
+    static SEEN: std::cell::RefCell<std::collections::HashMap<(String, String), (std::time::Instant, bool)>> = std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+/// `copyable`, remembered for 3 seconds: it is asked of every word on the screen, again and again.
+fn is_copyable(word: &str, cwd: &str) -> bool {
+    const KEPT: std::time::Duration = std::time::Duration::from_secs(3);
+    SEEN.with(|seen| {
+        let mut seen = seen.borrow_mut();
+        let key = (word.to_string(), cwd.to_string());
+        if let Some((at, yes)) = seen.get(&key) {
+            if at.elapsed() < KEPT {
+                return *yes;
+            }
+        }
+        if seen.len() > 4000 {
+            seen.clear();
+        }
+        let yes = copyable(word, cwd).is_some();
+        seen.insert(key, (std::time::Instant::now(), yes));
+        yes
+    })
+}
+
+/// Give `color` to what a click on row `y` of `buf` would copy, where the text has no color of its
+/// own (what a program colored stays as it is).
+pub fn mark(buf: &mut ratatui::buffer::Buffer, y: u16, cwd: &str, color: ratatui::style::Color) {
+    let apart = |s: &str| s.chars().all(|c| c.is_whitespace() || c == '│' || c == '▎');
+    let mut cells: Vec<(u16, String)> = Vec::new();
+    let mut skip = 0;
+    for x in 0..buf.area.width {
+        if skip > 0 {
+            skip -= 1;
+            continue;
+        }
+        let symbol = buf[(x, y)].symbol().to_string();
+        skip = ratatui::text::Span::raw(symbol.as_str()).width().saturating_sub(1);
+        cells.push((x, symbol));
+    }
+    let around = |c: char| "\"'`()[]{}<>,;".contains(c);
+    let mut i = 0;
+    while i < cells.len() {
+        if apart(&cells[i].1) {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < cells.len() && !apart(&cells[i].1) {
+            i += 1;
+        }
+        let chars: Vec<char> = cells[start..i].iter().filter_map(|c| c.1.chars().next()).collect();
+        // (without the punctuation of the sentence around it)
+        let a = chars.iter().position(|&c| !around(c)).unwrap_or(chars.len());
+        let b = chars.iter().rposition(|&c| !(around(c) || c == '.' || c == ':')).map_or(a, |p| p + 1);
+        if b <= a + 2 {
+            continue;
+        }
+        let word: String = chars[a..b].iter().collect();
+        if is_copyable(&word, cwd) {
+            for (x, _) in &cells[start + a..start + b] {
+                let cell = &mut buf[(*x, y)];
+                if cell.fg == ratatui::style::Color::Reset {
+                    cell.set_fg(color);
+                }
+            }
+        }
+    }
+}
+
 /// The command that opens `path` in `editor` (as `$VISUAL` or `$EDITOR` have it) at the line.
 pub fn editor_command(editor: &str, path: &Path, line: Option<u32>, column: Option<u32>) -> String {
     let file = crate::executor::shell_quote(&path.to_string_lossy());
@@ -163,5 +265,44 @@ mod tests {
         assert_eq!(editor_command("/usr/bin/code --wait", p, Some(3), Some(2)), "/usr/bin/code --wait -g '/a b/x':3:2");
         assert_eq!(editor_command("hx", p, Some(3), None), "hx '/a b/x':3");
         assert_eq!(editor_command("emacs -nw", p, None, None), "emacs -nw '/a b/x'");
+    }
+
+    #[test]
+    fn what_a_click_copies() {
+        let cwd = std::env::temp_dir().to_string_lossy().into_owned();
+        let c = |w: &str| copyable(w, &cwd);
+        assert_eq!(c("(https://example.com/a?b=1)."), Some("https://example.com/a?b=1".to_string()));
+        assert_eq!(c("/usr"), Some("/usr".to_string()));
+        assert_eq!(c("/usr/bin,"), Some("/usr/bin".to_string()));
+        assert_eq!(c("/no/such/path"), None);
+        assert_eq!(c("me@example.com"), Some("me@example.com".to_string()));
+        assert_eq!(c("10.0.0.1:8080"), Some("10.0.0.1:8080".to_string()));
+        assert_eq!(c("999.0.0.1"), None);
+        assert_eq!(c("550e8400-e29b-41d4-a716-446655440000"), Some("550e8400-e29b-41d4-a716-446655440000".to_string()));
+        assert_eq!(c("3f2a9c1"), Some("3f2a9c1".to_string()));
+        // plain words and numbers are not
+        assert_eq!(c("hello"), None);
+        assert_eq!(c("1234567"), None);
+        assert_eq!(c("deadbeef"), None);
+        assert_eq!(c("a@b"), None);
+        assert_eq!(c(""), None);
+    }
+
+    #[test]
+    fn what_a_click_copies_is_colored() {
+        use ratatui::{buffer::Buffer, layout::Rect, style::Color};
+        let mut buf = Buffer::empty(Rect::new(0, 0, 40, 1));
+        buf.set_string(0, 0, "see https://x.com/a, me@x.org ok", ratatui::style::Style::default());
+        // (a word of its own color is left as it is)
+        buf.set_string(21, 0, "me@x.org", ratatui::style::Style::default().fg(Color::Green));
+        buf.set_string(30, 0, "ok", ratatui::style::Style::default().fg(Color::Red));
+        mark(&mut buf, 0, "/", Color::Cyan);
+        let fg = |x: u16| buf[(x, 0)].fg;
+        assert_eq!((fg(0), fg(2)), (Color::Reset, Color::Reset));
+        assert_eq!((fg(4), fg(18)), (Color::Cyan, Color::Cyan));
+        // not the comma that follows it
+        assert_eq!(fg(19), Color::Reset);
+        assert_eq!(fg(23), Color::Green);
+        assert_eq!(fg(30), Color::Red);
     }
 }

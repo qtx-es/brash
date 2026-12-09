@@ -624,6 +624,7 @@ must all be there, in any order. A word matches as it is or as letters in order 
 | `↑` / `↓`, `Ctrl+R` / `Ctrl+S`, wheel | move in the list |
 | `Tab` | look everywhere, only in this repository, only in this directory |
 | `Enter` | put the command on the line (it is not run); the arrows `←` `→` do too, and move in it |
+| click on a command | copies it (it says `Copied ...` on the bar) and leaves the panel open on it |
 | `Esc`, `Ctrl+G` | close, leaving the line as it was |
 
 What the panel knows about each run is kept in a file beside the history
@@ -951,6 +952,12 @@ folded blocks, and a match cut in two by the end of a row of the screen is not m
 
 ### Opening files and addresses
 
+A plain **click** (without moving the mouse) on a web address, a path that exists, an e-mail, an IP
+address (`10.0.0.1:8080`), a UUID or a commit hash in the output copies it, and the bar says
+`Copied ...`. It needs brash to do the selecting (`selection`, with `fixed_bar`). What can be copied
+this way has the color of the theme's `path` key, to tell it from the rest (text that a program colored
+itself stays as it is); `mark_copyable = 0` in `[style]` turns that off.
+
 `Ctrl`+click on the output (with `fixed_bar`):
 
 * on a **file** that exists, `src/ui.rs` or `src/ui.rs:42:7`, opens it in [your editor](#the-editor)
@@ -1103,6 +1110,7 @@ is `\x{kube}`), `ttl` (seconds a result is reused) and `copy` (the segments a cl
 | `completion_accept` | all but letters and numbers | The characters that [take a proposed completion](#completing-with-tab); `none` for none. |
 | `highlight` | `1` | `0` or `1`: [colors as you type](#colors-as-you-type). |
 | `suggest` | `1` | `0` or `1`: after a failure, [offer what you meant](#did-you-mean) (and short names for commands you repeat). |
+| `mark_copyable` | `1` | `0` or `1`: addresses, paths, e-mails, IPs, UUIDs and hashes in the output, which a click copies, are shown in the `path` color. |
 | `ask_bar` | `1` | `0` or `1`: [a question that a running command asks](#questions-that-a-command-asks) goes to the bar, highlighted, with what can be answered. |
 | `paste_check` | `1` | `0` or `1`: [read what you paste](#pasting-with-care) for what is dangerous in it. |
 | `progress` | `1` | `0` or `1`: show on the bar the [percentage](#progress) a running command prints. |

@@ -783,7 +783,8 @@ fn a_double_click_copies_a_word_and_a_triple_click_the_row() {
     // the output line (the command line above it has the same words)
     let text = s.text();
     let _ = text;
-    let (row, col) = where_is(&s, "/usr/bin/ls -la").expect("the line was not drawn");
+    // (the address is colored, so it is looked for alone)
+    let (row, col) = where_is(&s, "/usr/bin/ls").expect("the line was not drawn");
     s.clear();
     for _ in 0..2 {
         s.send(&press(col + 5, row));

@@ -3,6 +3,12 @@
 `brash-update` prints the entries of the versions after yours before it offers to update.
 The headings are the version numbers (`## 0.1.5`); keep them that way.
 
+## 0.1.27
+- What a click copies is shown in the theme's `path` color (`mark_copyable = 0` turns it off).
+- A click on a web address, a path, an e-mail, an IP address, a UUID or a hash in the output copies it, and says so.
+- Clicking a command in the history panel (`Ctrl+R`) copies it and says so on the bar; before, the mouse was
+  ignored while the panel was open.
+
 ## 0.1.26
 - `Tab` opens a list in many more places: changed files, stashes, commits, tags, remotes and worktrees of
   `git`; pods, namespaces and contexts of `kubectl`; compose services, images, volumes and networks of

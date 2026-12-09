@@ -141,6 +141,22 @@ fn completions(app: &App, buf: &mut Buffer) -> Option<u16> {
     Some(boxed(buf, x, w, rows, footer))
 }
 
+/// The match of the history panel that is on screen row `row`, if it is on one (`avail`: the rows above the bar).
+pub fn history_entry_at(app: &App, avail: u16, row: u16) -> Option<usize> {
+    let panel = app.recall.as_ref()?;
+    let top = app.panel_top?;
+    if avail < 3 {
+        return None;
+    }
+    let n = panel.matches.len();
+    let room = HISTORY.min(avail as usize - 2).min(n.max(1));
+    let from = first(panel.selected, n, room);
+    // (the best is at the bottom; the first row is the edge of the box)
+    let k = (row as usize).checked_sub(top as usize + 1)?;
+    let i = (from + room).checked_sub(k + 1)?;
+    (k < room && i >= from && i < n).then_some(i)
+}
+
 fn history(app: &App, buf: &mut Buffer) -> Option<u16> {
     let panel = app.recall.as_ref()?;
     let (cols, avail) = (buf.area.width, buf.area.height);

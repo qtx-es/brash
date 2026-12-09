@@ -276,6 +276,17 @@ fn play_banner(
     Ok(())
 }
 
+/// Give their color to what a click copies, in the rows of `buf` (see `links::mark`).
+fn mark_links(app: &App, buf: &mut Buffer) {
+    if !app.config.mark_copyable {
+        return;
+    }
+    let color = crate::theme::colors().path;
+    for y in buf.area.top()..buf.area.bottom() {
+        links::mark(buf, y, &app.cwd, color);
+    }
+}
+
 /// Paint again the lines already on screen that a program has written over: the last
 /// `app.rewritten` of the history, which end where the next line would go.
 fn paint_rewritten(terminal: &mut Term, app: &mut App, fill_row: Option<u16>) -> io::Result<()> {
@@ -295,6 +306,7 @@ fn paint_rewritten(terminal: &mut Term, app: &mut App, fill_row: Option<u16>) ->
     let mut buf = Buffer::empty(Rect::new(0, 0, width, h));
     let skip = (total - h as usize) as u16;
     Paragraph::new(tail.to_vec()).wrap(Wrap { trim: false }).scroll((skip, 0)).render(buf.area, &mut buf);
+    mark_links(app, &mut buf);
     draw_rows(terminal, &buf, end - h)
 }
 
@@ -336,6 +348,7 @@ fn write_scrollback(
             let area = Rect::new(0, row, width, direct);
             let mut buf = Buffer::empty(area);
             para.clone().render(area, &mut buf);
+            mark_links(app, &mut buf);
             terminal.backend_mut().draw(
                 buf.content().iter().enumerate().map(|(i, c)| {
                     let (x, y) = buf.pos_of(i);
@@ -348,7 +361,10 @@ fn write_scrollback(
             if h > direct {
                 // line only partly fits: the rest scrolls in below it
                 let rest = para.scroll((direct, 0));
-                terminal.insert_before(h - direct, |b| rest.render(b.area, b))?;
+                terminal.insert_before(h - direct, |b| {
+                    rest.render(b.area, b);
+                    mark_links(app, b);
+                })?;
                 row = region_h;
             }
         }
@@ -358,7 +374,10 @@ fn write_scrollback(
     for chunk in lines[start..].chunks(40) {
         let para = Paragraph::new(chunk.to_vec()).wrap(Wrap { trim: false });
         let h = para.line_count(width) as u16;
-        terminal.insert_before(h, |buf| para.render(buf.area, buf))?;
+        terminal.insert_before(h, |buf| {
+            para.render(buf.area, buf);
+            mark_links(app, buf);
+        })?;
     }
     Ok(())
 }
@@ -501,6 +520,7 @@ fn region(app: &App, cols: u16, avail: u16, offset: usize) -> Region {
     let mut covered = None;
     if avail > 0 {
         Paragraph::new(app.history[start..end].to_vec()).wrap(Wrap { trim: false }).scroll((skip, 0)).render(area, &mut buf);
+        mark_links(app, &mut buf);
         if let Some(sel) = &app.selection {
             for y in 0..avail {
                 sel.highlight(&mut buf, y, top_end - y as i64);
@@ -1046,6 +1066,23 @@ fn find_key(terminal: &mut Term, app: &mut App, k: crossterm::event::KeyEvent, f
     Ok(true)
 }
 
+/// A click on a web address, a path, an e-mail, an IP address, a UUID or a hash of the output copies it.
+fn copy_link_at(terminal: &mut Term, app: &mut App, col: u16, row: u16) -> io::Result<()> {
+    let (cols, avail) = (terminal.size()?.width.max(1), terminal.get_frame().area().y);
+    if row >= avail {
+        return Ok(());
+    }
+    let reg = region(app, cols, avail, app.scroll_off);
+    let rows: Vec<_> = (0..avail).map(|y| selection::buffer_row(&reg.buf, y)).collect();
+    let found = links::word_at(&rows, row as usize, col as usize).and_then(|w| links::copyable(&w, &app.cwd));
+    if let Some(text) = found {
+        let shown: String = text.chars().take(60).collect();
+        let more = if text.chars().count() > 60 { "…" } else { "" };
+        copy_text(app, text, &format!("Copied {shown}{more}"));
+    }
+    Ok(())
+}
+
 /// `Ctrl`+click on the output: a file is opened in the editor, a web address in the browser (or
 /// copied, where there is none), and a timestamp or base64 is decoded.
 fn open_link(terminal: &mut Term, app: &mut App, col: u16, row: u16) -> io::Result<()> {
@@ -1125,6 +1162,19 @@ fn handle_mouse(terminal: &mut Term, app: &mut App, m: crossterm::event::MouseEv
         MouseEventKind::Down(MouseButton::Middle | MouseButton::Right) => {
             app.show_select_hint("Hold Shift for the terminal's mouse");
         }
+        // a command of the history panel: its row copies it
+        MouseEventKind::Down(MouseButton::Left) if m.row < avail && panel::history_entry_at(app, avail, m.row).is_some() => {
+            if let Some(i) = panel::history_entry_at(app, avail, m.row) {
+                let command = app.recall.as_mut().and_then(|p| {
+                    p.selected = i;
+                    p.matches.get(i).map(|m| m.command.clone())
+                });
+                if let Some(command) = command {
+                    let shown: String = crate::multiline::one_line(&command).chars().take(60).collect();
+                    copy_text(app, command, &format!("Copied {shown}"));
+                }
+            }
+        }
         MouseEventKind::Down(MouseButton::Left) if m.row >= avail && app.own_selection => {
             let hit = app.copyable.borrow().iter().find(|(r, _)| m.column >= r.x && m.column < r.x + r.width && m.row == r.y).map(|(_, t)| t.clone());
             if let Some(text) = hit {
@@ -1202,8 +1252,12 @@ fn handle_mouse(terminal: &mut Term, app: &mut App, m: crossterm::event::MouseEv
             app.edge_since = None;
             match app.selection {
                 Some(sel) if sel.anchor != sel.head => copy_selection(app, cols),
-                // a click that went nowhere: nothing is selected
-                _ => snap_selection(terminal, app)?,
+                // a click that went nowhere: nothing is selected (and if it was on an address, a path...
+                // that is copied)
+                _ => {
+                    snap_selection(terminal, app)?;
+                    copy_link_at(terminal, app, m.column, m.row)?;
+                }
             }
         }
         _ => {}
@@ -1982,7 +2036,13 @@ fn run_loop(
                 Event::FocusGained => app.focused = true,
                 Event::FocusLost => app.focused = false,
                 // (with a panel open there is nothing under it to select)
-                Event::Mouse(_) if app.panel_top.is_some() => {}
+                // (with a panel open the mouse leaves the output alone; a command of the history panel is the exception)
+                Event::Mouse(m) if app.panel_top.is_some() => {
+                    let avail = terminal.get_frame().area().y;
+                    if app.config.fixed_bar && matches!(m.kind, crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left)) && panel::history_entry_at(app, avail, m.row).is_some() {
+                        handle_mouse(terminal, app, m)?;
+                    }
+                }
                 Event::Mouse(m) if app.config.fixed_bar && !app.relay.active => handle_mouse(terminal, app, m)?,
                 Event::Resize(new_cols, new_rows) => {
                     app.scroll_off = 0; // the repaint below shows the end
