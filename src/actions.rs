@@ -294,6 +294,17 @@ impl App {
                 return true;
             }
             "brash-save" => self.save_session(rest),
+            "brash-side" if rest.is_empty() => {
+                let last: Vec<usize> = (0..self.blocks.len()).rev().filter(|&i| self.blocks.get(i).is_some_and(|b| !own(&b.command))).take(2).collect();
+                match last[..] {
+                    [b, a] => {
+                        self.side = self.side_view(a, b);
+                        return true;
+                    }
+                    _ => Err("there are not two commands to compare".to_string()),
+                }
+            }
+            "brash-decode" if !rest.is_empty() => crate::decode::decode(rest, crate::recall::now()).ok_or_else(|| "not a timestamp, base64, a JWT or %-escapes".to_string()),
             // (yours, if you have one, wins)
             "recipe" if !crate::executor::is_alias("recipe") && !crate::session::has_name("recipe") && !crate::completion::on_path("recipe") => match self.recipe(rest) {
                 Ok(Some(lines)) => Ok(lines),
@@ -385,6 +396,37 @@ impl App {
         (!self.is_running() && self.input_chars.is_empty()).then(|| format!("watching: {} · esc", crate::multiline::one_line(&w.command)))
     }
 
+    pub(crate) fn toggle_explain(&mut self) {
+        if self.explain.take().is_some() {
+            return;
+        }
+        let line: String = self.input_chars[..self.input_cursor.min(self.input_chars.len())].iter().collect();
+        self.dismiss_completions();
+        match crate::explain::Explain::new(&line, &self.cwd) {
+            Ok(found) => self.explain = Some(found),
+            Err(e) => self.show_toast(e),
+        }
+    }
+
+    /// Say what `word` says, if it is a timestamp, base64 and the like.
+    pub(crate) fn decode_word(&mut self, word: &str) -> bool {
+        let Some(said) = crate::decode::decode(word, crate::recall::now()) else { return false };
+        let short: String = word.chars().take(40).collect();
+        let more = if word.chars().count() > 40 { "…" } else { "" };
+        self.say(&format!("brash-decode {short}{more}"), said, 0);
+        true
+    }
+
+    /// Blocks `a` and `b` side by side.
+    pub(crate) fn side_view(&self, a: usize, b: usize) -> Option<crate::side::View> {
+        let side = |i: usize| {
+            let title = format!("{}: {}", i + 1, crate::multiline::one_line(&self.blocks.get(i)?.command));
+            Some((title, self.blocks.output(i, &self.history).unwrap_or_default()))
+        };
+        let (left, right) = (side(a)?, side(b)?);
+        Some(crate::side::View::new((left.0, &left.1), (right.0, &right.1)))
+    }
+
     /// `Alt+O`: choose something of what was printed, to put it on the line.
     pub(crate) fn open_picker(&mut self) {
         // what the commands printed (not the lines brash puts around), the newest first
@@ -418,6 +460,14 @@ impl App {
         self.input_chars.splice(at..at, text);
     }
 
+    /// Leave the palette, or a list, without taking anything.
+    fn close_palette(&mut self) {
+        self.palette = None;
+        if let Some((line, cursor)) = self.chooser_saved.take() {
+            (self.input_chars, self.input_cursor) = (line, cursor);
+        }
+    }
+
     pub(crate) fn open_palette(&mut self) {
         let recipes = crate::recipes::path().map(|p| crate::recipes::load(&p)).unwrap_or_default();
         self.dismiss_completions();
@@ -434,8 +484,8 @@ impl App {
             KeyCode::Down => palette.step(true),
             KeyCode::Char('p') if ctrl => palette.step(false),
             KeyCode::Char('n') if ctrl => palette.step(true),
-            KeyCode::Char('c' | 'g') if ctrl => self.palette = None,
-            KeyCode::Esc | KeyCode::F(1) => self.palette = None,
+            KeyCode::Char('c' | 'g') if ctrl => self.close_palette(),
+            KeyCode::Esc | KeyCode::F(1) => self.close_palette(),
             KeyCode::Backspace => {
                 palette.query.pop();
                 palette.search();
@@ -446,7 +496,11 @@ impl App {
             }
             KeyCode::Enter | KeyCode::Tab => {
                 let action = palette.entry(palette.selected).map(|e| e.action.clone());
-                self.palette = None;
+                if action.is_none() {
+                    self.close_palette();
+                } else {
+                    (self.palette, self.chooser_saved) = (None, None);
+                }
                 match action? {
                     Action::Key(code, mods) => return Some(KeyEvent::new(code, mods)),
                     Action::Line(text) => {

@@ -96,6 +96,13 @@ const PAGES: &[Page] = &[
         example: "brash-save session.md",
     },
     Page {
+        title: "Less to remember",
+        text: "Ask what the options do, pick a branch or a process from a list, leave the next command waiting, and compare two outputs.",
+        keys: &[("Alt+H", "what the options do"), ("Tab", "choose a branch, a process…"), ("Alt+Q", "queue while one runs"), ("v twice", "two blocks side by side"), ("Ctrl+click", "decode a timestamp or JWT")],
+        demo: &[Type("tar -xzf"), Key("Alt+H"), Out("* -x  extract files from an archive"), Out("* -z  filter the archive through gzip"), Out("* -f  use archive file"), Pause(900), Type("git switch "), Key("Tab"), Out("* ▸ feature/login   2 days ago · add the form"), Out("   fix/typo        a week ago · readme")],
+        example: "git switch ",
+    },
+    Page {
         title: "A shell that stays",
         text: "With persistent_shell = 1 in brash.conf, one bash or zsh runs everything: variables, source and background jobs stay from one command to the next.",
         keys: &[("Ctrl+Z", "stop the program"), ("fg  bg  jobs", "as always")],

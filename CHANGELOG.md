@@ -3,6 +3,14 @@
 `brash-update` prints the entries of the versions after yours before it offers to update.
 The headings are the version numbers (`## 0.1.5`); keep them that way.
 
+## 0.1.21
+- `Alt+H` explains the options written on the line, from the manual or `--help`.
+- `Tab` after `git switch`/`checkout`/`merge`, `kill` or `docker exec`/`logs`/`stop` opens a list
+  of branches, processes or containers with their details (`choosers = 0` turns it off).
+- `Alt+Q` while a command runs: write the next one, to run when it ends well.
+- `Ctrl`+click on a timestamp, base64, a JWT or `%20` escapes, or `brash-decode`, says what it is.
+- `v` on two blocks, or `brash-side`: two outputs side by side.
+
 ## 0.1.20
 - `| command` works on what the last command printed, without running it again (`|` on a block uses
   that one).

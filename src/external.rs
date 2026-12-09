@@ -90,7 +90,7 @@ fn bash_completion() -> Option<String> {
 }
 
 /// What a program prints, if it ends in time.
-fn output_of(mut command: Command, cwd: &str) -> Option<String> {
+pub(crate) fn output_of(mut command: Command, cwd: &str) -> Option<String> {
     command.current_dir(cwd).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
     let mut child = crate::executor::detach_from_tty(&mut command).spawn().ok()?;
     let mut stdout = child.stdout.take()?;

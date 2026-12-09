@@ -32,6 +32,9 @@ so your aliases and tools keep working.
 * **Go on from what was printed**: `| grep x` without running it again, `Alt+E` through the errors,
   a block pinned above the bar, and the session saved as a script, Markdown or a recording, with
   passwords and tokens hidden.
+* **Less to remember**: `Alt+H` explains the options on the line, `Tab` offers branches, processes
+  and containers with their details, `Alt+Q` queues the next command, `Ctrl`+click decodes
+  timestamps and JWTs, and two outputs can be read side by side.
 * **A persistent shell** if you want it (`persistent_shell = 1`, bash or zsh): variables, `source` and jobs
   (`Ctrl+Z`, `fg`, `bg`) stay.
 * **Click to copy**: a click on the git branch, tag or remote, the directory, the IP addresses

@@ -246,6 +246,16 @@ pub struct App {
     pub(crate) error_at: Option<(String, usize)>,
     /// the recipes already proposed
     pub(crate) offered: std::collections::HashSet<String>,
+    /// `Alt+H`: what the options on the line do
+    pub explain: Option<crate::explain::Explain>,
+    /// the line as it was when `Tab` opened a list of branches, processes or containers
+    pub(crate) chooser_saved: Option<(Vec<char>, usize)>,
+    /// `Alt+Q`: the command being written while another runs, and those waiting for it to end
+    pub typing_next: Option<String>,
+    pub queue: Vec<String>,
+    /// the block chosen to be put next to another, and the view to show (the main loop does it)
+    pub(crate) side_from: Option<usize>,
+    pub side: Option<crate::side::View>,
 
     // Passthrough pending (checked in main loop after draw)
     pub pending_passthrough: Option<PendingPassthrough>,
@@ -504,6 +514,12 @@ impl App {
             usual: None,
             error_at: None,
             offered: Default::default(),
+            explain: None,
+            chooser_saved: None,
+            typing_next: None,
+            queue: Vec::new(),
+            side_from: None,
+            side: None,
             running_command: String::new(),
             running_cwd: String::new(),
             running_branch: None,
@@ -1016,6 +1032,64 @@ impl App {
         self.push_block(block);
     }
 
+    /// A key while a command runs that is for the line of the next one (`Alt+Q`). False: it is
+    /// for the program.
+    pub(crate) fn queue_key(&mut self, key: crossterm::event::KeyEvent) -> bool {
+        use crossterm::event::{KeyCode, KeyModifiers};
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let alt = key.modifiers.contains(KeyModifiers::ALT);
+        let Some(next) = self.typing_next.as_mut() else {
+            let asked = alt && !ctrl && key.code == KeyCode::Char('q');
+            if asked {
+                self.typing_next = Some(String::new());
+            }
+            return asked;
+        };
+        match key.code {
+            KeyCode::Enter => {
+                let command = std::mem::take(next);
+                self.typing_next = None;
+                if !command.trim().is_empty() {
+                    self.queue.push(command);
+                }
+            }
+            KeyCode::Esc => self.typing_next = None,
+            KeyCode::Char('c' | 'g') if ctrl => self.typing_next = None,
+            KeyCode::Char('u') if ctrl => next.clear(),
+            KeyCode::Backspace => {
+                next.pop();
+            }
+            KeyCode::Char(c) if !ctrl && !alt => next.push(c),
+            _ => {}
+        }
+        true
+    }
+
+    /// The command ended: run the next one if it worked, else leave them on the line. Call once
+    /// per turn of the main loop.
+    pub fn tick_queue(&mut self) {
+        if self.is_running() || self.pending_passthrough.is_some() || self.quit.is_some() {
+            return;
+        }
+        if !self.queue.is_empty() {
+            if self.last.is_some_and(|l| l.code != 0) {
+                let all = std::mem::take(&mut self.queue).join(" && ");
+                self.take_command(&all);
+                self.show_toast("it failed: what was waiting is on the line");
+            } else {
+                let next = self.queue.remove(0);
+                self.run_command(next);
+                return;
+            }
+        }
+        // it ended while the next one was being written: that goes on, on the line
+        if let Some(next) = self.typing_next.take() {
+            if self.input_chars.is_empty() {
+                self.take_command(&next);
+            }
+        }
+    }
+
     pub(crate) fn forward_key_to_pty(&mut self, key: crossterm::event::KeyEvent) {
         use crossterm::event::{KeyCode, KeyModifiers};
 
@@ -1120,6 +1194,9 @@ impl App {
             self.step_completion(shift);
             return;
         }
+        if !shift && self.open_chooser() {
+            return;
+        }
         let word_start = get_word_boundary(&self.input_chars, self.input_cursor);
         self.completion_pool = None;
         self.completion_runs = self.history_store().meta().load().iter().filter_map(|l| crate::recall::Run::parse(l)).collect();
@@ -1144,6 +1221,30 @@ impl App {
         self.completion_typed = word.chars().collect();
         // the first one is proposed on the line straight away
         self.insert_completion();
+    }
+
+    /// `Tab` where a branch, a process or a container goes: a list to find it in. False: it is
+    /// not such a place, or nothing there has what is written.
+    fn open_chooser(&mut self) -> bool {
+        let cursor = self.input_cursor.min(self.input_chars.len());
+        let start = get_word_boundary(&self.input_chars, cursor);
+        let word: String = self.input_chars[start..cursor].iter().collect();
+        let mid_word = self.input_chars.get(cursor).is_some_and(|c| !c.is_whitespace());
+        if !self.config.choosers || mid_word || word.starts_with(['-', '%', '$']) {
+            return false;
+        }
+        let before: String = self.input_chars[..start].iter().collect();
+        let Some(kind) = crate::chooser::kind(&before) else { return false };
+        let list = crate::chooser::list(&kind, &self.cwd);
+        let palette = crate::palette::Palette::chooser(&list, &word);
+        if palette.shown.is_empty() {
+            return false;
+        }
+        self.chooser_saved = Some((self.input_chars.clone(), self.input_cursor));
+        self.input_chars.drain(start..cursor);
+        self.input_cursor = start;
+        self.palette = Some(palette);
+        true
     }
 
     /// Run `[system] cmd`: like a typed command, but only its output is shown (no line before
@@ -1192,6 +1293,7 @@ impl App {
     pub(crate) fn run_command(&mut self, cmd: String) {
         let trimmed = cmd.trim().to_string();
         if trimmed.is_empty() { return; }
+        self.explain = None;
         if self.suggestion.take().is_some() {
             self.toast = None;
         }

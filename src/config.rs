@@ -233,6 +233,8 @@ pub struct Config {
     /// `[system] hide_secrets` (default 1): what looks like a password or a token is hidden in
     /// what is made to share.
     pub hide_secrets: bool,
+    /// `[style] choosers` (default 1): `Tab` opens a list of branches, processes or containers.
+    pub choosers: bool,
     /// `[system] select_hint` (default 1): tell, when the mouse tries to select text and brash does
     /// not, that `Shift` is needed.
     pub select_hint: bool,
@@ -319,6 +321,7 @@ impl Default for Config {
             fixed_bar: true,
             persistent_shell: false,
             hide_secrets: true,
+            choosers: true,
             select_hint: true,
             auto_upgrade: true,
             auto_upgrade_line: None,
@@ -727,7 +730,7 @@ pub fn parse_full(text: &str) -> (Config, Vec<String>) {
                         cfg.startup_cmd = Some(value.trim().to_string());
                     }
                 }
-                "banner" | "show_banner" | "mode" | "cycle" | "shift_tab_mode" | "command_preview" | "history_panel" | "highlight" | "suggest" | "progress" | "completion_accept" | "completion_anywhere" | "completion_from" | "tmux_title" | "tmux_mark" | "theme" | "logo_fx" | "logo_fx_ms" | "bottom_margin" | "command_history" => {
+                "banner" | "show_banner" | "mode" | "cycle" | "shift_tab_mode" | "command_preview" | "history_panel" | "highlight" | "suggest" | "progress" | "choosers" | "completion_accept" | "completion_anywhere" | "completion_from" | "tmux_title" | "tmux_mark" | "theme" | "logo_fx" | "logo_fx_ms" | "bottom_margin" | "command_history" => {
                     warn(format!("\"{}\" belongs in [style], not in [system]", key))
                 }
                 _ => warn(format!("unknown key \"{}\" in [system] (the keys are shell, fixed_bar, select_hint, auto_upgrade, update_notice, selection, scrollback_lines, history_file, history_size, persistent_shell, hide_secrets, editor and cmd)", key)),
@@ -752,6 +755,10 @@ pub fn parse_full(text: &str) -> (Config, Vec<String>) {
             "suggest" => match parse_bool_opt(&value) {
                 Some(b) => cfg.suggest = b,
                 None => warn(format!("suggest must be 0 or 1, not \"{}\"", value)),
+            },
+            "choosers" => match parse_bool_opt(&value) {
+                Some(b) => cfg.choosers = b,
+                None => warn(format!("choosers must be 0 or 1, not \"{}\"", value)),
             },
             "highlight" => match parse_bool_opt(&value) {
                 Some(b) => cfg.highlight = b,

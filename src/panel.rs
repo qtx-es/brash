@@ -225,6 +225,34 @@ fn palette(app: &App, buf: &mut Buffer) -> Option<u16> {
     Some(boxed(buf, 0, w, rows, footer))
 }
 
+fn explain(app: &App, buf: &mut Buffer) -> Option<u16> {
+    let e = app.explain.as_ref()?;
+    let (cols, avail) = (buf.area.width, buf.area.height);
+    let line: String = app.input_chars[..app.input_cursor.min(app.input_chars.len())].iter().collect();
+    // (the line became another command: this is not about it)
+    let same = crate::explain::subject(&line).is_some_and(|(p, _)| e.of.split(' ').next() == Some(p.as_str()));
+    if !same || avail < 3 || cols < 20 {
+        return None;
+    }
+    let rows = e.rows(&line);
+    let inner = cols as usize - 2;
+    let names = rows.iter().map(|r| width(&r.0)).max().unwrap_or(0).min(inner / 3);
+    let room = HISTORY.min(avail as usize - 2);
+    let key = Style::default().fg(crate::theme::colors().accent).add_modifier(Modifier::BOLD);
+    let more = rows.len().saturating_sub(room);
+    let shown = rows
+        .iter()
+        .take(room)
+        .map(|(name, does)| {
+            let name = cut(name, names);
+            let pad = names.saturating_sub(width(&name)) + 2;
+            Line::from(vec![Span::styled(format!(" {name}"), key), Span::raw(" ".repeat(pad)), Span::raw(cut(does, inner.saturating_sub(names + 4)))])
+        })
+        .collect();
+    let more = if more > 0 { format!("{more} more · ") } else { String::new() };
+    Some(boxed(buf, 0, cols, shown, format!(" {} · {more}esc ", e.of)))
+}
+
 /// What can be done with a block: the key and what it does, row by row.
 const BLOCK_KEYS: &[(&str, &str)] = &[
     ("↑ ↓", "other block"), ("⏎", "edit command"), ("space", "fold"),
@@ -232,7 +260,7 @@ const BLOCK_KEYS: &[(&str, &str)] = &[
     ("e", "open in editor"), ("t", "see as table"), ("d", "compare"),
     ("s", "save as SVG"), ("w", "watch files"), ("/", "search"),
     ("j", "see as JSON"), ("p", "pin it"), ("x", "mark to save"),
-    ("|", "use the output"),
+    ("|", "use the output"), ("v", "side by side"),
 ];
 /// A key and what it does.
 const CELL: usize = 22;
@@ -291,7 +319,7 @@ pub fn draw(app: &App, buf: &mut Buffer) -> Option<u16> {
     if app.is_running() {
         return None;
     }
-    palette(app, buf).or_else(|| history(app, buf)).or_else(|| completions(app, buf))
+    palette(app, buf).or_else(|| history(app, buf)).or_else(|| completions(app, buf)).or_else(|| explain(app, buf))
 }
 
 #[cfg(test)]

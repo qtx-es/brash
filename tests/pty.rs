@@ -1656,3 +1656,55 @@ fn how_long_it_takes_and_what_is_often_changed() {
     s.send(b"\x1b[C");
     run("", "kept:");
 }
+
+#[test]
+fn the_next_command_waits_for_the_one_that_runs() {
+    let s = Session::start("queue", "command_preview = 0\nhighlight = 0\n", &[], &[]);
+    wait_ready(&s);
+    let run = runner(&s);
+    s.clear();
+    s.send(b"sleep 2\r");
+    std::thread::sleep(Duration::from_millis(500));
+    s.send(b"\x1bqecho q$((40+2))\r");
+    assert!(s.wait_for("q42", Duration::from_secs(10)), "{:?}", s.text());
+    // after one that fails, it stays on the line
+    std::thread::sleep(Duration::from_millis(700));
+    s.send(b"sleep 1; false\r");
+    std::thread::sleep(Duration::from_millis(400));
+    s.send(b"\x1bqecho w$((40+3))\r");
+    assert!(s.wait_for("it failed", Duration::from_secs(10)), "{:?}", s.text());
+    assert!(!s.text().contains("w43"), "{:?}", s.text());
+    run("", "w43");
+}
+
+#[test]
+fn options_are_explained_values_chosen_and_outputs_decoded_and_compared() {
+    let s = Session::start("helpers", "command_preview = 0\nhighlight = 0\n", &[], &[]);
+    wait_ready(&s);
+    let run = runner(&s);
+    // what the options do (`man` if there is one, else `--help`)
+    std::thread::sleep(Duration::from_millis(700));
+    s.clear();
+    s.send(b"sort -r\x1bh");
+    assert!(s.wait_for_any(&["--reverse", "-r"], Duration::from_secs(10)) && s.wait_for("esc", Duration::from_secs(10)), "{:?}", s.text());
+    s.send(b"\x1b");
+    std::thread::sleep(Duration::from_millis(500));
+    s.send(b"\x15");
+    run("brash-decode aG9sYSBtdW5kbw==", "hola mundo");
+    // Tab where a branch goes: found by what its commit says, and Esc leaves the line as it was
+    run("git init -q -b main . && git -c user.name=a -c user.email=a@b commit -q --allow-empty -m first && git branch feature-xyz && echo made$((1+1))", "made2");
+    std::thread::sleep(Duration::from_millis(900));
+    s.clear();
+    s.send(b"git switch \t");
+    assert!(s.wait_for("feature-xyz", Duration::from_secs(10)), "{:?}", s.text());
+    s.send(b"\r");
+    std::thread::sleep(Duration::from_millis(500));
+    run("", "Switched");
+    run("printf 'same\\nleft-only\\n'", "left-only");
+    run("printf 'same\\nright-only\\n'", "right-only");
+    std::thread::sleep(Duration::from_millis(700));
+    s.clear();
+    s.send(b"brash-side\r");
+    assert!(s.wait_for("1 row differs", Duration::from_secs(10)) && s.wait_for("right-only", Duration::from_secs(10)), "{:?}", s.text());
+    s.send(b"q");
+}

@@ -5,7 +5,7 @@
 //! Yanking  : Ctrl+Y  Alt+Y (rotate)  Alt+. (last argument)
 //! Editing  : Ctrl+T Alt+T (transpose)  Alt+U/L/C (case)  Ctrl+D  Ctrl+H  Ctrl+_ (undo)
 //! History  : Up/Down Ctrl+P/N  Alt+< Alt+>  Ctrl+R (panel, see `recall`) / Ctrl+S (incremental search)
-//! Output   : Alt+/ (search it, see `find`)  Alt+O (take from it)  Alt+E (the next `file:line`)
+//! Output   : Alt+/ (search it, see `find`)  Alt+O (take from it)  Alt+E (the next `file:line`)  Alt+H (what the options do)  Alt+Q (queue, while running)
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -115,7 +115,9 @@ impl App {
     /// program) and is **never run by itself**: you read it, then press Enter.
     pub fn handle_paste(&mut self, text: &str) {
         if self.is_running() {
-            if let Some(h) = self.pty_handle.as_mut() {
+            if let Some(next) = self.typing_next.as_mut() {
+                next.push_str(&text.split_whitespace().collect::<Vec<_>>().join(" "));
+            } else if let Some(h) = self.pty_handle.as_mut() {
                 h.write_input(&paste_to_program(text));
             }
             return;
@@ -150,7 +152,9 @@ impl App {
     // Returns true if the app should exit.
     pub fn handle_key(&mut self, key: KeyEvent) -> bool {
         if self.is_running() {
-            self.forward_key_to_pty(key);
+            if !self.queue_key(key) {
+                self.forward_key_to_pty(key);
+            }
             return false;
         }
         if self.ed.search.is_some() {
@@ -173,6 +177,14 @@ impl App {
                 self.jump_to_place(c == 'E');
                 return false;
             }
+        }
+        if key.code == KeyCode::Char('h') && key.modifiers == KeyModifiers::ALT {
+            self.toggle_explain();
+            return false;
+        }
+        if self.explain.is_some() && key.code == KeyCode::Esc && self.completions.is_empty() && self.recall.is_none() {
+            self.explain = None;
+            return false;
         }
         if key.code == KeyCode::Char('o') && key.modifiers == KeyModifiers::ALT {
             self.open_picker();

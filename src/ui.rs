@@ -808,11 +808,26 @@ fn render_bar_body(frame: &mut Frame, app: &App, area: Rect) {
         let mut spans = prompt_spans(&crate::prompt::split_last_line(&app.bar_prompt()).1);
         spans.push(Span::styled(app.spinner_char().to_string(), Style::default().fg(th.warn)));
         spans.push(Span::raw(" "));
-        spans.push(Span::styled(crate::multiline::one_line(&app.running_command), Style::default().dim()));
-        if let Some(p) = app.progress {
+        if let Some(next) = &app.typing_next {
+            // the line of the next one, while this one runs
+            spans.push(Span::styled("then ❯ ", Style::default().fg(th.accent).add_modifier(Modifier::BOLD)));
+            spans.push(Span::raw(next.clone()));
+            spans.push(Span::styled(" ", Style::default().add_modifier(Modifier::REVERSED)));
+            spans.push(Span::styled("  ⏎ wait for this one · esc", Style::default().dim()));
+        } else {
+            spans.push(Span::styled(crate::multiline::one_line(&app.running_command), Style::default().dim()));
+        }
+        if let Some(next) = app.queue.first().filter(|_| app.typing_next.is_none()) {
+            let more = match app.queue.len() {
+                1 => String::new(),
+                n => format!(" (+{})", n - 1),
+            };
+            spans.push(Span::styled(format!("  then: {}{more}", crate::multiline::one_line(next)), Style::default().fg(th.accent)));
+        }
+        if let Some(p) = app.progress.filter(|_| app.typing_next.is_none()) {
             spans.push(Span::styled(format!(" {p}%"), Style::default().fg(th.success)));
         }
-        if let Some(eta) = app.eta_text() {
+        if let Some(eta) = app.eta_text().filter(|_| app.typing_next.is_none()) {
             spans.push(Span::styled(format!("  {eta}"), Style::default().fg(th.warn)));
         }
         frame.render_widget(

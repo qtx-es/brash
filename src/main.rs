@@ -20,6 +20,10 @@ mod json;
 mod repeats;
 mod save;
 mod secrets;
+mod chooser;
+mod decode;
+mod explain;
+mod side;
 mod highlight;
 mod jump;
 mod palette;
@@ -375,6 +379,7 @@ fn view_signature(app: &App) -> u64 {
     app.block_hint().hash(&mut h);
     app.watch_hint().hash(&mut h);
     app.eta_text().hash(&mut h);
+    (&app.typing_next, &app.queue).hash(&mut h);
     app.pin.as_ref().map(|p| (&p.command, p.lines.iter().map(ratatui::text::Line::to_string).collect::<Vec<_>>())).hash(&mut h);
     crate::upgrade::notice().hash(&mut h);
     crate::upgrade::available().hash(&mut h);
@@ -584,6 +589,7 @@ fn snap_to_live(terminal: &mut Term, app: &mut App) -> io::Result<()> {
     let had_selection = app.selection.take().is_some() | app.blocks.selected.take().is_some() | app.find.take().is_some();
     app.selecting = false;
     app.drag_at = None;
+    app.side_from = None;
     if app.scroll_off > 0 || had_selection {
         app.scroll_off = 0;
         app.painted = None; // (what is on screen may be the live output, not a painted region)
@@ -713,11 +719,12 @@ fn show_json(terminal: &mut Term, app: &mut App, view: json::View) -> io::Result
 /// What the floating panel shows now: when it changes, the screen is painted again.
 fn panel_signature(app: &App) -> Option<u64> {
     use std::hash::{Hash, Hasher};
-    if app.is_running() || (app.recall.is_none() && app.completions.is_empty() && app.palette.is_none()) {
+    if app.is_running() || (app.recall.is_none() && app.completions.is_empty() && app.palette.is_none() && app.explain.is_none()) {
         return None;
     }
     let mut h = std::collections::hash_map::DefaultHasher::new();
     (&app.completions, app.completion_idx, app.completion_chosen, &app.input_chars, app.term_cols).hash(&mut h);
+    app.explain.as_ref().map(|e| (&e.of, app.input_cursor)).hash(&mut h);
     if let Some(p) = &app.recall {
         (&p.query, p.selected, p.matches.len(), p.scope.name()).hash(&mut h);
     }
@@ -863,6 +870,19 @@ fn block_key(terminal: &mut Term, app: &mut App, k: crossterm::event::KeyEvent, 
             let marked = app.blocks.toggle_mark(i);
             app.show_toast(if marked { "marked: brash-save FILE.sh, .md or .cast" } else { "no longer marked" });
         }
+        KeyCode::Char('v') if !ctrl => match app.side_from.take() {
+            None => {
+                app.side_from = Some(i);
+                app.show_toast("now choose the other, and v again");
+            }
+            Some(other) if other == i => app.show_toast("side by side: never mind"),
+            Some(other) => {
+                let view = app.side_view(other.min(i), other.max(i));
+                snap_to_live(terminal, app)?;
+                app.side = view;
+                return Ok(true);
+            }
+        },
         KeyCode::Char('|') if !ctrl => {
             snap_to_live(terminal, app)?;
             app.take_command("| ");
@@ -1012,12 +1032,13 @@ fn find_key(terminal: &mut Term, app: &mut App, k: crossterm::event::KeyEvent, f
 }
 
 /// `Ctrl`+click on the output: a file is opened in the editor, a web address in the browser (or
-/// copied, where there is none).
+/// copied, where there is none), and a timestamp or base64 is decoded.
 fn open_link(terminal: &mut Term, app: &mut App, col: u16, row: u16) -> io::Result<()> {
     let (cols, avail) = (terminal.size()?.width.max(1), terminal.get_frame().area().y);
     let reg = region(app, cols, avail, app.scroll_off);
     let rows: Vec<_> = (0..avail).map(|y| selection::buffer_row(&reg.buf, y)).collect();
-    match links::word_at(&rows, row as usize, col as usize).and_then(|w| links::read(&w, &app.cwd)) {
+    let word = links::word_at(&rows, row as usize, col as usize);
+    match word.as_deref().and_then(|w| links::read(w, &app.cwd)) {
         Some(links::Link::Url(url)) => {
             if links::can_open() && links::open(&url) {
                 app.show_toast(format!("Opening {url}"));
@@ -1034,7 +1055,18 @@ fn open_link(terminal: &mut Term, app: &mut App, col: u16, row: u16) -> io::Resu
             // (what is written on the line stays there)
             app.run_command(command);
         }
-        None => app.show_toast("No file or web address there"),
+        None => {
+            // a timestamp, base64...: what it says goes with the output
+            let readable = word.filter(|w| !app.is_running() && decode::decode(w, recall::now()).is_some());
+            match readable {
+                Some(word) => {
+                    snap_to_live(terminal, app)?;
+                    close_panel(terminal, app)?;
+                    app.decode_word(&word);
+                }
+                None => app.show_toast("No file, address or anything to decode there"),
+            }
+        }
     }
     Ok(())
 }
@@ -1650,6 +1682,10 @@ fn run_loop(
             show_table(terminal, app, found)?;
             last_sig = None;
         }
+        if let Some(view) = app.side.take() {
+            on_own_screen(terminal, app, || view.show())?;
+            last_sig = None;
+        }
         if let Some(view) = app.json.take() {
             show_json(terminal, app, view)?;
             last_sig = None;
@@ -1765,6 +1801,8 @@ fn run_loop(
             BrashEvent::ShellOutput(data) => app.on_shell_output(data),
             BrashEvent::ShellExit(code) => app.on_shell_exit(code),
         });
+
+        app.tick_queue();
 
         // Full-screen program detected: hand the terminal over, relay its raw output
         if app.relay.starting {

@@ -48,6 +48,9 @@ fn entries(recipes: &[crate::recipes::Recipe]) -> Vec<Entry> {
         Entry { title: "Edit the line in your editor".into(), how: "Ctrl+X Ctrl+E".into(), action: Edit },
         key("Take something from the output", "Alt+O", KeyCode::Char('o'), alt),
         run("See the last output as a table", "brash-table"),
+        key("What the options on the line do", "Alt+H", KeyCode::Char('h'), alt),
+        run("Compare outputs side by side", "brash-side"),
+        Entry { title: "Decode a timestamp, base64 or a JWT".into(), how: "brash-decode".into(), action: Line("brash-decode ".into()) },
         run("See the last output as a JSON tree", "brash-json"),
         key("Open the next file:line of an error", "Alt+E", KeyCode::Char('e'), alt),
         Entry { title: "Give the last output to a command".into(), how: "| command".into(), action: Line("| ".into()) },
@@ -80,6 +83,16 @@ impl Palette {
         let entries: Vec<Entry> = things(lines).into_iter().map(|t| Entry { title: t.clone(), how: String::new(), action: Action::Insert(t) }).collect();
         let shown = (0..entries.len()).collect();
         Palette { query: String::new(), entries, shown, selected: 0, verb: "take it" }
+    }
+
+    /// Branches, processes or containers (what goes on the line, and what is known of it),
+    /// those that have what was already written.
+    pub fn chooser(found: &[(String, String)], query: &str) -> Palette {
+        let widest = found.iter().map(|f| f.0.chars().count()).max().unwrap_or(0).min(32);
+        let entries: Vec<Entry> = found.iter().map(|(value, about)| Entry { title: format!("{value:<widest$}  {about}"), how: String::new(), action: Action::Insert(value.clone()) }).collect();
+        let mut p = Palette { query: query.to_string(), entries, shown: Vec::new(), selected: 0, verb: "take it" };
+        p.search();
+        p
     }
 
     /// Those that have every word of what is typed.

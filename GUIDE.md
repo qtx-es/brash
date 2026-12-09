@@ -619,6 +619,30 @@ What the panel knows about each run is kept in a file beside the history
 version, or from elsewhere, show without those columns and only under *everywhere*; one typed with
 a space before it is kept in neither file.
 
+### What the options do
+
+`Alt+H` shows, over the bar, what each option written on the line does (`tar -xzf`: the three, one
+by one). It follows as you write, and with an option half written lists those that begin like it.
+`Esc` closes it. It reads the manual (`man`); where there is none, it runs the program with
+`--help`, and only programs installed in the system (`/usr`, `/bin`, `/opt`, Homebrew, cargo): a
+script of your own is never run for this.
+
+### Choosing a branch, a process or a container
+
+`Tab` after `git switch`, `checkout`, `merge`, `rebase` or `branch -d`, after `kill`, and after
+`docker` (or `podman`) `exec`, `logs`, `stop`, `rm`... opens a list with what is known of each: when
+and what was the last commit of a branch, the CPU, time and command of a process, the image and
+state of a container. Type any of it to find one, `Enter` puts it on the line, `Esc` leaves the
+line as it was. When nothing there has what you had written, `Tab` completes as always.
+`choosers = 0` in `[style]` turns it off.
+
+### Queuing the next command
+
+While a command runs, `Alt+Q` lets you write the next one on the bar (`then ❯`), and `Enter` leaves
+it waiting; more can be added the same way. Each runs when the one before ends well. If it fails,
+what was waiting is put on your line instead. Full-screen programs (`vim`, `less`) keep all the
+keys.
+
 ### Command blocks
 
 Each command and what it printed is a block. `Ctrl+↑` chooses the last one, marked with a bar at
@@ -641,6 +665,7 @@ its left (green if the command worked, red if it failed), and then:
 | `\|` | [give the output to another command](#going-on-from-an-output) |
 | `p` | [pin it](#pinning-a-block) above the bar, or let it go |
 | `x` | mark it, to [save it](#saving-the-session) with others |
+| `v`, then `v` on another | see the two [side by side](#side-by-side) |
 | `/` | [search the output](#searching-the-output) |
 | `Enter` | put the command on the line, to edit it or run it again |
 | `Space`, `Tab` | fold the block into one line (`❯ cargo build   ▸ 214 lines folded   ✓  12s`, with the label in the theme's warning color), or unfold it |
@@ -703,7 +728,21 @@ directory you are in.
 
 `p` on a block, or `brash-pin`, keeps what it printed just above the bar (a third of the screen at
 most) while you go on working. If you run the same command again, what is pinned is what it prints
-now. `brash-unpin`, or `p` on the same block, lets it go.
+now. To let it go, `brash-unpin` (also in the palette), or `p` on the same block; `p` on another
+block pins that one instead.
+
+### Side by side
+
+`v` on a block, move to another and `v` again, or `brash-side` for the last two commands: the two
+outputs in two columns on a screen of their own, with what they share at the same height and what
+differs in color. `↑` `↓` `←` `→` move, `n` and `p` go to the next and the previous difference, `q`
+leaves.
+
+### Decoding
+
+`Ctrl`+click on a timestamp (seconds or milliseconds since 1970), a base64 text, a JWT or something
+with `%20` escapes writes what it says under the output. `brash-decode TEXT` does the same without
+the mouse. The signature of a JWT is not checked.
 
 ### Saving the session
 
@@ -767,7 +806,8 @@ folded blocks, and a match cut in two by the end of a row of the screen is not m
 
 * on a **file** that exists, `src/ui.rs` or `src/ui.rs:42:7`, opens it in [your editor](#the-editor)
   at that line. Relative names are looked for from the current directory;
-* on a **web address**, opens it in the browser. Over `ssh`, or without a desktop, it is copied.
+* on a **web address**, opens it in the browser. Over `ssh`, or without a desktop, it is copied;
+* on a **timestamp, base64 or a JWT**, [says what it is](#decoding).
 
 Some terminals keep `Ctrl`+click for themselves and never send it to the program.
 
