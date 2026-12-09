@@ -434,7 +434,7 @@ fn view_signature(app: &App) -> u64 {
     app.bar_command_right().hash(&mut h);
     app.preview_text().hash(&mut h);
     app.toast_text().hash(&mut h);
-    (app.toast_fading(), app.flash_active(), app.breath().map(|b| (b * 8.0) as u8), app.run_timer_text(), app.toasts_waiting()).hash(&mut h);
+    (app.toast_level().map(|l| (l * 24.0) as u8), app.flash_active(), app.breath().map(|b| (b * 8.0) as u8), app.run_timer_text(), app.toasts_waiting()).hash(&mut h);
     // the list that is open, the one chosen in it, and what is shown of it
     app.palette.as_ref().map(|p| (p.selected, &p.query, p.preview_lines())).hash(&mut h);
     app.block_hint().hash(&mut h);

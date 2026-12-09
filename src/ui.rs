@@ -859,16 +859,31 @@ fn draw_command_right(frame: &mut Frame, app: &App, area: Rect, line_top: bool, 
         let fits: String = text.chars().take(room.width.saturating_sub(reserved as u16) as usize).collect();
         let label = format!(" {icon} {fits}{badge} ");
         let len = Line::from(label.clone()).width() as u16;
-        let mut style = Style::default().fg(crate::theme::colors().warn).add_modifier(Modifier::REVERSED | Modifier::BOLD);
-        // (the last moments: it goes faint before it is gone)
-        if app.toast_fading() {
-            style = Style::default().fg(crate::theme::colors().warn).add_modifier(Modifier::REVERSED | Modifier::DIM);
+        let warn = crate::theme::colors().warn;
+        let faded_from = rgb_of(warn);
+        let mut style = Style::default().fg(warn).add_modifier(Modifier::REVERSED | Modifier::BOLD);
+        // the last moments: the color goes into the terminal's background a little at a time (with
+        // colors that are not RGB there is no in-between: it goes faint)
+        let mut cap_color = warn;
+        if let Some(level) = app.toast_level() {
+            if let Some(from) = faded_from {
+                let base = terminal_background();
+                let bg = crate::look::mix(base, from, level);
+                cap_color = bg;
+                style = Style::default().bg(bg).fg(crate::look::mix(bg, base, (level * 2.0).min(1.0))).add_modifier(Modifier::BOLD);
+            } else {
+                style = Style::default().fg(warn).add_modifier(Modifier::REVERSED | Modifier::DIM);
+            }
         }
         let at = Rect::new(room.x + room.width - len - 1 - if nerd { 1 } else { 0 }, y, len, 1);
         frame.render_widget(Paragraph::new(Span::styled(label, style)), at);
         // rounded ends (a Nerd Font has the half circles)
         if nerd && at.x > room.x {
-            let cap = Style::default().fg(crate::theme::colors().warn);
+            // (they fade with the rest, in the color the label has now)
+            let mut cap = Style::default().fg(cap_color);
+            if app.toast_level().is_some() && cap_color == warn {
+                cap = cap.add_modifier(Modifier::DIM);
+            }
             frame.render_widget(Paragraph::new(Span::styled("\u{e0b6}", cap)), Rect::new(at.x - 1, y, 1, 1));
             frame.render_widget(Paragraph::new(Span::styled("\u{e0b4}", cap)), Rect::new(at.x + len, y, 1, 1));
         }
@@ -883,6 +898,34 @@ fn draw_command_right(frame: &mut Frame, app: &App, area: Rect, line_top: bool, 
         }
     }
     draw_prompts(frame, app, room, &[(prompt, 2, y)]);
+}
+
+/// The RGB of a color, to fade it: a basic color is taken as the usual one of terminals.
+fn rgb_of(c: ratatui::style::Color) -> Option<ratatui::style::Color> {
+    use ratatui::style::Color::*;
+    let (r, g, b) = match c {
+        Rgb(r, g, b) => (r, g, b),
+        Red => (205, 49, 49),
+        Green => (13, 188, 121),
+        Yellow => (229, 229, 16),
+        Blue => (36, 114, 200),
+        Magenta => (188, 63, 188),
+        Cyan => (17, 168, 205),
+        LightRed => (241, 76, 76),
+        LightGreen => (35, 209, 139),
+        LightYellow => (245, 245, 67),
+        LightBlue => (59, 142, 234),
+        LightMagenta => (214, 112, 214),
+        LightCyan => (41, 184, 219),
+        _ => return None,
+    };
+    Some(Rgb(r, g, b))
+}
+
+/// The terminal's background, as far as it can be told (COLORFGBG says if it is light); a fade goes towards it.
+fn terminal_background() -> ratatui::style::Color {
+    let light = std::env::var("COLORFGBG").ok().and_then(|v| v.rsplit(';').next().map(str::to_string)).is_some_and(|b| b == "7" || b == "15");
+    if light { ratatui::style::Color::Rgb(250, 250, 250) } else { ratatui::style::Color::Rgb(24, 24, 28) }
 }
 
 /// The icon of a message: it worked, it did not, or it only says something.

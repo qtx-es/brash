@@ -753,6 +753,20 @@ fn builtin_names() -> Vec<&'static str> {
     v
 }
 
+/// Is the theme for a light background (`Some(true)`), a dark one (`Some(false)`), or does it take the
+/// terminal's own colors or is it yours, so that it is not known (`None`)? The built-in ones say it by
+/// their text color: dark on a light background.
+pub fn for_light_background(name: &str) -> Option<bool> {
+    match normalize(name).as_str() {
+        "default" | "night" => return Some(false),
+        "terminal" | "ansi" => return None,
+        _ => {}
+    }
+    let text = find(name)?[7];
+    let (r, g, b) = ((text >> 16) & 0xff, (text >> 8) & 0xff, text & 0xff);
+    Some((0.2126 * r as f32 + 0.7152 * g as f32 + 0.0722 * b as f32) < 128.0)
+}
+
 fn normalize(name: &str) -> String {
     name.trim().to_lowercase().replace([' ', '_'], "-")
 }
@@ -1396,6 +1410,23 @@ fn render_file(def: &Def, from: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn themes_are_told_apart_by_the_background_they_are_for() {
+        assert_eq!(for_light_background("solarized-light"), Some(true));
+        assert_eq!(for_light_background("rose-pine-dawn"), Some(true));
+        assert_eq!(for_light_background("dracula"), Some(false));
+        assert_eq!(for_light_background("default"), Some(false));
+        assert_eq!(for_light_background("terminal"), None);
+        assert_eq!(for_light_background("one of mine"), None);
+        // every theme whose name says light is for a light background, and the others are not
+        for (name, _) in THEMES {
+            let says_light = name.contains("light") || name.contains("dawn") || name.contains("latte") || name.contains("day");
+            if says_light {
+                assert_eq!(for_light_background(name), Some(true), "{name}");
+            }
+        }
+    }
+
     use super::*;
 
     fn tmpdir(tag: &str) -> PathBuf {

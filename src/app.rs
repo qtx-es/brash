@@ -789,11 +789,14 @@ impl App {
         self.flash_until.is_some_and(|t| Instant::now() < t)
     }
 
-    /// The message is in its last moments: it fades.
-    pub fn toast_fading(&self) -> bool {
+    /// How lit the message still is while it fades out (1: whole, 0: gone), over its last 1.2 s;
+    /// `None` when it is not fading.
+    pub fn toast_level(&self) -> Option<f32> {
+        const FADE: u128 = 1200;
         let now = Instant::now();
-        let current = self.toasts.iter().find(|t| t.from <= now && now < t.until);
-        crate::look::get().fade && self.config.animations && current.is_some_and(|t| t.until.saturating_duration_since(now) < std::time::Duration::from_millis(900))
+        let current = self.toasts.iter().find(|t| t.from <= now && now < t.until)?;
+        let left = current.until.saturating_duration_since(now).as_millis();
+        (crate::look::get().fade && self.config.animations && left < FADE).then(|| left as f32 / FADE as f32)
     }
 
     /// The message, while it lasts.

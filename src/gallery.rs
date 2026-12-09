@@ -96,7 +96,14 @@ fn sample(app: &App, width: u16) -> Vec<Line<'static>> {
 
 /// The gallery. Returns what to say when it closes.
 pub fn run(app: &mut App) -> io::Result<String> {
-    let all = names();
+    // dark backgrounds first, then light ones, then the terminal's own and yours
+    let group = |n: &str| match crate::theme::for_light_background(n) {
+        Some(false) => 0,
+        Some(true) => 1,
+        None => 2,
+    };
+    let mut all = names();
+    all.sort_by_key(|n| group(n));
     let configured = app.config.theme.clone().unwrap_or_else(|| "default".to_string());
     let (mut filter, mut selected) = (String::new(), all.iter().position(|n| *n == configured).unwrap_or(0));
     // a change of theme goes through a few steps of mixed colors: (from, to, the step it is at)
@@ -130,17 +137,25 @@ pub fn run(app: &mut App) -> io::Result<String> {
             }
         }
         let width = terminal.size()?.width;
-        let list_width = (all.iter().map(|n| n.len()).max().unwrap_or(10) as u16 + 3).min(width / 2);
+        let list_width = (all.iter().map(|n| n.len()).max().unwrap_or(10).max(24) as u16 + 3).min(width / 2);
         app.term_cols = width.saturating_sub(list_width + 1);
         terminal.draw(|f| {
             let area = f.area();
             let room = area.height.saturating_sub(2) as usize;
-            let from = (selected + 1).saturating_sub(room);
             let accent = Style::default().fg(crate::theme::colors().accent).add_modifier(Modifier::REVERSED | Modifier::BOLD);
+            // the themes, with a heading before each kind of background
+            let mut entries: Vec<(Option<usize>, Line<'static>)> = Vec::new();
+            for (i, n) in shown.iter().enumerate() {
+                if i == 0 || group(shown[i - 1]) != group(n) {
+                    let title = ["For dark backgrounds", "For light backgrounds", "Terminal's own and yours"][group(n)];
+                    entries.push((None, Line::from(Span::styled(title, Style::default().dim().add_modifier(Modifier::BOLD)))));
+                }
+                entries.push((Some(i), Line::from(Span::styled(format!(" {n} "), if i == selected { accent } else { Style::default() }))));
+            }
+            let at = entries.iter().position(|(i, _)| *i == Some(selected)).unwrap_or(0);
+            let from = (at + 1).saturating_sub(room);
             let mut list = vec![Line::from(Span::styled(format!("filter: {filter}"), Style::default().dim()))];
-            list.extend(shown.iter().enumerate().skip(from).take(room).map(|(i, n)| {
-                Line::from(Span::styled(format!(" {n} "), if i == selected { accent } else { Style::default() }))
-            }));
+            list.extend(entries.into_iter().skip(from).take(room).map(|(_, l)| l));
             f.render_widget(Paragraph::new(list), Rect::new(0, 0, list_width, area.height.saturating_sub(1)));
             let right = Rect::new(list_width + 1, 0, area.width.saturating_sub(list_width + 1), area.height.saturating_sub(1));
             f.render_widget(Paragraph::new(sample(app, right.width)), right);
