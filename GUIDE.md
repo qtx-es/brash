@@ -378,6 +378,8 @@ commands: each command is a fresh `shell -c`, unless you turn on the
 | `brash-tour` | a walk through what brash does |
 | `brash-table [file]` | the last output, or a file, [as a table](#tables) |
 | `brash-diff`, `brash-share`, `brash-watch` | [compare, share or watch](#compare-share-and-watch) what ran |
+| `brash-every [TIME] COMMAND` | [run it again and again](#running-a-command-again-and-again), saying what changed |
+| `brash-alias`, `brash-notify` | [short names](#short-names-for-long-commands) and [being told](#telling-you-when-a-command-ends) |
 | `recipe` | your [commands with holes](#recipes) |
 | `brash-themes` | the [gallery of themes](#choosing-one-and-base16-schemes) |
 
@@ -452,6 +454,8 @@ The bar is edited like bash's readline:
 | `Enter`, `Alt+Enter` | run; a [new line](#commands-of-several-lines) if the command is unfinished, or anywhere with `Alt` |
 | `Ctrl+X Ctrl+E` | edit the line in [your editor](#the-editor) |
 | `Alt+O` | [take a word of the output](#taking-things-from-the-output) |
+| `Alt+←` / `Alt+→` on an empty line | [back / forward](#back-to-the-directory-before) in the directories you went through |
+| `Alt+V` | an [environment variable](#an-environment-variable-on-the-line) on the line |
 | `Alt+P`, `F1` | the [palette](#the-palette) |
 | `Ctrl+D` | delete the character under the cursor; exit on an empty line |
 | `Ctrl+L` | clear the screen |
@@ -745,6 +749,81 @@ leaves.
 with `%20` escapes writes what it says under the output. `brash-decode TEXT` does the same without
 the mouse. The signature of a JWT is not checked.
 
+### Back to the directory before
+
+`Alt+←` goes to the directory you were in before, and `Alt+→` to the one after if you came back: the
+directories you went through, as the back and forward buttons of a browser (`cd` runs, so it shows
+in the history). On a line with text `Alt+←` and `Alt+→` still move by words. The keys are in
+`[keys]` ([see below](#keys-of-brash)).
+
+### An environment variable on the line
+
+`Alt+V` opens the list of variables with what they hold; type to find one and `Enter` puts `$NAME`
+on the line. Written after `$HO`, it begins with what you had. What looks like a password or a token
+(a name with `TOKEN`, `SECRET`, `PASSWORD`, `KEY`... or a value that [looks like a secret](#hidden-secrets))
+shows `••••••`: you can still use it, but not read it.
+
+### Hosts for `ssh`
+
+`Tab` after `ssh`, `mosh`, `sftp` or `ssh-copy-id` offers the hosts of your `~/.ssh/config` (with their
+user, address and port) and of `~/.ssh/known_hosts`; after `scp` and `rsync` it offers `host:` for a
+path. It works with `user@` written first, and after options that take a value (`ssh -p 22 `) only
+where a host goes.
+
+### Running a command again and again
+
+`brash-every [TIME] COMMAND` runs it again every `TIME` (`5`, `5s`, `500ms`, `2m`; 2 seconds if you
+say nothing) and says under the bar, after each run, if the output **changed** (`changed: +2 −1`) or is
+the same. `Esc` on an empty line (or `brash-every stop`) ends it. Unlike `brash-watch`, which waits for
+a file to change, this one goes by the clock.
+
+### Telling you when a command ends
+
+A command that takes more than `notify_after` seconds (30 if you say nothing) and ends **while the
+terminal is not the window in front** (it needs a terminal that reports focus: most do, tmux if you
+have `focus-events on`) is told with `notify`:
+
+* `bell` (the default): the terminal's bell, which marks the tab or the window in most;
+* `osc`: a desktop notification, in the terminals that take OSC 9 (kitty, WezTerm, iTerm2, Ghostty...);
+* `command`: runs your `notify_command`, with `$BRASH_TITLE`, `$BRASH_BODY`, `$BRASH_CODE` and
+  `$BRASH_COMMAND` in its environment (`notify-send "$BRASH_TITLE" "$BRASH_BODY"`);
+* `0`: never.
+
+`notify_when = always` tells even with the terminal in front. `brash-notify COMMAND` runs one
+command that tells when it ends, however short; `brash-notify` alone does it for the next one.
+
+### Short names for long commands
+
+A long command that worked and that you have run four times is offered as an alias: the line takes
+`brash-alias gs git status -sb` (the name is made from the initials of its words) and `→` or `Enter`
+keeps it. `brash-alias NAME COMMAND` makes one by hand, `brash-alias` lists them and `brash-alias -d NAME`
+removes one. They are kept in `aliases` next to `brash.conf`, written as the shell reads them
+(`alias gs='git status -sb'`), and the shell that stays started reads that file too.
+`suggest = 0` stops the offers.
+
+### Pasting with care
+
+A paste goes on the line and never runs by itself. Now brash also reads it: if a line has something
+dangerous (`rm -rf`, `curl … | sh`, `sudo`, `dd` to a device, `git push --force`, `chmod 777`, `DROP
+TABLE`…) it says which line under the bar, and **the first `Enter` does not run it**: it asks for a second
+one. A paste of several lines says how many there are, and control characters taken out of it are
+counted. `paste_check = 0` in `[style]` turns it off.
+
+### Keys of brash
+
+`[keys]` in `brash.conf` changes the keys of these actions (`none` takes one off the keyboard):
+
+```ini
+[keys]
+cd_back = "alt+left"
+cd_forward = "alt+right"
+variables = "alt+v"
+```
+
+A key is its modifiers (`ctrl`, `alt`, `shift`) and a name, joined with `+`: `alt+left`, `ctrl+shift+k`,
+`alt+,`, `f5`. A letter alone would be text you type, so it needs `ctrl` or `alt`. Two actions on one
+key are reported at startup. They are also in the [palette](#the-palette) with the key you gave them.
+
 ### Saving the session
 
 `brash-save FILE` writes the blocks you marked with `x` (with no marks, every command that worked),
@@ -899,7 +978,7 @@ bar_command = "❯ "
 
 Rules:
 
-* **Sections**: `[system]`, `[segments]`, `[style]`, one `[bar.NAME]` for each
+* **Sections**: `[system]`, `[keys]`, `[segments]`, `[style]`, one `[bar.NAME]` for each
   [bar of your own](#bars-of-your-own-and-shifttab), and the color sections `[colors]`, `[git]` and
   `[prompt]` (see [section 9](#9-themes-and-colors)).
 * **Values** may be written `key = value`, `key = "value"` or `key = 'value'`. Use quotes
@@ -916,6 +995,10 @@ Rules:
 | `shell` | `$SHELL` | The shell commands run with: a path (`/bin/zsh`) or a name found in the `PATH` (`fish`). `~` is expanded. |
 | `persistent_shell` | `0` | `0` or `1`: with bash or zsh, [one shell runs every command](#the-persistent-shell-and-its-jobs): variables, functions and jobs stay. |
 | `hide_secrets` | `1` | `0` or `1`: [hide what looks like a password or a token](#hidden-secrets) in what is made to share. |
+| `notify` | `bell` | How a [long command that ends](#telling-you-when-a-command-ends) elsewhere is told: `bell`, `osc`, `command` or `0`. |
+| `notify_after` | `30` | Seconds that make a command long; `0` never. |
+| `notify_when` | `away` | `away`: only with the terminal not in front; `always`. |
+| `notify_command` | *(none)* | What `notify = command` runs, with `$BRASH_TITLE`, `$BRASH_BODY`, `$BRASH_CODE` and `$BRASH_COMMAND`. |
 | `editor` | `$VISUAL`, `$EDITOR`, `vi` | What [opens the line and outputs](#the-editor), and files with `Ctrl`+click. |
 | `fixed_bar` | `1` | `1`: **the bar stays still while the output scrolls.** The mouse wheel (and `Shift+PageUp` / `Shift+PageDown`) scroll the output above the bar, and the bar with the rows above and under it does not move; any key, a new command or a window resize bring the output back to its end, and output that arrives while you are looking at older lines waits (a `↓ N` mark in the corner says how far up you are). It keeps what has been printed in memory (the last 20000 lines). The price: brash takes the mouse from the terminal, so the terminal's own scrollback does not scroll and text is selected by brash itself where the terminal takes the copy (`selection`), and with `Shift` held (or `Alt` in some terminals) elsewhere. Full-screen programs (`vim`, `less`, `emacs`) get the mouse back while they run. With `0` the mouse stays with the terminal: the wheel scrolls its scrollback (the bar with it) and text is selected as usual. |
 | `auto_upgrade` | `1` | `0` or `1`: at startup, look for a newer release and install it in the background, telling how it goes at the right of the command line. `0` leaves that to you: run `brash-update`. In a brash from a package, cargo or the source it has no effect, and writing `auto_upgrade = 1` there is reported at startup ([Update](#update)). |
@@ -950,7 +1033,8 @@ is `\x{kube}`), `ttl` (seconds a result is reused) and `copy` (the segments a cl
 | `completion_anywhere` | `0` | `0` or `1`: if no name begins with the word, [`Tab`](#completing-with-tab) offers those that have it inside. |
 | `completion_accept` | all but letters and numbers | The characters that [take a proposed completion](#completing-with-tab); `none` for none. |
 | `highlight` | `1` | `0` or `1`: [colors as you type](#colors-as-you-type). |
-| `suggest` | `1` | `0` or `1`: after a failure, [offer what you meant](#did-you-mean). |
+| `suggest` | `1` | `0` or `1`: after a failure, [offer what you meant](#did-you-mean) (and short names for commands you repeat). |
+| `paste_check` | `1` | `0` or `1`: [read what you paste](#pasting-with-care) for what is dangerous in it. |
 | `progress` | `1` | `0` or `1`: show on the bar the [percentage](#progress) a running command prints. |
 | `shift_tab_mode` | `1` | `0` or `1`: `Shift+Tab` goes to the next [bar](#bars-of-your-own-and-shifttab). |
 | `cycle` | the modes, then your bars | The bars `Shift+Tab` goes through, by name. |

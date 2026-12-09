@@ -35,6 +35,10 @@ so your aliases and tools keep working.
 * **Less to remember**: `Alt+H` explains the options on the line, `Tab` offers branches, processes
   and containers with their details, `Alt+Q` queues the next command, `Ctrl`+click decodes
   timestamps and JWTs, and two outputs can be read side by side.
+* **At hand**: `Alt+←`/`Alt+→` go back and forward through your directories, `Alt+V` puts an
+  environment variable on the line, `Tab` after `ssh` offers your hosts, `brash-every` repeats a
+  command saying what changed, a long command tells you when it ends, repeated commands are offered
+  an alias, and a dangerous paste asks for a second `Enter`. The keys can be changed in `[keys]`.
 * **A persistent shell** if you want it (`persistent_shell = 1`, bash or zsh): variables, `source` and jobs
   (`Ctrl+Z`, `fg`, `bg`) stay.
 * **Click to copy**: a click on the git branch, tag or remote, the directory, the IP addresses

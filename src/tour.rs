@@ -103,6 +103,13 @@ const PAGES: &[Page] = &[
         example: "git switch ",
     },
     Page {
+        title: "At hand",
+        text: "Go back to the directory before with a key, put an environment variable on the line, run a command again every few seconds, and let a long one tell you when it ends.",
+        keys: &[("Alt+←  Alt+→", "back / forward in directories"), ("Alt+V", "an environment variable"), ("brash-every 5 cmd", "again every 5 seconds"), ("brash-alias", "a short name for a long command"), ("brash-notify cmd", "tell me when it ends")],
+        demo: &[Type("cd /etc"), Run, Type("cd /var/log"), Run, Key("Alt+←"), Out("~ back in /etc"), Pause(700), Type("brash-every 5 df -h /"), Run, Out(" /dev/sda1  100G  41G  59G  41% /"), Out("~ again in 5s: it says if the output changed")],
+        example: "brash-every 5 date",
+    },
+    Page {
         title: "A shell that stays",
         text: "With persistent_shell = 1 in brash.conf, one bash or zsh runs everything: variables, source and background jobs stay from one command to the next.",
         keys: &[("Ctrl+Z", "stop the program"), ("fg  bg  jobs", "as always")],

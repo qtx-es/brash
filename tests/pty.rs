@@ -1708,3 +1708,107 @@ fn options_are_explained_values_chosen_and_outputs_decoded_and_compared() {
     assert!(s.wait_for("1 row differs", Duration::from_secs(10)) && s.wait_for("right-only", Duration::from_secs(10)), "{:?}", s.text());
     s.send(b"q");
 }
+
+#[test]
+fn a_command_that_ends_tells_you_and_an_alias_is_kept() {
+    let s = Session::start("tellalias", "command_preview = 0\nhighlight = 0\n[system]\nnotify = command\nnotify_after = 1\nnotify_when = always\nnotify_command = echo $BRASH_CODE:$BRASH_COMMAND > told\n", &[], &[]);
+    wait_ready(&s);
+    let run = runner(&s);
+    // long: told by itself
+    run("sleep 1.3", "✓");
+    let told = s.home.join("told");
+    for _ in 0..50 {
+        if told.exists() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert_eq!(std::fs::read_to_string(&told).unwrap_or_default().trim(), "0:sleep 1.3");
+    // short, but asked for
+    let _ = std::fs::remove_file(&told);
+    run("brash-notify false", "✗");
+    for _ in 0..50 {
+        if told.exists() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert_eq!(std::fs::read_to_string(&told).unwrap_or_default().trim(), "1:false");
+    // an alias: kept in a file, and used by the next command
+    run("brash-alias gx echo aliased-$((20+1))", "→ echo aliased");
+    run("gx", "aliased-21");
+    let file = std::fs::read_to_string(s.home.join("cfg/brash/aliases")).unwrap_or_default();
+    assert!(file.contains("alias gx='echo aliased-$((20+1))'"), "{file}");
+    run("brash-alias -d gx", "gone");
+    run("brash-alias", "no aliases yet");
+}
+
+#[test]
+fn the_directories_hosts_and_variables_are_found_with_the_keys_of_the_configuration() {
+    let s = Session::start("keysfind", "command_preview = 0\nhighlight = 0\n[keys]\ncd_back = alt+,\n[system]\n", &[], &[("BRASH_T_VAR", "seen-value"), ("BRASH_T_TOKEN", "hidden-value")]);
+    wait_ready(&s);
+    let run = runner(&s);
+    std::fs::create_dir_all(s.home.join(".ssh")).unwrap();
+    std::fs::write(s.home.join(".ssh/config"), "Host alpha-box\n  HostName 10.1.2.3\n  User deploy\nHost alps\n").unwrap();
+    // back with the key that was chosen, forward with the one that is the default
+    run("mkdir -p one two", "✓");
+    run("cd one && echo in-one", "in-one");
+    run("cd ../two && echo in-two", "in-two");
+    std::thread::sleep(Duration::from_millis(700));
+    s.send(b"\x1b,");
+    run("pwd", "/one");
+    std::thread::sleep(Duration::from_millis(700));
+    s.send(b"\x1b[1;3C");
+    run("pwd", "/two");
+    // the hosts of the ssh configuration
+    std::thread::sleep(Duration::from_millis(700));
+    s.clear();
+    s.send(b"ssh al\t");
+    assert!(s.wait_for("deploy@10.1.2.3", Duration::from_secs(10)), "{:?}", s.text());
+    s.send(b"\x1b");
+    s.send(b"\x15");
+    // the variables: the secret one is not shown
+    std::thread::sleep(Duration::from_millis(500));
+    s.clear();
+    s.send(b"echo \x1bv");
+    assert!(s.wait_for("$BRASH_T_VAR", Duration::from_secs(10)) && s.wait_for("seen-value", Duration::from_secs(10)), "{:?}", s.text());
+    assert!(!s.text().contains("hidden-value"), "{:?}", s.text());
+    s.send(b"T_VAR");
+    std::thread::sleep(Duration::from_millis(300));
+    s.send(b"\r");
+    std::thread::sleep(Duration::from_millis(300));
+    s.clear();
+    s.send(b"\r");
+    assert!(s.wait_for("seen-value", Duration::from_secs(10)), "{:?}", s.text());
+}
+
+#[test]
+fn a_dangerous_paste_needs_a_second_enter_and_a_command_can_repeat() {
+    let s = Session::start("pasteevery", "command_preview = 0\nhighlight = 0\n", &[], &[]);
+    assert!(s.wait_for("\x1b[?2004h", Duration::from_secs(20)));
+    wait_ready(&s);
+    let marker = s.home.join("ran");
+    s.send(b"\x1b[200~touch ran\nrm -rf nowhere-at-all\x1b[201~");
+    assert!(s.wait_for("line 2: rm -rf", Duration::from_secs(10)), "{:?}", s.text());
+    s.send(b"\r");
+    assert!(s.wait_for("Enter again runs it", Duration::from_secs(10)), "{:?}", s.text());
+    assert!(!marker.exists(), "the first Enter ran the dangerous paste");
+    s.send(b"\r");
+    for _ in 0..100 {
+        if marker.exists() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(marker.exists(), "the second Enter did not run it");
+    // run again and again, saying what changed
+    std::thread::sleep(Duration::from_millis(700));
+    s.clear();
+    s.send(b"brash-every 0.5 date +%s%N\r");
+    assert!(s.wait_for("changed: +1", Duration::from_secs(15)), "{:?}", s.text());
+    s.send(b"\x1b");
+    std::thread::sleep(Duration::from_millis(1500));
+    s.clear();
+    std::thread::sleep(Duration::from_millis(1500));
+    assert!(!s.text().contains("changed"), "it went on after Esc: {:?}", s.text());
+}

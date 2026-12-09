@@ -95,6 +95,8 @@ pub struct Shell {
     carry: Vec<u8>,
     /// its environment the last time
     env: Option<HashMap<String, String>>,
+    /// lines it runs before the next command
+    pending: Vec<String>,
 }
 
 impl Drop for Shell {
@@ -145,6 +147,7 @@ fn startup_file(dir: &str, word: &str) -> String {
     let remove = shell_quote(&format!("command rm -rf -- {}", shell_quote(dir)));
     format!(
         r#"[ -f ~/.bashrc ] && . ~/.bashrc
+{aliases}
 set +H
 set -m
 # the history stays on (zoxide, among others, only notes directories if it is) but keeps nothing
@@ -177,10 +180,22 @@ __brash_mark() {{
 }}
 PROMPT_COMMAND='__brash_ec=$?; for __brash_p in "${{__brash_user_pc[@]}}"; do __brash_ret "$__brash_ec"; eval "$__brash_p"; done >/dev/null; PS0= PS1= PS2=; __brash_mark'
 "#,
+        aliases = own_aliases_line(),
         names = names.join(" "),
         names_file = shell_quote(&format!("{dir}/names")),
         quiet = quiet.join(" "),
     )
+}
+
+/// The line of the startup file that reads the aliases brash keeps (`brash-alias`).
+fn own_aliases_line() -> String {
+    match crate::aliases::path() {
+        Some(p) => {
+            let f = shell_quote(&p.to_string_lossy());
+            format!("[ -f {f} ] && . {f}")
+        }
+        None => String::new(),
+    }
 }
 
 /// What zsh reads first, from the directory of the session: your `.zshenv`, from where it is.
@@ -206,6 +221,7 @@ fn zsh_startup_file(dir: &str, word: &str, own: bool) -> String {
         r#"ZDOTDIR=$__brash_zdot
 unset __brash_zdot
 [[ -f $ZDOTDIR/.zshrc ]] && . $ZDOTDIR/.zshrc
+{aliases}
 {restore}
 unsetopt zle prompt_cr prompt_sp banghist beep ignore_eof
 setopt monitor no_check_jobs
@@ -237,6 +253,7 @@ __brash_exit() {{ command rm -rf -- {dir} }}
 precmd_functions=(__brash_first $precmd_functions __brash_mark)
 zshexit_functions+=(__brash_exit)
 "#,
+        aliases = own_aliases_line(),
         names = names.join(" "),
         quiet = quiet.join(" "),
         env = shell_quote(&format!("{dir}/env")),
@@ -315,6 +332,7 @@ impl Shell {
             ready: false,
             carry: Vec::new(),
             env: None,
+            pending: Vec::new(),
         };
         let dir = shell.dir.to_string_lossy();
         match kind {
@@ -326,6 +344,11 @@ impl Shell {
             }
         }
         Ok(shell)
+    }
+
+    /// Have `line` (`alias gs='git status'`) run in the shell before the next command.
+    pub fn before_next(&mut self, line: String) {
+        self.pending.push(line);
     }
 
     pub fn arguments(&self) -> Vec<String> {
@@ -352,6 +375,11 @@ impl Shell {
         text.push_str(&format!("[ \"$PWD\" = {cwd} ] || cd -- {cwd}\n"));
         if full_terminal {
             text.push_str("__brash_own_pagers\n");
+        }
+        // what the shell is to know before it runs this (an alias that was just made)
+        for line in std::mem::take(&mut self.pending) {
+            text.push_str(&line);
+            text.push('\n');
         }
         // `$?` is that of the command before, not of the lines above
         text.push_str("__brash_ret \"${__brash_ec:-0}\"\n");

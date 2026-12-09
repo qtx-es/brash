@@ -213,7 +213,7 @@ pub struct App {
     pub running_line_buffer: LineBuffer,
 
     /// `persistent_shell`: the shell that runs the commands, and whether it could not start
-    session: Option<crate::session::Shell>,
+    pub(crate) session: Option<crate::session::Shell>,
     session_failed: bool,
     /// it was said that there are jobs: leaving again leaves
     jobs_warned: bool,
@@ -246,6 +246,20 @@ pub struct App {
     pub(crate) error_at: Option<(String, usize)>,
     /// the recipes already proposed
     pub(crate) offered: std::collections::HashSet<String>,
+    /// the terminal is the window in front (while it does not say otherwise)
+    pub focused: bool,
+    /// bytes for the terminal: a bell, a notification
+    pub notice: Vec<u8>,
+    /// `brash-notify`: the command that runs tells when it ends, however long it took
+    pub(crate) notify_next: bool,
+    /// the directories before this one and after it, for `cd_back` and `cd_forward`
+    pub(crate) dir_back: Vec<String>,
+    pub(crate) dir_forward: Vec<String>,
+    /// going back or forward: that `cd` is not a new place
+    pub(crate) moving: bool,
+    /// what is on the line was pasted, and it has been warned about
+    pub(crate) paste_pending: bool,
+    pub(crate) paste_warned: bool,
     /// `Alt+H`: what the options on the line do
     pub explain: Option<crate::explain::Explain>,
     /// the line as it was when `Tab` opened a list of branches, processes or containers
@@ -514,6 +528,14 @@ impl App {
             usual: None,
             error_at: None,
             offered: Default::default(),
+            focused: true,
+            notice: Vec::new(),
+            notify_next: false,
+            dir_back: Vec::new(),
+            dir_forward: Vec::new(),
+            moving: false,
+            paste_pending: false,
+            paste_warned: false,
             explain: None,
             chooser_saved: None,
             typing_next: None,
@@ -679,6 +701,15 @@ impl App {
 
     pub fn set_cwd(&mut self, new_cwd: String) {
         if new_cwd != self.cwd {
+            if !self.cwd.is_empty() && !self.moving {
+                if self.dir_back.last() != Some(&self.cwd) {
+                    self.dir_back.push(self.cwd.clone());
+                    if self.dir_back.len() > 100 {
+                        self.dir_back.remove(0);
+                    }
+                }
+                self.dir_forward.clear();
+            }
             self.prev_cwd = Some(std::mem::take(&mut self.cwd));
         }
         self.git_branch = get_git_branch(&new_cwd);
@@ -996,6 +1027,8 @@ impl App {
         self.suggest(ended.code, self.running_body);
         self.offer_recipe(ended.code);
         self.note_run(ended.code, ended.ms);
+        self.tell_ended(ended.code, ended.ms);
+        self.offer_alias(ended.code);
         let tail = self.next_line();
         self.blocks.finish(tail, tail + line.len(), exit_code == 0);
         self.blocks.took(ended.ms);

@@ -32,6 +32,11 @@ mod share;
 mod suggest;
 mod table;
 mod watch;
+mod paste;
+mod notify;
+mod keymap;
+mod hosts;
+mod aliases;
 mod git;
 mod history;
 mod line_buffer;
@@ -1537,6 +1542,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // pasted text arrives as one event (`Event::Paste`), never as keys: a pasted newline must not
     // run what came before it
     execute!(io::stdout(), event::EnableBracketedPaste).ok();
+    // (to know if the terminal is in front: a long command that ends elsewhere is told)
+    execute!(io::stdout(), event::EnableFocusChange).ok();
 
     let (cols, rows) = crossterm::terminal::size().unwrap_or_else(|e| fallback_to_shell(&format!("the size of the terminal is unknown: {e}")));
 
@@ -1559,7 +1566,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Cleanup
     mouse_reporting(false);
-    execute!(io::stdout(), event::DisableBracketedPaste).ok();
+    execute!(io::stdout(), event::DisableBracketedPaste, event::DisableFocusChange).ok();
     disable_raw_mode().ok();
     execute!(io::stdout(), cursor::Show).ok();
     match result {
@@ -1835,7 +1842,7 @@ fn run_loop(
                 out.write_all(b"\x1b[?1049l")?; // program died without leaving
             }
             // reset modes a full-screen program may have left on
-            out.write_all(b"\x1b[0m\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?2004h\x1b[?1l\x1b>\x1b[?25h")?;
+            out.write_all(b"\x1b[0m\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?2004h\x1b[?1004h\x1b[?1l\x1b>\x1b[?25h")?;
             out.flush()?;
             if app.config.fixed_bar {
                 mouse_reporting(true);
@@ -1962,6 +1969,8 @@ fn run_loop(
                     snap_to_live(terminal, app)?;
                     app.handle_paste(&text)
                 }
+                Event::FocusGained => app.focused = true,
+                Event::FocusLost => app.focused = false,
                 // (with a panel open there is nothing under it to select)
                 Event::Mouse(_) if app.panel_top.is_some() => {}
                 Event::Mouse(m) if app.config.fixed_bar && !app.relay.active => handle_mouse(terminal, app, m)?,
@@ -1994,6 +2003,12 @@ fn run_loop(
 
         app.tick_spinner();
         app.tick_watch();
+        if !app.notice.is_empty() {
+            use std::io::Write;
+            let mut out = io::stdout();
+            let _ = out.write_all(&std::mem::take(&mut app.notice));
+            let _ = out.flush();
+        }
         if let Some((what, text)) = app.clipboard.take() {
             let done = copied(app, what);
             copy_text(app, text, &done);

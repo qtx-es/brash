@@ -258,8 +258,15 @@ fn wrap_with_aliases(kind: ShellKind, aliases: &str, command: &str) -> String {
     }
 }
 
+/// The aliases of the shell, and those that brash keeps.
+fn all_aliases() -> String {
+    let mut defs = ALIASES.get_or_init(load_aliases).clone();
+    defs.push_str(&crate::aliases::definitions(shell_kind(&shell()) == ShellKind::Fish));
+    defs
+}
+
 fn with_aliases(command: &str) -> String {
-    wrap_with_aliases(shell_kind(&shell()), ALIASES.get_or_init(load_aliases), command)
+    wrap_with_aliases(shell_kind(&shell()), &all_aliases(), command)
 }
 
 /// The body of alias `name` in `defs` (the `alias a='x'; alias b='y'; ` text built by
@@ -311,7 +318,7 @@ fn alias_body(defs: &str, name: &str) -> Option<String> {
 
 /// Is there an alias `name`? (False while they are still being read.)
 pub fn is_alias(name: &str) -> bool {
-    ALIASES.get().is_some_and(|defs| alias_body(defs, name).is_some())
+    ALIASES.get().is_some_and(|defs| alias_body(defs, name).is_some()) || crate::aliases::all().iter().any(|(n, _)| n == name)
 }
 
 /// `command` with its first word replaced by what the alias says, if that is one of brash's
@@ -340,7 +347,7 @@ pub fn expand_builtin_alias(command: &str) -> String {
     if shell_kind(&shell()) == ShellKind::Fish {
         return command.to_string();
     }
-    expand_builtin_alias_in(ALIASES.get_or_init(load_aliases), command)
+    expand_builtin_alias_in(&all_aliases(), command)
 }
 
 pub struct PtyHandle {
@@ -522,7 +529,7 @@ pub fn run_passthrough(command: &str, cwd: &str) -> i32 {
     use std::io;
 
     // the program has its own idea of pasting (and marks nothing if it does not know of it)
-    execute!(io::stdout(), crossterm::event::DisableBracketedPaste).ok();
+    execute!(io::stdout(), crossterm::event::DisableBracketedPaste, crossterm::event::DisableFocusChange).ok();
     crossterm::terminal::disable_raw_mode().ok();
     execute!(io::stdout(), cursor::Show, crossterm::style::Print("\r\n")).ok();
 
@@ -547,7 +554,7 @@ pub fn run_passthrough(command: &str, cwd: &str) -> i32 {
 
     print!("\r\n");
     crossterm::terminal::enable_raw_mode().ok();
-    execute!(io::stdout(), crossterm::event::EnableBracketedPaste).ok();
+    execute!(io::stdout(), crossterm::event::EnableBracketedPaste, crossterm::event::EnableFocusChange).ok();
 
     exit_code
 }

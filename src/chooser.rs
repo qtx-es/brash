@@ -128,3 +128,49 @@ mod tests {
         assert_eq!(read(&Kind::Container { program: "docker", all: false }, docker, 1), [("web".to_string(), "nginx · Up 2 hours".to_string())]);
     }
 }
+
+/// The environment variables as `(` + `$NAME`, what they hold)`, by name. What looks like a
+/// secret is not shown.
+pub fn variables() -> Vec<(String, String)> {
+    let mut all: Vec<(String, String)> = std::env::vars().filter(|(k, _)| !k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')).collect();
+    all.sort();
+    all.into_iter().map(|(name, value)| (format!("${name}"), shown_value(&name, &value))).collect()
+}
+
+fn shown_value(name: &str, value: &str) -> String {
+    let upper = name.to_ascii_uppercase();
+    let by_name = ["TOKEN", "SECRET", "PASSWORD", "PASSWD", "PASS", "CREDENTIAL", "AUTH", "COOKIE", "PRIVATE", "API_KEY", "APIKEY", "ACCESS_KEY"].iter().any(|w| upper.contains(w));
+    let mut hider = crate::secrets::Hider::new(true);
+    hider.text(&format!("{name}={value}"));
+    if by_name || hider.hidden > 0 {
+        return "••••••".to_string();
+    }
+    let one: String = value.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+    if one.chars().count() > 70 {
+        one.chars().take(69).collect::<String>() + "…"
+    } else {
+        one
+    }
+}
+
+#[cfg(test)]
+mod variables_tests {
+    use super::*;
+
+    #[test]
+    fn secrets_are_not_shown() {
+        assert_eq!(shown_value("GITHUB_TOKEN", "abc"), "••••••");
+        assert_eq!(shown_value("DB_PASSWORD", "x"), "••••••");
+        assert_eq!(shown_value("HOME", "/home/me"), "/home/me");
+        assert_eq!(shown_value("LONG", &"a".repeat(100)).chars().count(), 70);
+        assert_eq!(shown_value("MULTI", "a\nb"), "a b");
+    }
+
+    #[test]
+    fn they_are_listed_by_name() {
+        std::env::set_var("BRASH_TEST_VARIABLE", "yes");
+        let all = variables();
+        assert!(all.contains(&("$BRASH_TEST_VARIABLE".to_string(), "yes".to_string())));
+        assert!(all.windows(2).all(|w| w[0].0 <= w[1].0));
+    }
+}

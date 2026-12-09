@@ -48,6 +48,12 @@ pub fn state(dir: &str) -> u64 {
 pub struct Watch {
     pub command: String,
     pub dir: String,
+    /// `brash-every`: run again after this long, whatever the files do
+    pub every: Option<Duration>,
+    /// when it was seen to be idle again (a timed one counts from there)
+    idle_since: Option<Instant>,
+    /// what the run before printed, to say if it changed
+    pub prev: Option<String>,
     /// how the files were when it last ended (`None`: it is running)
     before: Option<u64>,
     looked: Instant,
@@ -55,12 +61,25 @@ pub struct Watch {
 
 impl Watch {
     pub fn new(command: String, dir: String) -> Watch {
-        Watch { command, dir, before: None, looked: Instant::now() }
+        Watch { command, dir, every: None, idle_since: None, prev: None, before: None, looked: Instant::now() }
+    }
+
+    /// A command run again every `every`.
+    pub fn timed(command: String, dir: String, every: Duration) -> Watch {
+        Watch { every: Some(every), ..Watch::new(command, dir) }
     }
 
     /// Call while nothing runs: true when it is time to run the command again. (What the command
     /// itself writes does not count: the files are noted when it has ended.)
     pub fn due(&mut self) -> bool {
+        if let Some(every) = self.every {
+            let since = *self.idle_since.get_or_insert_with(Instant::now);
+            if since.elapsed() < every {
+                return false;
+            }
+            self.idle_since = None;
+            return true;
+        }
         if self.before.is_some() && self.looked.elapsed() < EVERY {
             return false;
         }

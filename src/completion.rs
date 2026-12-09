@@ -206,6 +206,14 @@ pub fn complete_for_tab(chars: &[char], cursor: usize, cwd: &str, anywhere: bool
     // (a word begun with a quote, or in the home directory, is a file name: brash writes those)
     if !is_first && !word.starts_with(['"', '\'', '~']) {
         let line: String = chars[..cursor].iter().collect();
+        // the hosts of `ssh`, `scp`...: yours, which the programs do not always know
+        if let Some(colon) = crate::hosts::wanted(&line) {
+            let found = crate::hosts::candidates(&word, colon, &crate::hosts::known());
+            if !found.is_empty() {
+                let notes = found.iter().filter(|c| !c.1.is_empty()).cloned().collect();
+                return (found.into_iter().map(|c| c.0).collect(), notes);
+            }
+        }
         let found = crate::external::ask(from, &line, &word, cwd);
         if !found.is_empty() {
             let notes = found.iter().filter(|c| !c.note.is_empty()).map(|c| (c.word.clone(), c.note.clone())).collect();

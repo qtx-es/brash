@@ -147,6 +147,15 @@ impl App {
             self.ed.undo.remove(0);
         }
         self.ed.last_insert = false;
+        // dangerous things in it, or lines that will all run: said before `Enter`
+        if self.config.paste_check {
+            let dropped = text.trim_end_matches(['\n', '\r']).chars().filter(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t')).count();
+            let risky = !crate::paste::risks(text).is_empty();
+            (self.paste_pending, self.paste_warned) = (risky, false);
+            if let Some(said) = crate::paste::summary(text, dropped) {
+                self.show_toast(said);
+            }
+        }
     }
 
     // Returns true if the app should exit.
@@ -159,6 +168,13 @@ impl App {
         }
         if self.ed.search.is_some() {
             return self.handle_search_key(key);
+        }
+        if self.recall.is_none() {
+            if let Some(action) = self.config.keymap.action(&key) {
+                if self.run_key_action(action) {
+                    return false;
+                }
+            }
         }
         if std::mem::take(&mut self.ed.ctrl_x) {
             if key.code == KeyCode::Char('e') && key.modifiers == KeyModifiers::CONTROL {
@@ -326,6 +342,7 @@ impl App {
         self.hist_idx = -1;
         self.saved_input.clear();
         self.ed.undo_reset = true;
+        (self.paste_pending, self.paste_warned) = (false, false);
         self.run_command(cmd);
         false
     }
@@ -630,6 +647,13 @@ impl App {
         if !fish && !empty_line && !line.trim().is_empty() && crate::multiline::unfinished(&line) {
             self.input_cursor = self.input_chars.len();
             self.new_line();
+            return false;
+        }
+        // what was pasted and is dangerous is not run by the first `Enter`
+        if self.config.paste_check && self.paste_pending && !self.paste_warned && !line.trim().is_empty() && !crate::paste::risks(&line).is_empty() {
+            self.paste_warned = true;
+            let said = crate::paste::summary(&line, 0).unwrap_or_default();
+            self.show_toast(format!("{said} · Enter again runs it"));
             return false;
         }
         self.submit()

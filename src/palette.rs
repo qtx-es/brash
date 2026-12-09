@@ -13,6 +13,8 @@ pub enum Action {
     Insert(String),
     /// open the line in the editor
     Edit,
+    /// what a key of `[keys]` does, whatever key it has
+    Do(crate::keymap::Action),
     Run(String),
 }
 
@@ -34,11 +36,12 @@ pub struct Palette {
     pub verb: &'static str,
 }
 
-fn entries(recipes: &[crate::recipes::Recipe]) -> Vec<Entry> {
+fn entries(recipes: &[crate::recipes::Recipe], keys: &crate::keymap::Keymap) -> Vec<Entry> {
     use Action::*;
     let key = |title: &str, how: &str, code, mods| Entry { title: title.into(), how: how.into(), action: Key(code, mods) };
     let run = |title: &str, command: &str| Entry { title: title.into(), how: command.into(), action: Run(command.into()) };
     let (none, ctrl, alt) = (KeyModifiers::NONE, KeyModifiers::CONTROL, KeyModifiers::ALT);
+    let configured = |title: &str, a: crate::keymap::Action| Entry { title: title.into(), how: keys.label(a), action: Do(a) };
     let mut all = vec![
         key("Search the history", "Ctrl+R", KeyCode::Char('r'), ctrl),
         key("Search the output", "Alt+/", KeyCode::Char('/'), alt),
@@ -63,6 +66,12 @@ fn entries(recipes: &[crate::recipes::Recipe]) -> Vec<Entry> {
         run("Run the last command again when files change", "brash-watch"),
         Entry { title: "Keep a recipe, with {{holes}} to fill".into(), how: "recipe add".into(), action: Line("recipe add ".into()) },
         Entry { title: "Go to a directory you use".into(), how: "z".into(), action: Line("z ".into()) },
+        configured("Back to the directory before", crate::keymap::Action::CdBack),
+        configured("Forward to the directory after", crate::keymap::Action::CdForward),
+        configured("Put an environment variable on the line", crate::keymap::Action::Variables),
+        Entry { title: "Run a command again every few seconds".into(), how: "brash-every".into(), action: Line("brash-every 5 ".into()) },
+        Entry { title: "Give a long command a short name (alias)".into(), how: "brash-alias".into(), action: Line("brash-alias ".into()) },
+        Entry { title: "Tell me when a command ends".into(), how: "brash-notify".into(), action: Line("brash-notify ".into()) },
         run("Take the tour of brash", "brash-tour"),
         run("Choose a theme", "brash-themes"),
         run("Update brash", "brash-update"),
@@ -72,8 +81,8 @@ fn entries(recipes: &[crate::recipes::Recipe]) -> Vec<Entry> {
 }
 
 impl Palette {
-    pub fn new(recipes: &[crate::recipes::Recipe]) -> Palette {
-        let entries = entries(recipes);
+    pub fn new(recipes: &[crate::recipes::Recipe], keys: &crate::keymap::Keymap) -> Palette {
+        let entries = entries(recipes, keys);
         let shown = (0..entries.len()).collect();
         Palette { query: String::new(), entries, shown, selected: 0, verb: "do it" }
     }
@@ -156,7 +165,7 @@ mod tests {
     #[test]
     fn found_by_any_of_its_words() {
         let recipes = crate::recipes::parse("dsh = docker exec -it {{box}} bash");
-        let mut p = Palette::new(&recipes);
+        let mut p = Palette::new(&recipes, &crate::keymap::Keymap::default());
         p.query = "history".into();
         p.search();
         assert_eq!(p.entry(0).map(|e| e.how.as_str()), Some("Ctrl+R"));

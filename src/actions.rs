@@ -227,6 +227,175 @@ impl App {
         self.show_toast("→ keeps it as a recipe");
     }
 
+    /// A command that worked and is long, and was run again and again: offer a short name.
+    pub(crate) fn offer_alias(&mut self, code: i32) {
+        if !self.config.suggest || code != 0 || self.suggestion.is_some() || self.cmd_history.last() != Some(&self.running_command) {
+            return;
+        }
+        let command = self.running_command.trim().to_string();
+        if !crate::aliases::wanted(&self.cmd_history, &command) || self.offered.contains(&command) {
+            return;
+        }
+        let mut hider = crate::secrets::Hider::new(true);
+        hider.text(&command);
+        let kept = crate::aliases::all();
+        if hider.hidden > 0 || kept.iter().any(|(_, c)| *c == command) || crate::executor::expand_builtin_alias(&command) != command {
+            return;
+        }
+        // (the first word of the command being an alias already: there is a short way)
+        let first = command.split_whitespace().next().unwrap_or("");
+        if crate::executor::is_alias(first) && command.split_whitespace().count() <= 2 {
+            return;
+        }
+        self.offered.insert(command.clone());
+        let taken = |n: &str| crate::executor::is_alias(n) || crate::session::has_name(n) || crate::completion::on_path(n) || crate::builtins::NAMES.contains(&n);
+        let name = crate::aliases::name_for(&command, &taken);
+        self.suggestion = Some(format!("brash-alias {name} {command}"));
+        self.show_toast("→ keeps it as an alias");
+    }
+
+    /// `brash-alias`: list them; `brash-alias NAME COMMAND` keeps one; `brash-alias -d NAME` forgets it.
+    fn alias_command(&mut self, args: &str) -> Result<Vec<String>, String> {
+        let args = args.trim();
+        if args.is_empty() {
+            let all = crate::aliases::all();
+            return Ok(if all.is_empty() { vec!["no aliases yet: brash-alias NAME COMMAND".to_string()] } else { all.iter().map(|(n, c)| format!("{n:<10} {c}")).collect() });
+        }
+        let (first, rest) = args.split_once(char::is_whitespace).unwrap_or((args, ""));
+        if matches!(first, "-d" | "rm" | "remove") {
+            let name = rest.trim();
+            return match crate::aliases::remove(name) {
+                Ok(true) => Ok(vec![format!("{name}: gone (a shell that is already open keeps it until it ends: unalias {name})")]),
+                Ok(false) => Err(format!("there is no alias {name}")),
+                Err(e) => Err(format!("cannot write the file of aliases: {e}")),
+            };
+        }
+        // `NAME=COMMAND` too, as in the shell
+        let (name, command) = match first.split_once('=') {
+            Some((n, c)) => (n, format!("{c} {rest}").trim().to_string()),
+            None => (first, rest.trim().to_string()),
+        };
+        if !crate::aliases::valid_name(name) {
+            return Err(format!("\"{name}\" is not a name for an alias (letters, numbers, - _ .)"));
+        }
+        if command.is_empty() {
+            return Err("brash-alias NAME COMMAND".to_string());
+        }
+        if crate::builtins::NAMES.contains(&name) {
+            return Err(format!("{name} is one of brash's own commands"));
+        }
+        let hides = (crate::completion::on_path(name) && !crate::aliases::all().iter().any(|(n, _)| n == name)).then(|| format!("(it hides the program {name})"));
+        crate::aliases::save(name, &command).map_err(|e| format!("cannot write the file of aliases: {e}"))?;
+        if let Some(shell) = self.session.as_mut() {
+            shell.before_next(crate::aliases::line(name, &command));
+        }
+        let mut said = vec![format!("{name} → {command}")];
+        said.extend(hides);
+        Ok(said)
+    }
+
+    /// `brash-every [SECONDS] COMMAND`: run it again and again, saying if the output changed.
+    fn start_every(&mut self, rest: &str) -> bool {
+        if rest == "stop" {
+            self.watch = None;
+            return true;
+        }
+        let (first, tail) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
+        let (every, command) = match parse_interval(first) {
+            Some(d) if !tail.trim().is_empty() => (d, tail.trim().to_string()),
+            _ => (std::time::Duration::from_secs(2), rest.to_string()),
+        };
+        if command.is_empty() || command.starts_with("brash-every") || command.starts_with("brash-watch") {
+            self.say("brash-every", vec!["brash-every [SECONDS] COMMAND   (every 5s, 500ms, 2m; stop with Esc)".to_string()], 1);
+            return true;
+        }
+        self.run_command(command.clone());
+        self.watch = Some(crate::watch::Watch::timed(command, self.cwd.clone(), every));
+        self.show_toast(format!("every {} · Esc stops", describe_interval(every)));
+        true
+    }
+
+    /// The command ended after a while, or you asked (`brash-notify`): tell if you are elsewhere.
+    pub(crate) fn tell_ended(&mut self, code: i32, ms: u128) {
+        let forced = std::mem::take(&mut self.notify_next);
+        let cfg = &self.config;
+        let long = cfg.notify_after > 0 && ms >= u128::from(cfg.notify_after) * 1000;
+        let wanted = forced || (cfg.notify != crate::notify::How::Off && long);
+        if !wanted || (!forced && self.focused && !cfg.notify_always) {
+            return;
+        }
+        let how = if cfg.notify == crate::notify::How::Off { crate::notify::How::Bell } else { cfg.notify };
+        let (title, body) = crate::notify::message(&self.running_command, code, ms);
+        match (how, cfg.notify_command.as_deref()) {
+            (crate::notify::How::Command, Some(command)) => crate::notify::run(command, &title, &body, code, &self.running_command),
+            (crate::notify::How::Command, None) => self.notice.extend(crate::notify::sequence(crate::notify::How::Bell, &title, &body).unwrap_or_default()),
+            (how, _) => self.notice.extend(crate::notify::sequence(how, &title, &body).unwrap_or_default()),
+        }
+    }
+
+    /// An action of `[keys]`. False: the key is not for it now (it does what it always did).
+    pub(crate) fn run_key_action(&mut self, action: crate::keymap::Action) -> bool {
+        use crate::keymap::Action as A;
+        match action {
+            A::CdBack | A::CdForward => {
+                // on a line with text `Alt+←` and `Alt+→` move by words
+                if !self.input_chars.is_empty() && self.config.keymap.key_of(action).is_some_and(|k| k.moves_by_words()) {
+                    return false;
+                }
+                self.dismiss_completions();
+                self.cd_step(action == A::CdBack);
+            }
+            A::Variables => {
+                self.dismiss_completions();
+                self.open_variables();
+            }
+        }
+        true
+    }
+
+    /// Go to the directory before this one (or the one after, if you came back).
+    pub(crate) fn cd_step(&mut self, back: bool) {
+        loop {
+            let stack = if back { &mut self.dir_back } else { &mut self.dir_forward };
+            let Some(target) = stack.pop() else {
+                self.show_toast(if back { "no directory before this one" } else { "no directory after this one" });
+                return;
+            };
+            if target == self.cwd || !std::path::Path::new(&target).is_dir() {
+                continue;
+            }
+            let here = self.cwd.clone();
+            if back { &mut self.dir_forward } else { &mut self.dir_back }.push(here);
+            self.moving = true;
+            self.run_command(format!("cd {}", crate::completion::escape_path(&target)));
+            self.moving = false;
+            return;
+        }
+    }
+
+    /// The list of environment variables, to put one on the line.
+    pub(crate) fn open_variables(&mut self) {
+        let cursor = self.input_cursor.min(self.input_chars.len());
+        let start = crate::completion::get_word_boundary(&self.input_chars, cursor);
+        let word: String = self.input_chars[start..cursor].iter().collect();
+        let list = crate::chooser::variables();
+        let (query, takes_word) = match word.strip_prefix('$') {
+            Some(q) => (q.trim_start_matches('{').to_string(), true),
+            None => (String::new(), false),
+        };
+        let palette = crate::palette::Palette::chooser(&list, &query);
+        if palette.shown.is_empty() {
+            self.show_toast("no variable begins like that");
+            return;
+        }
+        self.chooser_saved = Some((self.input_chars.clone(), self.input_cursor));
+        if takes_word {
+            self.input_chars.drain(start..cursor);
+            self.input_cursor = start;
+        }
+        self.palette = Some(palette);
+    }
+
     /// The table in what block `i` printed.
     pub(crate) fn table_of_block(&self, i: usize) -> Result<crate::table::Table, String> {
         let output = self.blocks.output(i, &self.history).ok_or("that command left no output")?;
@@ -251,6 +420,17 @@ impl App {
                 _ => Err("brash-share [svg|md]".to_string()),
             },
             "brash-watch" => return self.start_watch(rest),
+            "brash-every" => return self.start_every(rest),
+            "brash-alias" => self.alias_command(rest),
+            "brash-notify" => {
+                self.notify_next = true;
+                if rest.is_empty() {
+                    self.show_toast("the next command tells you when it ends");
+                } else {
+                    self.run_command(rest.to_string());
+                }
+                return true;
+            }
             "brash-tour" if rest.is_empty() => {
                 self.tour = true;
                 return true;
@@ -384,7 +564,19 @@ impl App {
         let Some(watch) = self.watch.as_mut().filter(|_| idle) else { return };
         if watch.due() {
             let command = watch.command.clone();
-            let kept = self.watch.take();
+            let timed = watch.every.is_some();
+            let mut kept = self.watch.take();
+            if let (true, Some(w)) = (timed, kept.as_mut()) {
+                // what the run that ended printed, against the one before
+                let now = self.last_block().and_then(|i| self.blocks.output(i, &self.history)).unwrap_or_default();
+                if let Some(before) = w.prev.replace(now.clone()) {
+                    let (old, new): (Vec<&str>, Vec<&str>) = (before.lines().collect(), now.lines().collect());
+                    let changes = crate::diff::changes(&old, &new);
+                    let count = |c| changes.iter().filter(|(k, _)| *k == c).count();
+                    let (gone, added) = (count(crate::diff::Change::Gone), count(crate::diff::Change::New));
+                    self.show_toast(if gone + added == 0 { "same output as before".to_string() } else { format!("changed: +{added} −{gone}") });
+                }
+            }
             self.run_command(command);
             self.watch = kept;
         }
@@ -393,7 +585,11 @@ impl App {
     /// What the bar says while it watches.
     pub fn watch_hint(&self) -> Option<String> {
         let w = self.watch.as_ref()?;
-        (!self.is_running() && self.input_chars.is_empty()).then(|| format!("watching: {} · esc", crate::multiline::one_line(&w.command)))
+        let what = match w.every {
+            Some(d) => format!("every {}", describe_interval(d)),
+            None => "watching".to_string(),
+        };
+        (!self.is_running() && self.input_chars.is_empty()).then(|| format!("{what}: {} · esc", crate::multiline::one_line(&w.command)))
     }
 
     pub(crate) fn toggle_explain(&mut self) {
@@ -446,8 +642,10 @@ impl App {
 
     /// Put `thing` where the cursor is, apart from the word before and written for the shell.
     pub(crate) fn insert_thing(&mut self, thing: &str) {
+        // a variable (from `Alt+V`) is written as it is: the shell is to read its `$`
+        let variable = thing.strip_prefix('$').is_some_and(|n| !n.is_empty() && !n.starts_with(|c: char| c.is_ascii_digit()) && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'));
         let special = |c: char| c.is_whitespace() || "\"'$&;|<>()`*?[]{}!#\\".contains(c);
-        let thing = if thing.contains(special) { crate::completion::escape_path(thing) } else { thing.to_string() };
+        let thing = if thing.contains(special) && !variable { crate::completion::escape_path(thing) } else { thing.to_string() };
         self.insert_word(thing);
     }
 
@@ -471,7 +669,7 @@ impl App {
     pub(crate) fn open_palette(&mut self) {
         let recipes = crate::recipes::path().map(|p| crate::recipes::load(&p)).unwrap_or_default();
         self.dismiss_completions();
-        self.palette = Some(crate::palette::Palette::new(&recipes));
+        self.palette = Some(crate::palette::Palette::new(&recipes, &self.config.keymap));
     }
 
     /// A key while the palette is open. A key to act on as if it had been pressed, if that is
@@ -512,6 +710,9 @@ impl App {
                     Action::Run(command) => self.run_command(command),
                     Action::Insert(thing) => self.insert_thing(&thing),
                     Action::Edit => self.edit = Some(crate::editor::Edit::Line),
+                    Action::Do(action) => {
+                        self.run_key_action(action);
+                    }
                 }
             }
             _ => {}
@@ -532,5 +733,53 @@ impl App {
         if self.suggestion.is_some() {
             self.show_toast("did you mean this? → takes it");
         }
+    }
+}
+
+/// `5`, `5s`, `500ms` or `2m` as a time (at least a fifth of a second).
+fn parse_interval(text: &str) -> Option<std::time::Duration> {
+    let (digits, unit) = text.split_at(text.find(|c: char| !c.is_ascii_digit() && c != '.').unwrap_or(text.len()));
+    let n: f64 = digits.parse().ok()?;
+    let secs = match unit {
+        "" | "s" => n,
+        "ms" => n / 1000.0,
+        "m" => n * 60.0,
+        "h" => n * 3600.0,
+        _ => return None,
+    };
+    (secs.is_finite() && secs <= 86_400.0).then(|| std::time::Duration::from_secs_f64(secs.max(0.2)))
+}
+
+fn describe_interval(d: std::time::Duration) -> String {
+    let ms = d.as_millis();
+    if ms < 1000 {
+        format!("{ms}ms")
+    } else if ms.is_multiple_of(60_000) {
+        format!("{}m", ms / 60_000)
+    } else if ms.is_multiple_of(1000) {
+        format!("{}s", ms / 1000)
+    } else {
+        format!("{:.1}s", ms as f64 / 1000.0)
+    }
+}
+
+#[cfg(test)]
+mod interval_tests {
+    use super::*;
+
+    #[test]
+    fn intervals() {
+        let ms = |t: &str| parse_interval(t).map(|d| d.as_millis());
+        assert_eq!(ms("5"), Some(5000));
+        assert_eq!(ms("5s"), Some(5000));
+        assert_eq!(ms("500ms"), Some(500));
+        assert_eq!(ms("2m"), Some(120_000));
+        assert_eq!(ms("1.5"), Some(1500));
+        assert_eq!(ms("10ms"), Some(200), "not faster than a fifth of a second");
+        assert_eq!(ms("ls"), None);
+        assert_eq!(ms("5x"), None);
+        assert_eq!(describe_interval(std::time::Duration::from_secs(120)), "2m");
+        assert_eq!(describe_interval(std::time::Duration::from_millis(500)), "500ms");
+        assert_eq!(describe_interval(std::time::Duration::from_secs(5)), "5s");
     }
 }

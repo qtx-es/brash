@@ -3,6 +3,19 @@
 `brash-update` prints the entries of the versions after yours before it offers to update.
 The headings are the version numbers (`## 0.1.5`); keep them that way.
 
+## 0.1.23
+- `Alt+←` / `Alt+→` go back and forward through the directories you went through; `Alt+V` puts an
+  environment variable on the line (secrets are not shown). Their keys, and more to come, are in the
+  new `[keys]` section of brash.conf.
+- `Tab` after `ssh`, `scp`, `sftp`, `rsync` and `mosh` offers the hosts of `~/.ssh/config` and
+  `known_hosts`.
+- A long command that ends while the terminal is not in front tells you (`notify`, `notify_after`,
+  `notify_when`, `notify_command` in `[system]`); `brash-notify COMMAND` asks for it on one command.
+- `brash-every [TIME] COMMAND` runs a command again and again and says if the output changed.
+- A command you run often is offered as an alias; `brash-alias` keeps, lists and removes them.
+- A paste with something dangerous in it (`rm -rf`, `curl … | sh`, `sudo`…) says so and needs a second
+  `Enter` (`paste_check = 0` turns it off).
+
 ## 0.1.22
 - The faint suggestion after the cursor is a neutral gray of the theme, no longer tinted with the
   accent color and dimmed, so it is not mistaken for the command you typed.

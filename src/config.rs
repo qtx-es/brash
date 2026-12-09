@@ -206,6 +206,18 @@ pub struct Config {
     /// `[style] suggest` (default 1): offer what a failed command may have meant.
     pub suggest: bool,
     pub progress: bool,
+    /// `[style] paste_check` (default 1): what you paste is read for what is dangerous in it.
+    pub paste_check: bool,
+    /// `[keys]`: the keys of brash's own actions.
+    pub keymap: crate::keymap::Keymap,
+    /// `[system] notify`: how a long command that ends is told (`Off`: it is not).
+    pub notify: crate::notify::How,
+    /// `[system] notify_after`: seconds that make a command long (0: none is).
+    pub notify_after: u64,
+    /// `[system] notify_when = always`: tell even with the terminal in front.
+    pub notify_always: bool,
+    /// `[system] notify_command`: what `notify = command` runs.
+    pub notify_command: Option<String>,
     /// `[style] completion_accept`: the characters that take the completion proposed on the line
     /// and go after it (the others go after what you had written). `None`: all but letters and numbers.
     pub completion_accept: Option<String>,
@@ -308,6 +320,12 @@ impl Default for Config {
             highlight: true,
             suggest: true,
             progress: true,
+            paste_check: true,
+            keymap: Default::default(),
+            notify: crate::notify::How::Bell,
+            notify_after: 30,
+            notify_always: false,
+            notify_command: None,
             completion_accept: None,
             completion_anywhere: false,
             completion_from: Default::default(),
@@ -581,7 +599,7 @@ pub fn parse_full(text: &str) -> (Config, Vec<String>) {
                 continue;
             }
             section = line[1..line.len() - 1].trim().to_lowercase();
-            known = matches!(section.as_str(), "style" | "system" | "segments" | "colors" | "git" | "prompt");
+            known = matches!(section.as_str(), "style" | "system" | "segments" | "colors" | "git" | "prompt" | "keys");
             if let Some(name) = section.strip_prefix("bar.") {
                 known = !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '_');
                 if !known {
@@ -593,7 +611,7 @@ pub fn parse_full(text: &str) -> (Config, Vec<String>) {
                 continue;
             }
             if !known {
-                warn(format!("unknown section [{}] (the sections are [style], [system], [segments], [bar.NAME], [colors], [git] and [prompt])", section));
+                warn(format!("unknown section [{}] (the sections are [style], [system], [keys], [segments], [bar.NAME], [colors], [git] and [prompt])", section));
             }
             continue;
         }
@@ -624,6 +642,13 @@ pub fn parse_full(text: &str) -> (Config, Vec<String>) {
                 }
             } else {
                 warn(format!("unknown key \"{key}\" in [bar.{name}] (mode and the bar_* prompts)"));
+            }
+            continue;
+        }
+
+        if section == "keys" {
+            if let Err(e) = cfg.keymap.set(&key, &value) {
+                warn(e);
             }
             continue;
         }
@@ -670,6 +695,20 @@ pub fn parse_full(text: &str) -> (Config, Vec<String>) {
                         cfg.shell = Some(expand_home(&value));
                     }
                 }
+                "notify" => match crate::notify::How::parse(&value) {
+                    Some(h) => cfg.notify = h,
+                    None => warn(format!("notify must be bell, osc, command or 0, not \"{}\"", value)),
+                },
+                "notify_after" => match value.trim().parse::<u64>() {
+                    Ok(s) => cfg.notify_after = s.min(86_400),
+                    Err(_) => warn(format!("notify_after must be a number of seconds (0: never), not \"{}\"", value)),
+                },
+                "notify_when" => match value.trim().to_ascii_lowercase().as_str() {
+                    "away" | "unfocused" => cfg.notify_always = false,
+                    "always" => cfg.notify_always = true,
+                    _ => warn(format!("notify_when must be away or always, not \"{}\"", value)),
+                },
+                "notify_command" => cfg.notify_command = Some(value.trim().to_string()).filter(|c| !c.is_empty()),
                 "hide_secrets" => match parse_bool_opt(&value) {
                     Some(b) => cfg.hide_secrets = b,
                     None => warn(format!("hide_secrets must be 0 or 1, not \"{}\"", value)),
@@ -730,10 +769,10 @@ pub fn parse_full(text: &str) -> (Config, Vec<String>) {
                         cfg.startup_cmd = Some(value.trim().to_string());
                     }
                 }
-                "banner" | "show_banner" | "mode" | "cycle" | "shift_tab_mode" | "command_preview" | "history_panel" | "highlight" | "suggest" | "progress" | "choosers" | "completion_accept" | "completion_anywhere" | "completion_from" | "tmux_title" | "tmux_mark" | "theme" | "logo_fx" | "logo_fx_ms" | "bottom_margin" | "command_history" => {
+                "banner" | "show_banner" | "mode" | "cycle" | "shift_tab_mode" | "command_preview" | "history_panel" | "highlight" | "suggest" | "progress" | "choosers" | "paste_check" | "completion_accept" | "completion_anywhere" | "completion_from" | "tmux_title" | "tmux_mark" | "theme" | "logo_fx" | "logo_fx_ms" | "bottom_margin" | "command_history" => {
                     warn(format!("\"{}\" belongs in [style], not in [system]", key))
                 }
-                _ => warn(format!("unknown key \"{}\" in [system] (the keys are shell, fixed_bar, select_hint, auto_upgrade, update_notice, selection, scrollback_lines, history_file, history_size, persistent_shell, hide_secrets, editor and cmd)", key)),
+                _ => warn(format!("unknown key \"{}\" in [system] (the keys are shell, fixed_bar, select_hint, auto_upgrade, update_notice, selection, scrollback_lines, history_file, history_size, persistent_shell, hide_secrets, notify, notify_after, notify_when, notify_command, editor and cmd)", key)),
             }
             continue;
         }
@@ -755,6 +794,10 @@ pub fn parse_full(text: &str) -> (Config, Vec<String>) {
             "suggest" => match parse_bool_opt(&value) {
                 Some(b) => cfg.suggest = b,
                 None => warn(format!("suggest must be 0 or 1, not \"{}\"", value)),
+            },
+            "paste_check" => match parse_bool_opt(&value) {
+                Some(b) => cfg.paste_check = b,
+                None => warn(format!("paste_check must be 0 or 1, not \"{}\"", value)),
             },
             "choosers" => match parse_bool_opt(&value) {
                 Some(b) => cfg.choosers = b,
@@ -879,6 +922,9 @@ pub fn parse_full(text: &str) -> (Config, Vec<String>) {
         for problem in crate::prompt::check_format(&value, key == "command_history" || key == "command_result", &segment_names) {
             warnings.push(format!("{}: line {}: {}: {}", FILE, n, key, problem));
         }
+    }
+    for clash in cfg.keymap.clashes() {
+        warnings.push(format!("{FILE}: [keys]: {clash}"));
     }
     cfg.bars.base = cfg.bar_fields().map(|f| f.clone());
     if let Some((n, list)) = cycle {
