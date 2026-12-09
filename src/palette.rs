@@ -92,6 +92,7 @@ fn entries(recipes: &[crate::recipes::Recipe], keys: &crate::keymap::Keymap) -> 
         Entry { title: "Give a long command a short name (alias)".into(), how: "brash-alias".into(), action: Line("brash-alias ".into()) },
         Entry { title: "Tell me when a command ends".into(), how: "brash-notify".into(), action: Line("brash-notify ".into()) },
         run("Take the tour of brash", "brash-tour"),
+        run("Choose a few settings, with examples", "brash-config"),
         run("Choose a theme", "brash-themes"),
         run("Update brash", "brash-update"),
     ];

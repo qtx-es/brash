@@ -55,9 +55,12 @@ fn save(name: &str) -> io::Result<PathBuf> {
 }
 
 /// The names of the themes, the built-in ones and yours.
-fn names() -> Vec<String> {
+pub(crate) fn names() -> Vec<String> {
     crate::theme::list().iter().map(|n| n.split("  (").next().unwrap_or(n).to_string()).collect()
 }
+
+/// The steps of a change of theme (about 28 ms each).
+const FADE_STEPS: u8 = 6;
 
 /// Your bar, as the theme in use paints it, with a command that worked and one that failed.
 fn sample(app: &App, width: u16) -> Vec<Line<'static>> {
@@ -96,13 +99,35 @@ pub fn run(app: &mut App) -> io::Result<String> {
     let all = names();
     let configured = app.config.theme.clone().unwrap_or_else(|| "default".to_string());
     let (mut filter, mut selected) = (String::new(), all.iter().position(|n| *n == configured).unwrap_or(0));
+    // a change of theme goes through a few steps of mixed colors: (from, to, the step it is at)
+    let animate = app.config.animations && crate::look::get().fade;
+    let mut applied = String::new();
+    let mut fading: Option<(crate::theme::Colors, crate::theme::Colors, u8)> = None;
     app.exiting = true; // (the bar is drawn without its cursor block)
     let mut terminal = ratatui::init();
     let result = loop {
         let shown: Vec<&String> = all.iter().filter(|n| n.contains(&filter.to_lowercase())).collect();
         selected = selected.min(shown.len().saturating_sub(1));
         if let Some(name) = shown.get(selected) {
-            crate::theme::use_theme(name, &app.config.colors);
+            if **name != applied {
+                let from = crate::theme::colors();
+                crate::theme::use_theme(name, &app.config.colors);
+                let to = crate::theme::colors();
+                applied = name.to_string();
+                if animate {
+                    fading = Some((from, to, 1));
+                    crate::theme::show(from.blend(&to, 1.0 / FADE_STEPS as f32));
+                }
+            } else if let Some((from, to, step)) = fading {
+                let step = step + 1;
+                if step >= FADE_STEPS {
+                    crate::theme::show(to);
+                    fading = None;
+                } else {
+                    crate::theme::show(from.blend(&to, f32::from(step) / FADE_STEPS as f32));
+                    fading = Some((from, to, step));
+                }
+            }
         }
         let width = terminal.size()?.width;
         let list_width = (all.iter().map(|n| n.len()).max().unwrap_or(10) as u16 + 3).min(width / 2);
@@ -123,7 +148,7 @@ pub fn run(app: &mut App) -> io::Result<String> {
             f.render_widget(Paragraph::new(help.dim()), Rect::new(0, area.height.saturating_sub(1), area.width, 1));
         })?;
         // (drawn again now and then: what git knows arrives later)
-        if !event::poll(std::time::Duration::from_millis(300))? {
+        if !event::poll(std::time::Duration::from_millis(if fading.is_some() { 28 } else { 300 }))? {
             continue;
         }
         if let Event::Key(k) = event::read()? {
@@ -216,9 +241,102 @@ pub fn import(file: &str, name: Option<&str>) -> Result<String, String> {
     Ok(format!("{} written: theme = \"{name}\", or choose it with brash --themes", path.display()))
 }
 
+/// A color as hue (degrees), saturation and lightness (0 to 1).
+fn to_hsl(rgb: u32) -> (f32, f32, f32) {
+    let (r, g, b) = (((rgb >> 16) & 255) as f32 / 255.0, ((rgb >> 8) & 255) as f32 / 255.0, (rgb & 255) as f32 / 255.0);
+    let (max, min) = (r.max(g).max(b), r.min(g).min(b));
+    let l = (max + min) / 2.0;
+    if (max - min).abs() < 1e-6 {
+        return (0.0, 0.0, l);
+    }
+    let d = max - min;
+    let s = d / (1.0 - (2.0 * l - 1.0).abs());
+    let h = if max == r { ((g - b) / d).rem_euclid(6.0) } else if max == g { (b - r) / d + 2.0 } else { (r - g) / d + 4.0 };
+    (h * 60.0, s, l)
+}
+
+fn from_hsl(h: f32, s: f32, l: f32) -> u32 {
+    let (h, s, l) = (h.rem_euclid(360.0), s.clamp(0.0, 1.0), l.clamp(0.0, 1.0));
+    let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
+    let x = c * (1.0 - ((h / 60.0) % 2.0 - 1.0).abs());
+    let m = l - c / 2.0;
+    let (r, g, b) = match (h / 60.0) as u32 {
+        0 => (c, x, 0.0),
+        1 => (x, c, 0.0),
+        2 => (0.0, c, x),
+        3 => (0.0, x, c),
+        4 => (x, 0.0, c),
+        _ => (c, 0.0, x),
+    };
+    let byte = |v: f32| ((v + m) * 255.0).round().clamp(0.0, 255.0) as u32;
+    (byte(r) << 16) | (byte(g) << 8) | byte(b)
+}
+
+/// The eight colors of a theme (accent, path, branch, success, error, warn, muted, text) made from one:
+/// the accent is that color kept readable on a dark background, the path and the branch are its
+/// neighbors in hue, and success, error and warning keep their meaning, leaning a little toward it.
+pub fn palette_from(rgb: u32) -> [u32; 8] {
+    let (h, s, l) = to_hsl(rgb);
+    let (s, l) = (s.max(0.45), l.clamp(0.58, 0.72));
+    // a hue, pulled a tenth of the way to the base's
+    let toward = |hue: f32| {
+        let d = (h - hue + 540.0).rem_euclid(360.0) - 180.0;
+        hue + d * 0.1
+    };
+    [
+        from_hsl(h, s, l),
+        from_hsl(h + 35.0, s * 0.8, l),
+        from_hsl(h - 35.0, s * 0.8, l),
+        from_hsl(toward(140.0), 0.55, 0.62),
+        from_hsl(toward(355.0), 0.70, 0.65),
+        from_hsl(toward(40.0), 0.80, 0.65),
+        from_hsl(h, 0.12, 0.45),
+        from_hsl(h, 0.10, 0.88),
+    ]
+}
+
+/// `brash-themes from COLOR [NAME]`: write `NAME.theme` made from one color.
+pub fn from_color(color: &str, name: Option<&str>) -> Result<String, String> {
+    let rgb = crate::theme::parse_color(color).map(crate::theme::spec_rgb).ok_or_else(|| format!("\"{color}\" is not a color (as #5f87ff)"))?;
+    let name = slug(name.unwrap_or(&format!("from-{rgb:06x}")));
+    if name.is_empty() {
+        return Err("the theme needs a name".into());
+    }
+    let dir = crate::config::config_dir().ok_or("there is no home directory")?.join("themes");
+    let path = dir.join(format!("{name}.theme"));
+    if path.exists() {
+        return Err(format!("{} already exists", path.display()));
+    }
+    std::fs::create_dir_all(&dir)
+        .and_then(|()| std::fs::write(&path, crate::theme::file_from_palette(&palette_from(rgb), &name)))
+        .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+    Ok(format!("{} written: theme = \"{name}\", or choose it with brash-themes", path.display()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_theme_is_made_of_one_color() {
+        // hue, saturation and lightness go and come back
+        for rgb in [0x5f87ff, 0xff5f87, 0x808080, 0x00ff00, 0x123456] {
+            let (h, s, l) = to_hsl(rgb);
+            let back = from_hsl(h, s, l);
+            let off = |a: u32, b: u32| ((a >> 16) & 255).abs_diff((b >> 16) & 255).max(((a >> 8) & 255).abs_diff((b >> 8) & 255)).max((a & 255).abs_diff(b & 255));
+            assert!(off(rgb, back) <= 1, "{rgb:06x} {back:06x}");
+        }
+        let p = palette_from(0x5f87ff);
+        // the accent is of the hue it came from, success is green, error is red
+        assert!((to_hsl(p[0]).0 - to_hsl(0x5f87ff).0).abs() < 3.0);
+        assert!((100.0..180.0).contains(&to_hsl(p[3]).0), "{:06x}", p[3]);
+        let red = to_hsl(p[4]).0;
+        assert!(!(25.0..325.0).contains(&red), "{red}");
+        // the text is light, the muted one between
+        assert!(to_hsl(p[7]).2 > 0.8 && to_hsl(p[6]).2 < 0.6);
+        assert!(crate::theme::file_from_palette(&p, "x").contains(&format!("{:06x}", p[0])));
+        assert!(from_color("not a color", None).unwrap_err().contains("not a color"));
+    }
 
     #[test]
     fn the_theme_is_replaced_or_added_in_style() {

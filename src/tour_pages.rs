@@ -523,8 +523,8 @@ pub const TOPICS: &[Topic] = &[
         about: "Rounded, double or thick borders, a gradient on the bar, stripes, icons and a bar at the side of each block.",
         pages: &[Page {
             title: "Small things that add up",
-            text: "border, gradient, zebra, icons, block_bar, block_time, log_colors and fade in [style] change how things look. Warnings and errors in an output can be colored, and a long command flashes when it ends.",
-            keys: &[("border = double", "rounded · double · thick"), ("gradient = \"#ff5f87, #5f87ff\"", "on the bar"), ("zebra", "stripes on the output"), ("icons", "in the Tab lists")],
+            text: "border, gradient, block_gap, indent_guides, zebra, icons and more in [style] change how things look. The bar glows and counts the time while a command runs, diffs and JSON are colored, and a long command flashes when it ends.",
+            keys: &[("border = double", "rounded · double · thick"), ("gradient = \"#ff5f87, #5f87ff\"", "on the bar"), ("block_gap = rule", "a fine line between commands"), ("indent_guides = 1", "guides in the indentation"), ("zebra · icons", "stripes · icons in lists and history")],
             demo: &[Type("grep -n gradient brash.conf"), Run, Out(" 41: # gradient = \"#ff5f87, #5f87ff\""), Out(" 42: # border = rounded"), Out("~ each of them has its default in brash.conf")],
             example: "brash --dump-config",
         }],
@@ -535,8 +535,8 @@ pub const TOPICS: &[Topic] = &[
         about: "brash.conf has every option documented; [keys] moves any shortcut; mistakes are reported.",
         pages: &[Page {
             title: "Yours to change",
-            text: "brash.conf lists every option with its default and what it does. [keys] changes the key of an action (none takes it off). If something is wrong in it, brash says so at startup instead of ignoring it.",
-            keys: &[("brash --dump-config", "every option"), ("jobs = \"alt+j\"", "in [keys]"), ("brash-version", "what you run"), ("brash-update", "get the latest")],
+            text: "brash-config lets you choose a few settings, each with an example that changes as you do, and writes them in brash.conf. The rest are there, each explained; [keys] changes the key of an action. A mistake is reported at startup.",
+            keys: &[("brash-config", "a few settings, with examples"), ("brash --dump-config", "every option"), ("jobs = \"alt+j\"", "in [keys]"), ("brash-config doctor", "check brash.conf for mistakes"), ("brash-config export NAME", "keep your settings, to import")],
             demo: &[Type("brash --dump-config | head -3"), Run, Out(" # brash.conf: every option, with its default"), Out(" [system]"), Out(" persistent_shell = 1")],
             example: "brash --dump-config",
         }],

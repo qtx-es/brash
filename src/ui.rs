@@ -298,7 +298,7 @@ pub fn ansi_line(s: &str) -> Line<'static> {
 /// The first line printed when a command runs (`command_history`), after a blank margin line.
 pub fn header_lines(fmt: &Option<String>, ctx: &crate::prompt::PromptCtx) -> Vec<Line<'static>> {
     let look = crate::look::get();
-    let mut out = vec![Line::from("")];
+    let mut out = vec![gap_line()];
     let lines = crate::prompt::history_line(fmt, ctx);
     for (i, line) in lines.iter().enumerate() {
         let mut spans = prompt_spans(line);
@@ -309,6 +309,22 @@ pub fn header_lines(fmt: &Option<String>, ctx: &crate::prompt::PromptCtx) -> Vec
         out.push(Line::from(spans));
     }
     out
+}
+
+/// The line before each command: empty, or a fine rule (`block_gap`) in the gradient if there is one.
+pub(crate) fn gap_line() -> Line<'static> {
+    if crate::look::get().gap != crate::look::Gap::Rule {
+        return Line::from("");
+    }
+    let cols = crossterm::terminal::size().map_or(80, |(c, _)| c as usize);
+    let n = cols.saturating_sub(2).clamp(8, 72);
+    let spans: Vec<Span<'static>> = (0..n)
+        .map(|i| {
+            let color = crate::look::along(i, n).unwrap_or(crate::theme::colors().border);
+            Span::styled("─", Style::default().fg(color).add_modifier(Modifier::DIM))
+        })
+        .collect();
+    Line::from(spans)
 }
 
 /// Style of a prompt token: its color from the theme (plain text keeps the terminal's).
@@ -770,6 +786,34 @@ fn render_bar(frame: &mut Frame, app: &App, area: Rect) {
     paint_gradient(frame, area, top, bottom);
     draw_progress(frame, app, area);
     draw_titles(frame, app, area);
+    draw_run_timer(frame, app, area);
+}
+
+/// How long the command has been running, at the right end of the bar's upper line, in a color that
+/// goes from the accent to the warning as the line is read (or along the gradient, if there is one).
+/// It takes only cells of the line itself: a title is not covered.
+fn draw_run_timer(frame: &mut Frame, app: &App, area: Rect) {
+    let Some(text) = app.run_timer_text() else { return };
+    if !app.config.mode.lines().0 || area.width < 24 {
+        return;
+    }
+    let label = format!(" {text} ");
+    let len = label.chars().count() as u16;
+    let x0 = area.x + area.width - len - 2;
+    let th = crate::theme::colors();
+    let buf = frame.buffer_mut();
+    if !(x0..x0 + len).all(|x| matches!(buf[(x, area.y)].symbol(), "─" | "═" | "━" | "╌" | " ")) {
+        return;
+    }
+    for (i, ch) in label.chars().enumerate() {
+        let x = x0 + i as u16;
+        let t = i as f32 / (len.max(2) - 1) as f32;
+        let color = crate::look::along((x - area.x) as usize, area.width as usize).unwrap_or_else(|| crate::look::mix(th.accent, th.warn, t));
+        let cell = &mut buf[(x, area.y)];
+        cell.set_symbol(&ch.to_string());
+        cell.set_fg(color);
+        cell.set_style(Style::default().fg(color).add_modifier(Modifier::BOLD));
+    }
 }
 
 /// `bar_command_right`: at the right end of the last row of the typed command, in the room
@@ -807,16 +851,27 @@ fn draw_command_right(frame: &mut Frame, app: &App, area: Rect, line_top: bool, 
         // right-aligned, cut to what fits, with a space of margin at each end. The warning color
         // is the background (the text takes the terminal's own background color, by reverse
         // video): it is seen in any theme, and the text always has contrast against it.
-        let fits: String = text.chars().take(room.width.saturating_sub(3) as usize).collect();
-        let label = format!(" {fits} ");
+        let nerd = crate::look::get().icons == crate::look::Icons::Nerd;
+        let waiting = app.toasts_waiting();
+        let badge = if waiting > 0 { format!(" +{waiting}") } else { String::new() };
+        let icon = toast_icon(&text, nerd);
+        let reserved = 5 + icon.chars().count() + badge.chars().count() + if nerd { 2 } else { 0 };
+        let fits: String = text.chars().take(room.width.saturating_sub(reserved as u16) as usize).collect();
+        let label = format!(" {icon} {fits}{badge} ");
         let len = Line::from(label.clone()).width() as u16;
         let mut style = Style::default().fg(crate::theme::colors().warn).add_modifier(Modifier::REVERSED | Modifier::BOLD);
         // (the last moments: it goes faint before it is gone)
         if app.toast_fading() {
             style = Style::default().fg(crate::theme::colors().warn).add_modifier(Modifier::REVERSED | Modifier::DIM);
         }
-        let at = Rect::new(room.x + room.width - len - 1, y, len, 1);
+        let at = Rect::new(room.x + room.width - len - 1 - if nerd { 1 } else { 0 }, y, len, 1);
         frame.render_widget(Paragraph::new(Span::styled(label, style)), at);
+        // rounded ends (a Nerd Font has the half circles)
+        if nerd && at.x > room.x {
+            let cap = Style::default().fg(crate::theme::colors().warn);
+            frame.render_widget(Paragraph::new(Span::styled("\u{e0b6}", cap)), Rect::new(at.x - 1, y, 1, 1));
+            frame.render_widget(Paragraph::new(Span::styled("\u{e0b4}", cap)), Rect::new(at.x + len, y, 1, 1));
+        }
         return;
     }
     if let Some(text) = news {
@@ -828,6 +883,21 @@ fn draw_command_right(frame: &mut Frame, app: &App, area: Rect, line_top: bool, 
         }
     }
     draw_prompts(frame, app, room, &[(prompt, 2, y)]);
+}
+
+/// The icon of a message: it worked, it did not, or it only says something.
+fn toast_icon(text: &str, nerd: bool) -> &'static str {
+    let t = text.to_lowercase();
+    let bad = t.starts_with("no ") || ["failed", "cannot", "error", "needs ", "not "].iter().any(|w| t.contains(w));
+    let good = ["copied", "kept", "pinned", "marked", "loaded", "saved", "written", "keeps it"].iter().any(|w| t.contains(w));
+    match (bad, good, nerd) {
+        (true, _, true) => "\u{f071}",
+        (true, _, false) => "⚠",
+        (_, true, true) => "\u{f00c}",
+        (_, true, false) => "✓",
+        (_, _, true) => "\u{f05a}",
+        _ => "ℹ",
+    }
 }
 
 /// The theme's color of the suggestions; the terminal's own colors are dimmed on top, an
@@ -941,7 +1011,13 @@ fn render_bar_body(frame: &mut Frame, app: &App, area: Rect) {
     let border = UiBlock::default()
         .borders(borders)
         .border_type(crate::look::get().border)
-        .border_style(if app.flash_active() { Style::default().fg(th.accent).add_modifier(Modifier::BOLD) } else { Style::default().fg(th.border) });
+        .border_style(if app.flash_active() {
+            Style::default().fg(th.accent).add_modifier(Modifier::BOLD)
+        } else if let Some(level) = app.breath() {
+            Style::default().fg(crate::look::mix(th.border, th.accent, level))
+        } else {
+            Style::default().fg(th.border)
+        });
 
     if app.is_running() {
         if let Some(ask) = app.waiting.as_ref() {

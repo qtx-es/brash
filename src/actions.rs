@@ -566,6 +566,47 @@ impl App {
                 }
                 return true;
             }
+            "brash-themes" if rest.split_whitespace().next() == Some("from") => {
+                let mut words = rest.split_whitespace().skip(1);
+                let unquote = |w: &str| w.trim_matches(|c| c == '"' || c == '\'').to_string();
+                let (color, name) = (words.next().map(unquote), words.next().map(unquote));
+                let said = match color {
+                    Some(c) => crate::gallery::from_color(&c, name.as_deref()),
+                    None => Err("brash-themes from COLOR [NAME]: a theme made from one color, as #5f87ff".to_string()),
+                };
+                self.show_toast(match &said {
+                    Ok(_) => "theme written: brash-themes shows it".to_string(),
+                    Err(e) => e.clone(),
+                });
+                self.scrollback.push(crate::ui::ansi_line(&match said {
+                    Ok(m) | Err(m) => m,
+                }));
+                return true;
+            }
+            "brash-config" => {
+                let mut words = rest.split_whitespace();
+                let said: Result<Vec<String>, String> = match words.next() {
+                    Some("export") => crate::settings::export(&self.config, words.next().unwrap_or("mine")).map(|m| vec![m]),
+                    Some("import") => match words.next() {
+                        Some(what) => crate::settings::import(what).map(|(m, _)| vec![m, "the next brash has them".to_string()]),
+                        None => Err("brash-config import NAME (or a file): the settings you kept with brash-config export".to_string()),
+                    },
+                    Some("doctor") if words.next() == Some("fix") => crate::settings::doctor_fix().map(|m| vec![m]),
+                    Some("doctor") => crate::settings::doctor(),
+                    _ => {
+                        self.settings = Some(rest.to_string());
+                        return true;
+                    }
+                };
+                match said {
+                    Ok(lines) => self.scrollback.extend(lines.iter().map(|l| crate::ui::ansi_line(l))),
+                    Err(e) => {
+                        self.show_toast(e.clone());
+                        self.scrollback.push(crate::ui::ansi_line(&e));
+                    }
+                }
+                return true;
+            }
             "brash-tour" => {
                 self.tour = true;
                 self.tour_ask = rest.to_string();

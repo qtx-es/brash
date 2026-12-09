@@ -136,6 +136,37 @@ impl Key {
         out
     }
 
+    /// How it is written in `[keys]` (`alt+left`).
+    pub fn text(&self) -> String {
+        let mut out = String::new();
+        for (m, name) in [(KeyModifiers::CONTROL, "ctrl+"), (KeyModifiers::ALT, "alt+"), (KeyModifiers::SHIFT, "shift+")] {
+            if self.mods.contains(m) {
+                out.push_str(name);
+            }
+        }
+        match self.code {
+            KeyCode::Left => out.push_str("left"),
+            KeyCode::Right => out.push_str("right"),
+            KeyCode::Up => out.push_str("up"),
+            KeyCode::Down => out.push_str("down"),
+            KeyCode::Home => out.push_str("home"),
+            KeyCode::End => out.push_str("end"),
+            KeyCode::PageUp => out.push_str("pageup"),
+            KeyCode::PageDown => out.push_str("pagedown"),
+            KeyCode::Enter => out.push_str("enter"),
+            KeyCode::Tab => out.push_str("tab"),
+            KeyCode::Esc => out.push_str("esc"),
+            KeyCode::Backspace => out.push_str("backspace"),
+            KeyCode::Delete => out.push_str("delete"),
+            KeyCode::Insert => out.push_str("insert"),
+            KeyCode::Char(' ') => out.push_str("space"),
+            KeyCode::Char(c) => out.push(c),
+            KeyCode::F(n) => out.push_str(&format!("f{n}")),
+            other => out.push_str(&format!("{other:?}").to_lowercase()),
+        }
+        out
+    }
+
     /// Is it the plain `Alt+←` or `Alt+→`, which also move by words on the line?
     pub fn moves_by_words(&self) -> bool {
         self.mods == KeyModifiers::ALT && matches!(self.code, KeyCode::Left | KeyCode::Right)
@@ -158,6 +189,11 @@ impl Default for Keymap {
 }
 
 impl Keymap {
+    /// The key of the action `name`, as `[keys]` writes it (`none` if it has none).
+    pub fn text_of(&self, name: &str) -> String {
+        ACTIONS.iter().position(|a| a.1 == name).and_then(|i| self.keys[i]).map_or("none".to_string(), |k| k.text())
+    }
+
     /// Give `action` (named as in `[keys]`) the key written in `text`.
     pub fn set(&mut self, name: &str, text: &str) -> Result<(), String> {
         let Some(i) = ACTIONS.iter().position(|a| a.1 == name) else {
@@ -199,6 +235,16 @@ impl Keymap {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_key_is_written_as_it_is_read() {
+        use super::*;
+        for text in ["alt+left", "ctrl+alt+j", "f5", "alt+up", "ctrl+shift+k", "alt+[", "alt+space"] {
+            let key = Key::parse(text).unwrap().unwrap();
+            assert_eq!(Key::parse(&key.text()).unwrap(), Some(key), "{text}");
+        }
+        assert_eq!(Keymap::default().text_of("jobs"), "alt+j");
+    }
+
     use super::*;
 
     fn ev(code: KeyCode, mods: KeyModifiers) -> KeyEvent {

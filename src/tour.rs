@@ -180,6 +180,41 @@ pub struct Tour {
 /// What a key asks for: `Some` ends the tour, with what goes on the line.
 type Done = Option<Option<&'static str>>;
 
+/// What a page or a topic takes to fade in, and the logo to be swept, in milliseconds.
+const FADE_MS: u64 = 240;
+const SWEEP_MS: u64 = 900;
+
+/// Everything in `rect` goes faint (it is about to come into its colors).
+fn dim_area(buf: &mut Buffer, rect: Rect) {
+    let rect = rect.intersection(buf.area);
+    for y in rect.top()..rect.bottom() {
+        for x in rect.left()..rect.right() {
+            buf[(x, y)].modifier.insert(Modifier::DIM);
+        }
+    }
+}
+
+/// The logo is lit from the left: what the light has not reached is faint, and it shines at the front.
+fn sweep(buf: &mut Buffer, rect: Rect, elapsed: u64, accent: Color) {
+    let rect = rect.intersection(buf.area);
+    let reach = (elapsed.min(SWEEP_MS) * (u64::from(rect.width) + 8) / SWEEP_MS) as i64 - 4;
+    for y in rect.top()..rect.bottom() {
+        for x in rect.left()..rect.right() {
+            let col = i64::from(x - rect.left());
+            let cell = &mut buf[(x, y)];
+            if cell.symbol().trim().is_empty() {
+                continue;
+            }
+            if (col - reach).abs() <= 2 {
+                cell.set_fg(accent);
+                cell.modifier.insert(Modifier::BOLD);
+            } else if col > reach {
+                cell.modifier.insert(Modifier::DIM);
+            }
+        }
+    }
+}
+
 const PANE_FROM: u16 = 76;
 const LIST_WIDE: u16 = 32;
 
@@ -479,6 +514,10 @@ impl Tour {
                 if py < bottom {
                     Paragraph::new(Span::styled(format!("{pages} · Enter to start"), faint)).render(Rect::new(x, py, w, 1), buf);
                 }
+                // (a new choice comes in from faint)
+                if elapsed < FADE_MS && crate::look::get().fade {
+                    dim_area(buf, Rect::new(x, y, w, bottom.saturating_sub(1).saturating_sub(y)));
+                }
             } else {
                 let at = Rect::new(left, bottom.saturating_sub(2), width, 1);
                 Paragraph::new(Span::styled(format!("{} · {pages}", topic.about), faint)).render(at, buf);
@@ -511,11 +550,14 @@ impl Tour {
         };
 
         // the logo, only where it leaves room for the rest
+        let mut logo_at = None;
         if t == 0 && self.page == 0 && !self.logo.is_empty() && area.height as usize >= self.logo.len() + 19 && width >= 50 {
             y += 1;
             put(y, self.logo.len() as u16, self.logo.clone());
+            logo_at = Some(Rect::new(left, y, width, self.logo.len() as u16));
             y += self.logo.len() as u16;
         }
+        let content_top = y;
         y += 1;
         let badge = format!(" {}/{} ", self.page + 1, topic.pages.len());
         let mut title = vec![
@@ -554,6 +596,16 @@ impl Tour {
             Paragraph::new(lines).render(Rect::new(left, y, width, h), buf);
         }
 
+        // (a page comes in from faint, and the logo is lit from the left)
+        if crate::look::get().fade {
+            if elapsed < FADE_MS {
+                dim_area(buf, Rect::new(left, content_top, width, bottom.saturating_sub(content_top)));
+            }
+            if let Some(at) = logo_at.filter(|_| elapsed < SWEEP_MS) {
+                sweep(buf, at, elapsed, c.accent);
+            }
+        }
+
         // where you are, and how to move
         let dots: String = (0..topic.pages.len()).map(|i| if i == self.page { '●' } else { '·' }).collect();
         let enter = if page.example.is_empty() { "" } else { "Enter try it · " };
@@ -581,7 +633,7 @@ impl Tour {
                 self.draw(area, f.buffer_mut(), elapsed);
             })?;
             // while it plays, a frame every little while; then only keys move it
-            let wait = if at(self.demo(), elapsed).done { 3_600_000 } else { 30 };
+            let wait = if at(self.demo(), elapsed).done && elapsed > SWEEP_MS { 3_600_000 } else { 30 };
             if event::poll(Duration::from_millis(wait))? {
                 match event::read()? {
                     Event::Key(k) if k.kind != KeyEventKind::Release => {

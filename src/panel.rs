@@ -25,6 +25,35 @@ fn width(s: &str) -> usize {
     Span::raw(s).width()
 }
 
+/// `text` as spans, with the places where the words of `query` are (as they are written, small
+/// letters matching capitals too) in `hit` and the rest in `plain`.
+fn lit(text: &str, query: &str, plain: Style, hit: Style) -> Vec<Span<'static>> {
+    let chars: Vec<char> = text.chars().collect();
+    let low: Vec<char> = chars.iter().map(|c| c.to_lowercase().next().unwrap_or(*c)).collect();
+    let mut marked = vec![false; chars.len()];
+    for word in query.split_whitespace() {
+        let w: Vec<char> = word.chars().map(|c| c.to_lowercase().next().unwrap_or(c)).collect();
+        if w.is_empty() || w.len() > low.len() {
+            continue;
+        }
+        if let Some(i) = (0..=low.len() - w.len()).find(|&i| low[i..i + w.len()] == w[..]) {
+            marked[i..i + w.len()].iter_mut().for_each(|m| *m = true);
+        }
+    }
+    let mut spans: Vec<Span<'static>> = Vec::new();
+    let mut run = String::new();
+    for (i, c) in chars.iter().enumerate() {
+        if i > 0 && marked[i] != marked[i - 1] {
+            spans.push(Span::styled(std::mem::take(&mut run), if marked[i - 1] { hit } else { plain }));
+        }
+        run.push(*c);
+    }
+    if !run.is_empty() {
+        spans.push(Span::styled(run, if marked.last().copied().unwrap_or(false) { hit } else { plain }));
+    }
+    spans
+}
+
 /// `s` in at most `room` columns, with `…` where it was cut.
 fn cut(s: &str, room: usize) -> String {
     if width(s) <= room {
@@ -189,7 +218,9 @@ fn history(app: &App, buf: &mut Buffer) -> Option<u16> {
             _ => String::new(),
         };
         let columns = if inner >= 90 { 50 } else if inner >= 60 { 25 } else { 0 };
-        let command_room = inner.saturating_sub(columns + 4);
+        // (an icon for the kind of command, if icons are on)
+        let kind = crate::look::command_icon(&m.command);
+        let command_room = inner.saturating_sub(columns + 4 + width(kind));
         let mark = match &m.run {
             Some(r) if r.code == 0 => Span::styled("✓ ", Style::default().fg(theme.success)),
             Some(_) => Span::styled("✗ ", Style::default().fg(theme.error)),
@@ -197,6 +228,9 @@ fn history(app: &App, buf: &mut Buffer) -> Option<u16> {
         };
         let pointer = Span::styled(if chosen { "▸ " } else { "  " }, Style::default().fg(theme.accent).bold());
         let mut spans = vec![pointer, mark];
+        if !kind.is_empty() {
+            spans.push(Span::styled(kind, faint));
+        }
         let text = cut(&crate::multiline::one_line(&m.command), command_room);
         let plain = if chosen { Style::default().add_modifier(Modifier::BOLD) } else { Style::default() };
         let hit = plain.fg(theme.accent).add_modifier(Modifier::BOLD | Modifier::UNDERLINED);
@@ -235,12 +269,14 @@ fn palette(app: &App, buf: &mut Buffer) -> Option<u16> {
             let title = cut(&e.title, inner.saturating_sub(width(&how) + 5));
             let pad = inner.saturating_sub(width(&title) + width(&how) + 3);
             let style = if chosen { Style::default().add_modifier(Modifier::BOLD) } else { Style::default() };
-            Line::from(vec![
-                Span::styled(if chosen { "▸ " } else { "  " }, Style::default().fg(theme.accent).bold()),
-                Span::styled(title, style),
-                Span::raw(" ".repeat(pad)),
-                Span::styled(how, if chosen { style.fg(theme.accent) } else { style.dim() }),
-            ])
+            let hit = style.fg(theme.accent).add_modifier(Modifier::BOLD | Modifier::UNDERLINED);
+            let how_style = if chosen { style.fg(theme.accent) } else { style.dim() };
+            let mut spans = vec![Span::styled(if chosen { "▸ " } else { "  " }, Style::default().fg(theme.accent).bold())];
+            // the letters of what was typed that are in the title (and in the key or command) stand out
+            spans.extend(lit(&title, &p.query, style, hit));
+            spans.push(Span::raw(" ".repeat(pad)));
+            spans.extend(lit(&how, &p.query, how_style, hit));
+            Line::from(spans)
         })
         .collect();
     if !seen.is_empty() {
@@ -372,5 +408,18 @@ mod tests {
         assert_eq!(short_dir("/home/u/repos/brash/src", "/home/u"), "…/brash/src");
         assert_eq!(short_dir("/home/u/x", "/home/u"), "~/x");
         assert_eq!(short_dir("/home/user2", "/home/u"), "/home/user2");
+    }
+
+    #[test]
+    fn what_was_typed_stands_out_in_the_title() {
+        let (plain, hit) = (Style::default(), Style::default().bold());
+        let spans = lit("Search the output", "OUT sea", plain, hit);
+        let text: String = spans.iter().map(|s| s.content.as_ref()).collect();
+        assert_eq!(text, "Search the output");
+        let marked: String = spans.iter().filter(|s| s.style == hit).map(|s| s.content.as_ref()).collect();
+        assert_eq!(marked, "Seaout");
+        // nothing typed: one span, as it was
+        assert_eq!(lit("abc", "", plain, hit).len(), 1);
+        assert!(lit("", "x", plain, hit).is_empty());
     }
 }

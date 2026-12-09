@@ -3,6 +3,22 @@
 `brash-update` prints the entries of the versions after yours before it offers to update.
 The headings are the version numbers (`## 0.1.5`); keep them that way.
 
+## 0.1.31
+- `brash-config`: a screen with the settings that are easy to choose, in groups (profile, look, logo, while you type, while it
+  runs, history, output, projects, notifications, care, editor and keys), each with an example that changes as you change it;
+  the list scrolls. `Enter` writes them all in `brash.conf` at once: the line is changed where it is, a commented one is
+  switched on (not repeated), or a new one is added; a copy of the file is kept as `brash.conf.bak-config`. `Esc` with
+  changes not saved asks whether to save or discard them. `e` saves and opens `brash.conf` in your editor. `0` gives a setting
+  the value brash has when the file says nothing (its line is commented out, not deleted), `D` all of them, `r` as it was.
+  `brash-config icons` (or a group) begins there.
+- The editor can be chosen among those that are in the PATH and your aliases that run one; the keys of `[keys]` among a few
+  alternatives, with a warning when two actions have the same one.
+- Profiles (minimal, developer, quiet) set several settings at once, and so do the ones you keep:
+  `brash-config export NAME` writes the settings in force to `~/.config/brash/settings/NAME.conf`, and `brash-config import NAME`
+  (or a file) writes them in `brash.conf`.
+- `brash-config doctor` says what is wrong in `brash.conf` (unknown keys, repeated ones, values that are not valid);
+  `brash-config doctor fix` comments out the unknown and the repeated ones, keeping a copy.
+
 ## 0.1.30
 - `brash-tour` is now a menu, as the theme chooser is: about 35 things brash does in groups, with a demonstration
   playing beside the one you are on, and a short tour of each (`/` narrows, `i` the introduction, `m` back to the menu).

@@ -65,6 +65,7 @@ mod spark;
 mod sysinfo;
 mod theme;
 mod tmux;
+mod settings;
 mod tour;
 mod tour_pages;
 mod ui;
@@ -331,6 +332,16 @@ fn write_scrollback(
     }
     let lines = std::mem::take(&mut app.scrollback);
     app.painted = None; // the screen is written to here
+    // what is painted: the lines, with guides in their indentation if they are on (the history keeps them as they are)
+    let shown = if crate::look::get().indent_guides {
+        let from = app.history.len().saturating_sub(200);
+        let mut context: Vec<_> = app.history[from..].to_vec();
+        let at = context.len();
+        context.extend(lines.iter().cloned());
+        crate::look::guides(&context, at)
+    } else {
+        lines.clone()
+    };
     app.history.extend(lines.iter().cloned());
     if app.history.len() > app.config.scrollback_lines {
         let extra = app.history.len() - app.config.scrollback_lines;
@@ -355,7 +366,7 @@ fn write_scrollback(
             }
         }
         while start < lines.len() && row < region_h {
-            let para = Paragraph::new(lines[start].clone()).wrap(Wrap { trim: false });
+            let para = Paragraph::new(shown[start].clone()).wrap(Wrap { trim: false });
             let h = para.line_count(width) as u16;
             let direct = h.min(region_h - row);
             let area = Rect::new(0, row, width, direct);
@@ -393,7 +404,7 @@ fn write_scrollback(
         let total = app.held_lines;
         app.show_toast(format!("fast output: only its end is shown, {total} lines held (scroll up or Alt+/ to read them)"));
     }
-    for chunk in lines[start..].chunks(40) {
+    for chunk in shown[start..].chunks(40) {
         let para = Paragraph::new(chunk.to_vec()).wrap(Wrap { trim: false });
         let h = para.line_count(width) as u16;
         terminal.insert_before(h, |buf| {
@@ -423,7 +434,7 @@ fn view_signature(app: &App) -> u64 {
     app.bar_command_right().hash(&mut h);
     app.preview_text().hash(&mut h);
     app.toast_text().hash(&mut h);
-    (app.toast_fading(), app.flash_active()).hash(&mut h);
+    (app.toast_fading(), app.flash_active(), app.breath().map(|b| (b * 8.0) as u8), app.run_timer_text(), app.toasts_waiting()).hash(&mut h);
     // the list that is open, the one chosen in it, and what is shown of it
     app.palette.as_ref().map(|p| (p.selected, &p.query, p.preview_lines())).hash(&mut h);
     app.block_hint().hash(&mut h);
@@ -577,7 +588,14 @@ fn region(app: &App, cols: u16, avail: u16, offset: usize) -> Region {
     let mut buf = Buffer::empty(Rect::new(0, 0, cols, full));
     let mut covered = None;
     if avail > 0 {
-        Paragraph::new(app.history[start..end].to_vec()).wrap(Wrap { trim: false }).scroll((skip, 0)).render(area, &mut buf);
+        let shown = if crate::look::get().indent_guides {
+            // (the lines before the window say what the indentation is)
+            let from = start.saturating_sub(200);
+            crate::look::guides(&app.history[from..end], start - from)
+        } else {
+            app.history[start..end].to_vec()
+        };
+        Paragraph::new(shown).wrap(Wrap { trim: false }).scroll((skip, 0)).render(area, &mut buf);
         mark_links(app, &mut buf);
         if let Some(sel) = &app.selection {
             for y in 0..avail {
@@ -783,6 +801,37 @@ fn on_own_screen<T>(terminal: &mut Term, app: &mut App, view: impl FnOnce() -> i
     *terminal = make_terminal()?;
     app.painted = None;
     taken
+}
+
+/// `brash-config`: settings with examples; what is chosen is written in `brash.conf` all at once.
+fn show_settings(terminal: &mut Term, app: &mut App, ask: &str) -> io::Result<()> {
+    let screen = settings::Screen::new(&app.config, ask);
+    let outcome = on_own_screen(terminal, app, || screen.show())?;
+    let (changes, edit) = match outcome {
+        settings::Outcome::Cancel => {
+            app.show_toast("brash-config: nothing was changed");
+            return Ok(());
+        }
+        settings::Outcome::Saved(c) => (c, false),
+        settings::Outcome::Editor(c) => (c, true),
+    };
+    if !changes.is_empty() {
+        match settings::save(&changes) {
+            Ok(_) => {
+                // what can be seen at once is given to the running brash; the rest is read by the next one
+                settings::apply_to(&mut app.config, &changes);
+                app.show_toast(format!("saved {} in brash.conf: in use now", if changes.len() == 1 { "1 setting".to_string() } else { format!("{} settings", changes.len()) }));
+            }
+            Err(e) => app.show_toast(e),
+        }
+    }
+    if edit {
+        if let Some(path) = config::config_path() {
+            let command = links::editor_command(&editor::command(), &path, None, None);
+            app.edit = Some(editor::Edit::File(command, "brash.conf: the next brash reads what you saved".to_string()));
+        }
+    }
+    Ok(())
 }
 
 fn show_tour(terminal: &mut Term, app: &mut App) -> io::Result<()> {
@@ -1843,6 +1892,10 @@ fn run_loop(
         panic!("BRASH_TEST_PANIC");
     }
     loop {
+        if let Some(ask) = app.settings.take() {
+            show_settings(terminal, app, &ask)?;
+            last_sig = None;
+        }
         if let Some(what) = app.edit.take() {
             edit(terminal, app, &mut fill_row, what)?;
             last_sig = None;

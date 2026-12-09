@@ -824,7 +824,7 @@ pub fn parse_full(text: &str) -> (Config, Vec<String>) {
                         cfg.startup_cmd = Some(value.trim().to_string());
                     }
                 }
-                "banner" | "show_banner" | "mode" | "cycle" | "shift_tab_mode" | "command_preview" | "history_panel" | "highlight" | "suggest" | "progress" | "choosers" | "choosers_skip" | "paste_check" | "minimap" | "border" | "gradient" | "icons" | "zebra" | "log_colors" | "block_bar" | "block_time" | "fade" | "fast_output" | "link_menu" | "chooser_preview" | "history_live" | "project_file" | "danger_confirm" | "mark_copyable" | "run_summary" | "animations" | "ask_bar" | "completion_accept" | "completion_anywhere" | "completion_from" | "tmux_title" | "tmux_mark" | "theme" | "logo_fx" | "logo_fx_ms" | "bottom_margin" | "command_history" => {
+                "banner" | "show_banner" | "mode" | "cycle" | "shift_tab_mode" | "command_preview" | "history_panel" | "highlight" | "suggest" | "progress" | "choosers" | "choosers_skip" | "paste_check" | "minimap" | "border" | "gradient" | "icons" | "zebra" | "log_colors" | "block_bar" | "block_time" | "fade" | "breathe" | "run_timer" | "indent_guides" | "syntax_colors" | "block_gap" | "fast_output" | "link_menu" | "chooser_preview" | "history_live" | "project_file" | "danger_confirm" | "mark_copyable" | "run_summary" | "animations" | "ask_bar" | "completion_accept" | "completion_anywhere" | "completion_from" | "tmux_title" | "tmux_mark" | "theme" | "logo_fx" | "logo_fx_ms" | "bottom_margin" | "command_history" => {
                     warn(format!("\"{}\" belongs in [style], not in [system]", key))
                 }
                 _ => warn(format!("unknown key \"{}\" in [system] (the keys are shell, fixed_bar, select_hint, auto_upgrade, update_notice, selection, scrollback_lines, history_file, history_size, persistent_shell, hide_secrets, notify, notify_after, notify_when, notify_command, editor and cmd)", key)),
@@ -884,6 +884,26 @@ pub fn parse_full(text: &str) -> (Config, Vec<String>) {
             "block_time" => match parse_bool_opt(&value) {
                 Some(b) => cfg.look.block_time = b,
                 None => warn(format!("block_time must be 0 or 1, not \"{}\"", value)),
+            },
+            "breathe" => match parse_bool_opt(&value) {
+                Some(b) => cfg.look.breathe = b,
+                None => warn(format!("breathe must be 0 or 1, not \"{}\"", value)),
+            },
+            "run_timer" => match parse_bool_opt(&value) {
+                Some(b) => cfg.look.run_timer = b,
+                None => warn(format!("run_timer must be 0 or 1, not \"{}\"", value)),
+            },
+            "indent_guides" => match parse_bool_opt(&value) {
+                Some(b) => cfg.look.indent_guides = b,
+                None => warn(format!("indent_guides must be 0 or 1, not \"{}\"", value)),
+            },
+            "syntax_colors" => match parse_bool_opt(&value) {
+                Some(b) => cfg.look.syntax = b,
+                None => warn(format!("syntax_colors must be 0 or 1, not \"{}\"", value)),
+            },
+            "block_gap" => match crate::look::parse_gap(&value) {
+                Some(g) => cfg.look.gap = g,
+                None => warn(format!("block_gap must be blank or rule, not \"{}\"", value)),
             },
             "fade" => match parse_bool_opt(&value) {
                 Some(b) => cfg.look.fade = b,

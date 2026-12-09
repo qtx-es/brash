@@ -55,6 +55,34 @@ impl Colors {
         EXT_KEYS.iter().position(|(k, _)| *k == key).and_then(|i| self.ext[i])
     }
 
+    /// These colors, `t` of the way (0 to 1) to `other`: the ones that are exact colors are mixed,
+    /// the terminal's own change over at the half.
+    pub fn blend(&self, other: &Colors, t: f32) -> Colors {
+        let m = |a: Color, b: Color| crate::look::mix(a, b, t);
+        let mut out = *self;
+        out.accent = m(self.accent, other.accent);
+        out.path = m(self.path, other.path);
+        out.branch = m(self.branch, other.branch);
+        out.success = m(self.success, other.success);
+        out.error = m(self.error, other.error);
+        out.warn = m(self.warn, other.warn);
+        out.border = m(self.border, other.border);
+        out.git_clean = m(self.git_clean, other.git_clean);
+        out.git_modified = m(self.git_modified, other.git_modified);
+        out.git_staged = m(self.git_staged, other.git_staged);
+        out.git_both = m(self.git_both, other.git_both);
+        for i in 0..out.tok.len() {
+            out.tok[i] = m(self.tok[i], other.tok[i]);
+        }
+        for i in 0..out.ext.len() {
+            out.ext[i] = match (self.ext[i], other.ext[i]) {
+                (Some(a), Some(b)) => Some(m(a, b)),
+                (a, b) => if t < 0.5 { a } else { b },
+            };
+        }
+        out
+    }
+
     /// Color of the git branch for a repository state.
     pub fn git(&self, state: GitState) -> Color {
         match state {
@@ -955,6 +983,11 @@ pub fn init(name: Option<&str>, overrides: &[(usize, String, String)]) -> Vec<St
 pub fn use_theme(name: &str, overrides: &[(usize, String, String)]) {
     let (def, themed, _) = prepare(Some(name), overrides);
     set(&def, themed);
+}
+
+/// Show these colors for now (a step of a change of theme); the theme itself is not changed.
+pub fn show(colors: Colors) {
+    *CURRENT.write().unwrap_or_else(|e| e.into_inner()) = Some(colors);
 }
 
 fn set(def: &Def, themed: bool) {

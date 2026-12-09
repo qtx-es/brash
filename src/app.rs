@@ -100,6 +100,13 @@ fn percent_of(line: &Line) -> Option<u8> {
     crate::progress::percent(&text)
 }
 
+/// A message under the bar, from when it shows to when it goes.
+struct Toast {
+    text: String,
+    from: Instant,
+    until: Instant,
+}
+
 pub struct App {
     pub cwd: String,
     /// where `cd -` goes: the directory before the last `cd`
@@ -143,7 +150,8 @@ pub struct App {
     pub edge_last: Instant,
     pub clicks: crate::selection::Clicks,
     /// A short message for the row under the bar, until the time it carries.
-    toast: Option<(String, Instant)>,
+    /// the messages: the first that is in its time shows, the rest wait their turn
+    toasts: Vec<Toast>,
     last_hint: Option<Instant>,
     pub pending_clear: bool,
     /// The logo, until it is printed (it can be played as an animation).
@@ -233,6 +241,8 @@ pub struct App {
     pub tour: bool,
     /// what it was asked for: a topic, or words to narrow the menu
     pub tour_ask: String,
+    /// `brash-config` was asked for (with the setting to begin at): the main loop shows it
+    pub settings: Option<String>,
     /// text to put in the clipboard, and what to call it (the main loop does it)
     pub clipboard: Option<(&'static str, String)>,
     /// JSON to show (the main loop does it)
@@ -280,6 +290,8 @@ pub struct App {
     flash_until: Option<Instant>,
     /// the next line of output is one of the striped ones (`zebra`)
     stripe: bool,
+    /// the running command has printed a diff (see `look::syntax`)
+    in_diff: bool,
     /// the history file as it was when last read or written, and when it was last looked at
     history_stamp: Option<(std::time::SystemTime, u64)>,
     history_looked: Instant,
@@ -507,7 +519,7 @@ impl App {
             edge_since: None,
             edge_last: Instant::now(),
             clicks: Default::default(),
-            toast: None,
+            toasts: Vec::new(),
             last_hint: None,
             pending_clear: true,
             banner: if banner_lines.is_empty() { None } else { Some(banner_lines) },
@@ -552,6 +564,7 @@ impl App {
             table: None,
             tour: false,
             tour_ask: String::new(),
+            settings: None,
             clipboard: None,
             json: None,
             pin: None,
@@ -577,6 +590,7 @@ impl App {
             env_at_start: std::env::vars().collect(),
             flash_until: None,
             stripe: false,
+            in_diff: false,
             history_stamp: None,
             history_looked: Instant::now(),
             project_in_use: None,
@@ -718,7 +732,56 @@ impl App {
 
     /// A message on the row under the bar for a few seconds.
     pub fn show_toast(&mut self, text: impl Into<String>) {
-        self.toast = Some((text.into(), Instant::now() + std::time::Duration::from_secs(4)));
+        use std::time::Duration;
+        let (text, now) = (text.into(), Instant::now());
+        self.toasts.retain(|t| t.until > now);
+        // the same thing said again is not said twice
+        if let Some(t) = self.toasts.iter_mut().find(|t| t.text == text) {
+            t.until = t.until.max(now + Duration::from_secs(3));
+            return;
+        }
+        // one that is up gives way after a moment, so that the new one is not kept waiting
+        for t in self.toasts.iter_mut() {
+            t.until = t.until.min((t.from + Duration::from_millis(1200)).max(now + Duration::from_millis(300)));
+        }
+        // (no more than three wait: the oldest of them goes)
+        if self.toasts.len() >= 3 {
+            self.toasts.remove(0);
+        }
+        let from = self.toasts.last().map_or(now, |t| t.until.max(now));
+        self.toasts.push(Toast { text, from, until: from + Duration::from_secs(4) });
+    }
+
+    /// How many messages wait behind the one that shows.
+    pub fn toasts_waiting(&self) -> usize {
+        let now = Instant::now();
+        self.toasts.iter().filter(|t| t.from > now).count()
+    }
+
+    /// How lit the bar's lines are while a long command runs, from 0 to 1 in steps (they glow slowly,
+    /// a breath every 2.4 seconds), if they should.
+    pub fn breath(&self) -> Option<f32> {
+        let look = crate::look::get();
+        if !(look.breathe && look.fade && self.config.animations && self.is_running()) {
+            return None;
+        }
+        let ms = self.running_start.elapsed().as_millis() as u64;
+        // (not for the first two seconds: short commands do not need it)
+        if ms < 2000 {
+            return None;
+        }
+        let phase = (ms % 2400) as f32 / 2400.0;
+        let level = (1.0 - (phase * std::f32::consts::TAU).cos()) / 2.0;
+        Some((level * 8.0).round() / 8.0)
+    }
+
+    /// How long the running command has been running, once it is worth saying.
+    pub fn run_timer_text(&self) -> Option<String> {
+        if !crate::look::get().run_timer || !self.is_running() || self.waiting.is_some() {
+            return None;
+        }
+        let secs = self.running_start.elapsed().as_secs();
+        (secs >= 3).then(|| crate::progress::time(secs * 1000))
     }
 
     /// The lines of the bar are lit (a long command just ended).
@@ -728,15 +791,15 @@ impl App {
 
     /// The message is in its last moments: it fades.
     pub fn toast_fading(&self) -> bool {
-        crate::look::get().fade && self.config.animations && matches!(&self.toast, Some((_, until)) if until.saturating_duration_since(Instant::now()) < std::time::Duration::from_millis(900))
+        let now = Instant::now();
+        let current = self.toasts.iter().find(|t| t.from <= now && now < t.until);
+        crate::look::get().fade && self.config.animations && current.is_some_and(|t| t.until.saturating_duration_since(now) < std::time::Duration::from_millis(900))
     }
 
     /// The message, while it lasts.
     pub fn toast_text(&self) -> Option<&str> {
-        match &self.toast {
-            Some((t, until)) if Instant::now() < *until => Some(t),
-            _ => None,
-        }
+        let now = Instant::now();
+        self.toasts.iter().find(|t| t.from <= now && now < t.until).map(|t| t.text.as_str())
     }
 
     /// Tell how to select text when the mouse tried and brash does not do it (`select_hint`),
@@ -1061,7 +1124,7 @@ impl App {
         for out in self.running_line_buffer.process(before) {
             match out {
                 Output::Line(l) => {
-                    let mut line = crate::look::color_level(ansi_line(&l));
+                    let mut line = crate::look::syntax(crate::look::color_level(ansi_line(&l)), &mut self.in_diff);
                     // every other line of a command has a faint background (`zebra`)
                     if let Some(bg) = crate::look::get().zebra.filter(|_| self.stripe) {
                         line.style = line.style.bg(bg);
@@ -1505,7 +1568,7 @@ impl App {
         if trimmed.is_empty() { return; }
         self.explain = None;
         if self.suggestion.take().is_some() {
-            self.toast = None;
+            self.toasts.clear();
         }
         // running something else is the end of watching
         if self.watch.as_ref().is_some_and(|w| w.command != trimmed) {
@@ -1746,6 +1809,7 @@ impl App {
         self.running_body = self.next_line();
         self.held_lines = 0;
         self.stripe = false;
+        self.in_diff = false;
         self.running_start = Instant::now();
         self.usual = if self.config.progress {
             let runs: Vec<_> = self.history_store().meta().load().iter().filter_map(|l| crate::recall::Run::parse(l)).collect();

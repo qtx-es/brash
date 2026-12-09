@@ -378,6 +378,7 @@ commands: each command is a fresh `shell -c`, unless you turn on the
 | `brash-version` | print the version of brash |
 | `brash-update` | look for a new release, print what is new in it (the `CHANGELOG.md` entries after your version) and ask `Update to brash X? [Y/n]`; on yes it installs it, and you restart brash to use it. It talks on the terminal like any interactive program (`brash --update` does the same from any shell). `brash-upgrade` is its old name |
 | `z words` | go to the [directory you use](#going-to-a-directory-you-use) |
+| `brash-config [setting]` | choose settings, with examples, and write them in `brash.conf`; also `export NAME`, `import NAME` and `doctor [fix]` |
 | `brash-tour [topic]` | a menu of tours, one for each thing brash does |
 | `brash-table [file]` | the last output, or a file, [as a table](#tables) |
 | `brash-diff`, `brash-share`, `brash-watch` | [compare, share or watch](#compare-share-and-watch) what ran |
@@ -2148,6 +2149,7 @@ python3 scripts/demo.py target/release/brash blocks output   # some of them
 | `src/actions.rs`, `src/palette.rs`, `src/recipes.rs` | brash's commands on what ran, the palette, recipes |
 | `src/diff.rs`, `src/share.rs`, `src/watch.rs` | comparing, pictures and Markdown, watching files |
 | `src/multiline.rs`, `src/editor.rs`, `src/table.rs` | commands of several lines, the editor, tables |
+| `src/settings.rs` | `brash-config`: the settings, their examples, and writing them in `brash.conf` |
 | `src/tour.rs`, `src/tour_pages.rs` | `brash-tour`: the menu and the tours, and what they say |
 | `src/blocks.rs` | command blocks: which lines are of which command, folding |
 | `src/panel.rs`, `src/recall.rs` | the floating panel, and the history panel's search |
@@ -2177,5 +2179,8 @@ command. `brash-stats` tells how you use the shell; `brash-doctor` what your ter
 `border` (`rounded`, `double`, `thick`), `gradient = "#ff5f87, #5f87ff"`, `block_bar`, `block_time`, `zebra`, `icons`,
 `log_colors` and `fade` in `[style]` change how things look; `brash.conf` has each of them with its default.
 Scrolled back in a long output, a mark at the right edge shows each error and warning, and a click goes to it.
+`breathe`, `run_timer`, `syntax_colors`, `indent_guides` and `block_gap` do the rest: the bar's lines glow and count the time
+while a command runs, diffs and JSON keys have color, the indentation of the output has faint guides (only drawn: a copy
+does not have them), and a fine line goes before each command. `brash-themes from "#5f87ff" blue` makes a theme of one color.
 `brash-session save work` keeps the directory, the variables you exported and the last 20 commands; `brash-session
 open work` brings them back.

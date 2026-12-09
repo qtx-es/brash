@@ -30,15 +30,56 @@ pub struct Look {
     pub block_bar: bool,
     pub block_time: bool,
     pub fade: bool,
+    /// the bar's lines glow slowly while a command runs
+    pub breathe: bool,
+    /// how long it has been running, at the right end of the bar's top line
+    pub run_timer: bool,
+    /// faint vertical guides in the indentation of the output
+    pub indent_guides: bool,
+    /// colors for diffs and JSON keys in the output
+    pub syntax: bool,
+    /// what goes between one command and the next
+    pub gap: Gap,
 }
+
+/// The line before each command.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Gap {
+    Blank,
+    Rule,
+}
+
+const DEFAULT: Look = Look {
+    border: BorderType::Plain,
+    gradient: None,
+    icons: Icons::None,
+    zebra: None,
+    log_colors: true,
+    block_bar: false,
+    block_time: false,
+    fade: true,
+    breathe: true,
+    run_timer: true,
+    indent_guides: false,
+    syntax: true,
+    gap: Gap::Blank,
+};
 
 impl Default for Look {
     fn default() -> Look {
-        Look { border: BorderType::Plain, gradient: None, icons: Icons::None, zebra: None, log_colors: true, block_bar: false, block_time: false, fade: true }
+        DEFAULT
     }
 }
 
-static LOOK: RwLock<Look> = RwLock::new(Look { border: BorderType::Plain, gradient: None, icons: Icons::None, zebra: None, log_colors: true, block_bar: false, block_time: false, fade: true });
+static LOOK: RwLock<Look> = RwLock::new(DEFAULT);
+
+pub fn parse_gap(s: &str) -> Option<Gap> {
+    match s.trim().to_ascii_lowercase().as_str() {
+        "blank" | "" | "0" | "none" => Some(Gap::Blank),
+        "rule" | "line" | "1" => Some(Gap::Rule),
+        _ => None,
+    }
+}
 
 pub fn set(look: Look) {
     *LOOK.write().unwrap_or_else(|e| e.into_inner()) = look;
@@ -109,6 +150,115 @@ pub fn color_level(line: ratatui::text::Line<'static>) -> ratatui::text::Line<'s
     out
 }
 
+/// Color the lines of a diff (`+` new, `-` gone, `@@` where) and the keys of JSON, in the output of
+/// a command, if the line has no color of its own. `in_diff` is whether the command has printed
+/// something that begins a diff: only then are `+` and `-` read as changes (a list of `- item` is not
+/// one). It is reset when a command starts.
+pub fn syntax(line: ratatui::text::Line<'static>, in_diff: &mut bool) -> ratatui::text::Line<'static> {
+    use ratatui::style::{Modifier, Style};
+    use ratatui::text::{Line, Span};
+    if !get().syntax || line.spans.iter().any(|s| s.style.fg.is_some()) {
+        return line;
+    }
+    let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
+    if text.starts_with("diff --git ") || text.starts_with("@@ ") || text.starts_with("+++ ") || text.starts_with("Index: ") {
+        *in_diff = true;
+    }
+    let th = crate::theme::colors();
+    let whole = |style: Style| {
+        let mut out = Line::from(Span::styled(text.clone(), line.spans.first().map(|s| s.style).unwrap_or_default().patch(style)));
+        out.style = line.style;
+        out.alignment = line.alignment;
+        out
+    };
+    if *in_diff {
+        let style = if text.starts_with("+++") || text.starts_with("---") || text.starts_with("diff --git ") || text.starts_with("index ") {
+            Some(Style::default().add_modifier(Modifier::BOLD))
+        } else if text.starts_with("@@") {
+            Some(Style::default().fg(th.accent))
+        } else if text.starts_with('+') {
+            Some(Style::default().fg(th.success))
+        } else if text.starts_with('-') {
+            Some(Style::default().fg(th.error))
+        } else {
+            None
+        };
+        return style.map_or_else(|| line.clone(), whole);
+    }
+    // a key of JSON: `"name":` at the start of the line
+    let trimmed = text.trim_start();
+    if let Some(rest) = trimmed.strip_prefix('"') {
+        if let Some(end) = rest.find("\":").filter(|&i| !rest[..i].contains('"') && i > 0) {
+            let lead = text.len() - trimmed.len();
+            let key_end = lead + end + 2;
+            let base = line.spans.first().map(|s| s.style).unwrap_or_default();
+            let mut out = Line::from(vec![
+                Span::styled(text[..lead].to_string(), base),
+                Span::styled(text[lead..key_end].to_string(), base.patch(Style::default().fg(th.accent))),
+                Span::styled(text[key_end..].to_string(), base),
+            ]);
+            out.style = line.style;
+            out.alignment = line.alignment;
+            return out;
+        }
+    }
+    line
+}
+
+/// Faint vertical guides in the indentation of the lines `from..` of `lines` (the ones before are
+/// read to know the unit of the indentation: 2 or 4 columns, the first that the run of indented
+/// lines shows). The lines are drawn like this; the history keeps them as they are.
+pub fn guides(lines: &[ratatui::text::Line<'static>], from: usize) -> Vec<ratatui::text::Line<'static>> {
+    use ratatui::style::Style;
+    use ratatui::text::{Line, Span};
+    let guide = Style::default().fg(crate::theme::colors().border).add_modifier(ratatui::style::Modifier::DIM);
+    let mut unit = 4usize;
+    let mut fresh = true;
+    let mut out = Vec::new();
+    for (i, line) in lines.iter().enumerate() {
+        let plain: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
+        let indent = plain.chars().take_while(|&c| c == ' ').count();
+        // (the line that ends a command, indented and green or red, is not part of its output)
+        let th = crate::theme::colors();
+        let result = line.spans.iter().find(|s| !s.content.trim().is_empty()).is_some_and(|s| s.style.fg.is_some_and(|c| c == th.success || c == th.error));
+        let blank = plain.trim().is_empty() || result;
+        if !blank && indent == 0 {
+            fresh = true;
+        } else if !blank && fresh {
+            unit = if indent == 2 || indent == 4 { indent } else if indent % 4 == 0 { 4 } else { 2 };
+            fresh = false;
+        }
+        if i < from {
+            continue;
+        }
+        if blank || indent < unit {
+            out.push(line.clone());
+            continue;
+        }
+        // the guides take the place of the first space of each step; the rest stays as it was
+        let mut spans: Vec<Span<'static>> = Vec::new();
+        for p in 0..indent {
+            spans.push(if p % unit == 0 { Span::styled("│", guide) } else { Span::raw(" ") });
+        }
+        let mut skip = indent;
+        for s in &line.spans {
+            let n = s.content.chars().count();
+            if skip >= n {
+                skip -= n;
+                continue;
+            }
+            let rest: String = s.content.chars().skip(skip).collect();
+            skip = 0;
+            spans.push(Span::styled(rest, s.style));
+        }
+        let mut guided = Line::from(spans);
+        guided.style = line.style;
+        guided.alignment = line.alignment;
+        out.push(guided);
+    }
+    out
+}
+
 /// `"#ff5f87, #5f87ff"`: two colors. `"theme"` is the theme's accent to its success color (None here).
 pub fn parse_gradient(s: &str) -> Option<Ends> {
     let rgb = |t: &str| crate::theme::parse_color(t).map(crate::theme::spec_rgb).map(|h| ((h >> 16) as u8, (h >> 8) as u8, h as u8));
@@ -127,7 +277,7 @@ pub fn lerp(a: (u8, u8, u8), b: (u8, u8, u8), t: f32) -> Color {
 pub fn mix(a: Color, b: Color, t: f32) -> Color {
     match (a, b) {
         (Color::Rgb(r1, g1, b1), Color::Rgb(r2, g2, b2)) => lerp((r1, g1, b1), (r2, g2, b2), t),
-        _ => b,
+        _ => if t < 0.5 { a } else { b },
     }
 }
 
@@ -135,6 +285,69 @@ pub fn mix(a: Color, b: Color, t: f32) -> Color {
 pub fn along(i: usize, n: usize) -> Option<Color> {
     let (a, b) = get().gradient?;
     Some(lerp(a, b, if n <= 1 { 0.0 } else { i as f32 / (n - 1) as f32 }))
+}
+
+/// An icon for the kind of a command (`git`, `docker`, `cargo`...), with the space after it ("" with no
+/// icons). `sudo` and variables before the program are not what it is about.
+pub fn command_icon(command: &str) -> &'static str {
+    let icons = get().icons;
+    if icons == Icons::None {
+        return "";
+    }
+    let program = command
+        .split_whitespace()
+        .find(|w| !w.contains('=') && !matches!(*w, "sudo" | "doas" | "env" | "time" | "nohup" | "command"))
+        .unwrap_or("");
+    let program = program.rsplit('/').next().unwrap_or(program);
+    let kind = match program {
+        "git" | "gh" | "tig" | "lazygit" => "git",
+        "docker" | "podman" | "docker-compose" | "compose" => "docker",
+        "cargo" | "rustc" | "rustup" => "rust",
+        "npm" | "npx" | "yarn" | "pnpm" | "node" | "deno" | "bun" => "js",
+        "python" | "python3" | "pip" | "pip3" | "uv" | "poetry" => "python",
+        "go" => "go",
+        "ssh" | "scp" | "sftp" | "mosh" | "rsync" => "remote",
+        "kubectl" | "helm" | "k9s" | "minikube" => "kube",
+        "make" | "cmake" | "ninja" | "gcc" | "g++" | "clang" => "build",
+        "ls" | "cd" | "z" | "tree" | "find" | "fd" | "mkdir" | "cp" | "mv" | "rm" => "files",
+        "curl" | "wget" | "http" | "ping" | "dig" => "net",
+        "vim" | "nvim" | "nano" | "emacs" | "code" | "hx" => "edit",
+        "systemctl" | "journalctl" | "service" => "system",
+        "apt" | "apt-get" | "dnf" | "pacman" | "yay" | "brew" | "zypper" | "apk" => "package",
+        "brash-doctor" | "brash-stats" | "brash-tour" | "brash-themes" => "brash",
+        _ => "other",
+    };
+    match (icons, kind) {
+        (Icons::Nerd, "git") => "\u{e702} ",
+        (Icons::Nerd, "docker") => "\u{e7b0} ",
+        (Icons::Nerd, "rust") => "\u{e7a8} ",
+        (Icons::Nerd, "js") => "\u{e718} ",
+        (Icons::Nerd, "python") => "\u{e73c} ",
+        (Icons::Nerd, "go") => "\u{e627} ",
+        (Icons::Nerd, "remote") => "\u{f0ac} ",
+        (Icons::Nerd, "kube") => "\u{e7b2} ",
+        (Icons::Nerd, "build") => "\u{e779} ",
+        (Icons::Nerd, "files") => "\u{f07b} ",
+        (Icons::Nerd, "net") => "\u{f0ac} ",
+        (Icons::Nerd, "edit") => "\u{e62b} ",
+        (Icons::Nerd, "system") => "\u{f013} ",
+        (Icons::Nerd, "package") => "\u{f487} ",
+        (Icons::Nerd, _) => "\u{f120} ",
+        (_, "git") => "🌿 ",
+        (_, "docker") => "🐳 ",
+        (_, "rust") => "🦀 ",
+        (_, "js") => "📦 ",
+        (_, "python") => "🐍 ",
+        (_, "remote") => "🔑 ",
+        (_, "kube") => "☸ ",
+        (_, "build") => "🔨 ",
+        (_, "files") => "📂 ",
+        (_, "net") => "🌐 ",
+        (_, "edit") => "📝 ",
+        (_, "system") => "⚙ ",
+        (_, "package") => "📦 ",
+        (_, _) => "▸ ",
+    }
 }
 
 /// An icon for a file or directory name, with the space after it ("" with no icons).
@@ -279,5 +492,80 @@ mod tests {
         assert_eq!(level_of("INFO starting"), Some(Level::Info));
         assert_eq!(level_of("a sentence with an ERROR much later than the start of the line, see"), None);
         assert_eq!(level_of("nothing to see"), None);
+    }
+
+    fn text(l: &ratatui::text::Line<'static>) -> String {
+        l.spans.iter().map(|s| s.content.as_ref()).collect()
+    }
+
+    #[test]
+    fn a_diff_is_colored_only_after_it_begins() {
+        use ratatui::text::Line;
+        let th = crate::theme::colors();
+        let mut in_diff = false;
+        // a list is not a diff
+        let item = syntax(Line::from("- item one"), &mut in_diff);
+        assert!(!in_diff && item.spans[0].style.fg.is_none());
+        for l in ["diff --git a/x b/x", "--- a/x", "+++ b/x", "@@ -1,2 +1,2 @@"] {
+            syntax(Line::from(l), &mut in_diff);
+        }
+        assert!(in_diff);
+        let new = syntax(Line::from("+added"), &mut in_diff);
+        let gone = syntax(Line::from("-removed"), &mut in_diff);
+        let same = syntax(Line::from(" context"), &mut in_diff);
+        assert_eq!((new.spans[0].style.fg, gone.spans[0].style.fg, same.spans[0].style.fg), (Some(th.success), Some(th.error), None));
+        // the text is as it was
+        assert_eq!(text(&new), "+added");
+        // a line with a color of its own keeps it
+        let own = Line::from(ratatui::text::Span::styled("+x", ratatui::style::Style::default().fg(ratatui::style::Color::Red)));
+        assert_eq!(syntax(own, &mut in_diff).spans[0].style.fg, Some(ratatui::style::Color::Red));
+    }
+
+    #[test]
+    fn the_keys_of_json_have_the_accent() {
+        use ratatui::text::Line;
+        let mut d = false;
+        let l = syntax(Line::from("  \"name\": \"brash\","), &mut d);
+        assert_eq!(text(&l), "  \"name\": \"brash\",");
+        assert_eq!(l.spans[1].content, "\"name\"");
+        assert_eq!(l.spans[1].style.fg, Some(crate::theme::colors().accent));
+        // a sentence that begins with a quote is not a key
+        let s = syntax(Line::from("\"hello\" he said"), &mut d);
+        assert_eq!(s.spans.len(), 1);
+    }
+
+    #[test]
+    fn indentation_gets_guides_and_the_text_is_the_same_width() {
+        use ratatui::text::Line;
+        let lines: Vec<Line<'static>> = ["{", "  \"a\": {", "    \"b\": 1", "  }", "}"].iter().map(|s| Line::from(*s)).collect();
+        let out = guides(&lines, 0);
+        assert_eq!(out.len(), lines.len());
+        assert_eq!(text(&out[0]), "{");
+        assert_eq!(text(&out[1]), "│ \"a\": {");
+        assert_eq!(text(&out[2]), "│ │ \"b\": 1");
+        for (a, b) in lines.iter().zip(&out) {
+            assert_eq!(a.width(), b.width());
+        }
+        // only from the line asked for, but the unit comes from the lines before
+        let part = guides(&lines, 2);
+        assert_eq!(part.len(), 3);
+        assert_eq!(text(&part[0]), "│ │ \"b\": 1");
+        // four columns: a guide at each
+        let four: Vec<Line<'static>> = ["fn x() {", "    a;", "        b;"].iter().map(|s| Line::from(*s)).collect();
+        assert_eq!(text(&guides(&four, 0)[2]), "│   │   b;");
+    }
+
+    #[test]
+    fn commands_have_their_icon_when_icons_are_on() {
+        assert_eq!(command_icon("git status"), "");
+        let on = Look { icons: Icons::Emoji, ..Look::default() };
+        let before = get();
+        set(on);
+        assert_eq!(command_icon("sudo GIT_X=1 git status"), "🌿 ");
+        assert_eq!(command_icon("/usr/bin/docker ps"), "🐳 ");
+        assert_eq!(command_icon("unknowncmd"), "▸ ");
+        set(Look { icons: Icons::Nerd, ..on });
+        assert_eq!(command_icon("cargo build"), "\u{e7a8} ");
+        set(before);
     }
 }
