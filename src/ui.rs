@@ -779,13 +779,14 @@ fn draw_command_right(frame: &mut Frame, app: &App, area: Rect, line_top: bool, 
     draw_prompts(frame, app, room, &[(prompt, 2, y)]);
 }
 
-/// The theme's color of the suggestions, and dimmed on top of it: it stays in the background.
+/// The theme's color of the suggestions; the terminal's own colors are dimmed on top, an
+/// exact one is already the gray it should be.
 fn faint_style() -> Style {
     match crate::theme::colors().by_key("preview") {
-        Some(c) => Style::default().fg(c),
-        None => Style::default(),
+        Some(c @ (Color::Rgb(..) | Color::Indexed(_))) => Style::default().fg(c),
+        Some(c) => Style::default().fg(c).add_modifier(Modifier::DIM),
+        None => Style::default().add_modifier(Modifier::DIM),
     }
-    .add_modifier(Modifier::DIM)
 }
 
 fn render_bar_body(frame: &mut Frame, app: &App, area: Rect) {

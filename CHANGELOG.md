@@ -3,6 +3,10 @@
 `brash-update` prints the entries of the versions after yours before it offers to update.
 The headings are the version numbers (`## 0.1.5`); keep them that way.
 
+## 0.1.22
+- The faint suggestion after the cursor is a neutral gray of the theme, no longer tinted with the
+  accent color and dimmed, so it is not mistaken for the command you typed.
+
 ## 0.1.21
 - `Alt+H` explains the options written on the line, from the manual or `--help`.
 - `Tab` after `git switch`/`checkout`/`merge`, `kill` or `docker exec`/`logs`/`stop` opens a list

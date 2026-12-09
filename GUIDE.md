@@ -518,8 +518,9 @@ the cursor, what you are most likely to want next:
 
 Press `→`, `End`, `Ctrl+E` or `Ctrl+F` at the end of the line to take it as typed, or `Tab` to
 complete as usual; keep typing and it adjusts. It is worked out in the background, so typing
-never waits, even with fish. Its color is the theme key `preview` (it follows `line` unless you set
-it, and it is dimmed on top of that).
+never waits, even with fish. Its color is the theme key `preview` (in every theme it is a gray
+between the theme's muted color and its text color, with no hue of its own so it is not taken for
+the command; the `terminal` theme uses the terminal's dark gray, dimmed).
 
 ![Completion preview](docs/img/preview.svg)
 

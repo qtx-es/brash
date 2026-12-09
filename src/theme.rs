@@ -236,7 +236,7 @@ pub const KEYS: &[(&str, &str, &str)] = &[
     ("prompt", "variable", "$NAME ${NAME}  the value of an environment variable (\"none\": terminal color)"),
     ("prompt", "text", "the text of a prompt (and of the logo) that is not a token: labels, brackets, spaces (\"none\": terminal color)"),
     ("prompt", "input", "the command you type in the bar (follows text)"),
-    ("prompt", "preview", "the faint rest of the command that Tab would complete, unless command_preview = 0 (follows line)"),
+    ("prompt", "preview", "the faint rest of the command that Tab would complete, unless command_preview = 0 (a gray of the theme)"),
     ("prompt", "sudo", "the text of a command that starts with `sudo`, as you type it and in the line printed when it runs (\"none\": the usual color)"),
     ("prompt", "sudo_bg", "the background of a command that starts with `sudo`, same places (\"none\": no background)"),
     ("prompt", "command", "\\c  the command in the line printed when it runs (\"none\": dim)"),
@@ -417,6 +417,7 @@ fn terminal_def() -> Def {
         ext: [None; EXT_KEYS.len()],
     };
     d.set("text", Spec::Ansi(Color::White)); // bright white
+    d.set("preview", Spec::Ansi(Color::DarkGray)); // dimmed on top
     d.set("sudo", Spec::Ansi(Color::White)); // bright white on red
     d.set("sudo_bg", Spec::Ansi(Color::Red));
     d
@@ -632,6 +633,9 @@ fn def_from_palette(p: &Palette) -> Def {
     };
     // the literal text of prompts, and what you type, in the theme's own text color
     d.set("text", Spec::Rgb(p[7]));
+    // the suggestions: the theme's gray, a little toward the text so it reads on any
+    // background, and no hue of its own: it must not be taken for the command
+    d.set("preview", Spec::Rgb(mix(p[6], p[7], 70)));
     // a command run with sudo: bright white on red, in every theme
     d.set("sudo", Spec::Ansi(Color::White));
     d.set("sudo_bg", Spec::Ansi(Color::Red));
@@ -1584,6 +1588,9 @@ mod tests {
             if matches!(key.as_str(), "sudo" | "sudo_bg") {
                 continue; // bright white on red, outside the night palette on purpose
             }
+            if key == "preview" {
+                continue; // a gray: no hue of the night blues
+            }
             if matches!(key.as_str(), "text" | "input") {
                 assert_eq!(*rgb, 0xffffff, "{key} is bright white in the default theme");
                 continue;
@@ -1679,6 +1686,11 @@ mod tests {
             if key == "text" {
                 // every theme has its own text color
                 assert_eq!(d.explicit(key), Some(Spec::Rgb(0xf8f8f2)), "dracula's text");
+                continue;
+            }
+            if key == "preview" {
+                // the suggestions: the theme's muted gray toward its text color
+                assert_eq!(d.explicit(key), Some(Spec::Rgb(mix(0x6272a4, 0xf8f8f2, 70))), "dracula's suggestions");
                 continue;
             }
             assert_eq!(d.explicit(key), None, "{key}");
