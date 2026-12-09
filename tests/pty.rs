@@ -1783,6 +1783,27 @@ fn the_directories_hosts_and_variables_are_found_with_the_keys_of_the_configurat
 }
 
 #[test]
+fn a_question_goes_to_the_bar_with_what_can_be_answered() {
+    let s = Session::start("asks", "command_preview = 0\nhighlight = 0\n", &[], &[]);
+    wait_ready(&s);
+    let run = runner(&s);
+    // a question with a default: the hint says what Enter gives, and the answer is typed there
+    run("printf 'Continue? [Y/n] '; read a; echo got-$a", "= Y");
+    std::thread::sleep(Duration::from_millis(300));
+    s.send(b"n\r");
+    assert!(s.wait_for("got-n", Duration::from_secs(10)), "{:?}", s.text());
+    // a password is not shown, and it says so
+    run("stty -echo; printf 'Password: '; read p; stty echo; echo had-${#p}", "hidden");
+    std::thread::sleep(Duration::from_millis(300));
+    s.send(b"abc\r");
+    assert!(s.wait_for("had-3", Duration::from_secs(10)), "{:?}", s.text());
+    // a line that is not a question is nothing to answer
+    run("printf 'working...'; sleep 1; echo", "working");
+    std::thread::sleep(Duration::from_millis(600));
+    assert!(!s.text().contains("hidden") && !s.text().contains("⏎ ="), "{:?}", s.text());
+}
+
+#[test]
 fn a_dangerous_paste_needs_a_second_enter_and_a_command_can_repeat() {
     let s = Session::start("pasteevery", "command_preview = 0\nhighlight = 0\n", &[], &[]);
     assert!(s.wait_for("\x1b[?2004h", Duration::from_secs(20)));

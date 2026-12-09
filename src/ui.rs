@@ -626,7 +626,8 @@ pub fn render(frame: &mut Frame, app: &App) {
 
     if app.is_running() {
         let partial = app.running_line_buffer.partial();
-        if !partial.is_empty() {
+        // (a question that is asked is on the bar)
+        if !partial.is_empty() && app.waiting.is_none() {
             frame.render_widget(Paragraph::new(ansi_to_line(partial)), top);
         }
     } else {
@@ -789,6 +790,94 @@ fn faint_style() -> Style {
     }
 }
 
+/// Where the answers of a question are inside its list, to underline the one that `Enter` gives.
+fn default_in(inner: &[char], key: &str) -> Option<(usize, usize)> {
+    let sep = if inner.contains(&',') { ',' } else { '/' };
+    let mut start = 0;
+    for part in inner.split(|&c| c == sep) {
+        let text: String = part.iter().collect();
+        if text.trim() == key {
+            let lead = part.iter().take_while(|c| c.is_whitespace()).count();
+            return Some((start + lead, start + lead + key.chars().count()));
+        }
+        start += part.len() + 1;
+    }
+    None
+}
+
+/// The question of a command that waits, as the bar shows it: the question in bold, its list of
+/// answers in the accent color (the one `Enter` gives underlined), what you have typed, the cursor.
+fn ask_spans(app: &App, ask: &crate::ask::Ask, room: usize) -> Vec<Span<'static>> {
+    let th = crate::theme::colors();
+    let question: Vec<char> = ask.prompt.trim_end().chars().collect();
+    let typed = app.ask_typed();
+    // the question gives way, from its beginning, to what is typed
+    let avail = room.saturating_sub(Line::from(typed.as_str()).width() + 2);
+    let cut = if question.len() > avail && avail > 1 { question.len() - (avail - 1) } else { 0 };
+    let bold = Style::default().add_modifier(Modifier::BOLD);
+    let listed = Style::default().fg(th.accent).add_modifier(Modifier::BOLD);
+    let (ga, gb) = ask.group.unwrap_or((usize::MAX, usize::MAX));
+    let default = match &ask.kind {
+        crate::ask::Kind::Choices(c) => c.iter().find(|c| c.default).map(|c| c.key.clone()),
+        _ => None,
+    };
+    let underlined = default.and_then(|key| {
+        let inner: Vec<char> = question.get(ga + 1..gb.saturating_sub(1))?.to_vec();
+        default_in(&inner, &key).map(|(a, b)| (ga + 1 + a, ga + 1 + b))
+    });
+    let (ua, ub) = underlined.unwrap_or((usize::MAX, usize::MAX));
+    let style_at = |i: usize| match i {
+        i if i >= ua && i < ub => listed.add_modifier(Modifier::UNDERLINED),
+        i if i >= ga && i < gb => listed,
+        _ => bold,
+    };
+    let mut spans: Vec<Span<'static>> = Vec::new();
+    if cut > 0 {
+        spans.push(Span::styled("…", Style::default().dim()));
+    }
+    let mut run = String::new();
+    let mut run_style = None;
+    for (i, &c) in question.iter().enumerate().skip(cut) {
+        let s = style_at(i);
+        if run_style.is_some_and(|r| r != s) {
+            spans.push(Span::styled(std::mem::take(&mut run), run_style.unwrap_or(bold)));
+        }
+        run_style = Some(s);
+        run.push(c);
+    }
+    if !run.is_empty() {
+        spans.push(Span::styled(run, run_style.unwrap_or(bold)));
+    }
+    spans.push(Span::raw(" "));
+    let secret = ask.kind == crate::ask::Kind::Secret;
+    spans.push(if secret { Span::styled(typed, Style::default().dim()) } else { Span::raw(typed) });
+    spans.push(Span::styled(" ", Style::default().add_modifier(Modifier::REVERSED)));
+    spans
+}
+
+/// The bar while the command waits for you: the question where you answer, with what can be answered.
+fn draw_ask(frame: &mut Frame, app: &App, ask: &crate::ask::Ask, area: Rect, borders: Borders) {
+    let th = crate::theme::colors();
+    let border = UiBlock::default().borders(borders).border_type(BorderType::Plain).border_style(Style::default().fg(th.warn));
+    let mut spans = prompt_spans(&crate::prompt::split_last_line(&app.bar_prompt()).1);
+    spans.push(Span::styled("? ", Style::default().fg(th.warn).add_modifier(Modifier::BOLD)));
+    let used: usize = spans.iter().map(Span::width).sum();
+    let hint = ask.hint();
+    let hint_w = Line::from(hint.as_str()).width();
+    let width = area.width as usize;
+    // the hint goes at the right if the question and the answer leave room for it
+    let question = ask_spans(app, ask, width.saturating_sub(used + 1));
+    let q_w: usize = question.iter().map(Span::width).sum();
+    spans.extend(question);
+    frame.render_widget(Paragraph::new(Line::from(spans)).block(border), area);
+    let top = borders.contains(Borders::TOP) as u16;
+    let room = width.saturating_sub(used + q_w);
+    if hint_w + 3 <= room && area.height > top {
+        let at = Rect::new(area.x + area.width - hint_w as u16 - 1, area.y + top, hint_w as u16, 1);
+        frame.render_widget(Paragraph::new(Span::styled(hint, Style::default().fg(th.accent))), at);
+    }
+}
+
 fn render_bar_body(frame: &mut Frame, app: &App, area: Rect) {
     let th = crate::theme::colors();
     let (line_top, line_bottom) = app.config.mode.lines();
@@ -805,6 +894,10 @@ fn render_bar_body(frame: &mut Frame, app: &App, area: Rect) {
         .border_style(Style::default().fg(th.border));
 
     if app.is_running() {
+        if let Some(ask) = app.waiting.as_ref() {
+            draw_ask(frame, app, ask, area, borders);
+            return;
+        }
         // the same prompt as always, then the spinner, then the command that runs (dim)
         let mut spans = prompt_spans(&crate::prompt::split_last_line(&app.bar_prompt()).1);
         spans.push(Span::styled(app.spinner_char().to_string(), Style::default().fg(th.warn)));

@@ -39,6 +39,8 @@ so your aliases and tools keep working.
   environment variable on the line, `Tab` after `ssh` offers your hosts, `brash-every` repeats a
   command saying what changed, a long command tells you when it ends, repeated commands are offered
   an alias, and a dangerous paste asks for a second `Enter`. The keys can be changed in `[keys]`.
+* **Questions on the bar**: when a command asks `[Y/n]`, a password or anything else, the question
+  moves to the bar, highlighted, with what can be answered (`⏎ = Y`).
 * **A persistent shell** by default (bash or zsh; `persistent_shell = 0` turns it off): variables, functions (oh-my-zsh), `source` and jobs
   (`Ctrl+Z`, `fg`, `bg`) stay.
 * **Click to copy**: a click on the git branch, tag or remote, the directory, the IP addresses

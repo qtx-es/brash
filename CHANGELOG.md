@@ -3,6 +3,11 @@
 `brash-update` prints the entries of the versions after yours before it offers to update.
 The headings are the version numbers (`## 0.1.5`); keep them that way.
 
+## 0.1.25
+- A command that waits for you (`[Y/n]`, a password, `Press Enter`, a menu) shows its question **on the
+  bar**, highlighted: the list of answers in color, what you type next to it, the default underlined, and
+  at the right what can be answered (`⏎ = Y`). `ask_bar = 0` turns it off.
+
 ## 0.1.24
 - (The release of 0.1.23 did not get published: what it brought is here, with what follows.)
 - **The shell now stays by default** (`persistent_shell = 1`) with bash or zsh: your functions (oh-my-zsh

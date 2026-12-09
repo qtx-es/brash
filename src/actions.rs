@@ -333,6 +333,42 @@ impl App {
         }
     }
 
+    /// The unfinished line of the running command, as text.
+    fn unfinished_line(&self) -> String {
+        crate::ui::ansi_line(self.running_line_buffer.partial()).spans.iter().map(|s| s.content.as_ref()).collect()
+    }
+
+    /// Does the running command wait for you? It has left a line unfinished, a question, and been
+    /// quiet for a moment. Call once per turn of the main loop.
+    pub fn tick_ask(&mut self) {
+        /// how long it has to be quiet
+        const QUIET: std::time::Duration = std::time::Duration::from_millis(350);
+        if !self.config.ask_bar || !self.is_running() || self.relay.active || self.typing_next.is_some() {
+            (self.waiting, self.ask_keys) = (None, 0);
+            return;
+        }
+        let line = self.unfinished_line();
+        // what you type is added to the question: it is the same one until the command writes more
+        if self.waiting.as_ref().is_some_and(|a| line.starts_with(&a.prompt)) {
+            return;
+        }
+        (self.waiting, self.ask_keys) = (None, 0);
+        if line.trim().is_empty() || self.last_output.elapsed() < QUIET {
+            return;
+        }
+        let (canonical, echo) = self.pty_handle.as_ref().and_then(|h| h.modes()).unwrap_or((true, true));
+        self.waiting = crate::ask::detect(&line, echo, canonical);
+    }
+
+    /// What has been typed after the question (dots, if it is not shown).
+    pub(crate) fn ask_typed(&self) -> String {
+        let Some(ask) = &self.waiting else { return String::new() };
+        if ask.kind == crate::ask::Kind::Secret {
+            return "•".repeat(self.ask_keys);
+        }
+        self.unfinished_line().strip_prefix(&ask.prompt).unwrap_or_default().to_string()
+    }
+
     /// An action of `[keys]`. False: the key is not for it now (it does what it always did).
     pub(crate) fn run_key_action(&mut self, action: crate::keymap::Action) -> bool {
         use crate::keymap::Action as A;

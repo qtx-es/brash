@@ -37,6 +37,7 @@ mod notify;
 mod keymap;
 mod hosts;
 mod aliases;
+mod ask;
 mod git;
 mod history;
 mod line_buffer;
@@ -395,6 +396,7 @@ fn view_signature(app: &App) -> u64 {
         app.spinner_char().hash(&mut h);
         app.running_command.hash(&mut h);
         app.running_line_buffer.partial().hash(&mut h);
+        (app.waiting.is_some(), app.ask_keys).hash(&mut h);
     }
     h.finish()
 }
@@ -2003,6 +2005,7 @@ fn run_loop(
 
         app.tick_spinner();
         app.tick_watch();
+        app.tick_ask();
         if !app.notice.is_empty() {
             use std::io::Write;
             let mut out = io::stdout();

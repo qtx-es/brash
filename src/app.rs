@@ -246,6 +246,12 @@ pub struct App {
     pub(crate) error_at: Option<(String, usize)>,
     /// the recipes already proposed
     pub(crate) offered: std::collections::HashSet<String>,
+    /// what the running command asks and waits for (see `ask`)
+    pub(crate) waiting: Option<crate::ask::Ask>,
+    /// when the running command last wrote
+    pub(crate) last_output: Instant,
+    /// keys sent to a question whose answer is not shown (to draw them as dots)
+    pub(crate) ask_keys: usize,
     /// the terminal is the window in front (while it does not say otherwise)
     pub focused: bool,
     /// bytes for the terminal: a bell, a notification
@@ -528,6 +534,9 @@ impl App {
             usual: None,
             error_at: None,
             offered: Default::default(),
+            waiting: None,
+            last_output: Instant::now(),
+            ask_keys: 0,
             focused: true,
             notice: Vec::new(),
             notify_next: false,
@@ -924,6 +933,7 @@ impl App {
     }
 
     pub fn on_pty_output(&mut self, data: Vec<u8>) {
+        self.last_output = Instant::now();
         if self.relay.active {
             self.relay.scan(&data);
             self.relay.out.extend_from_slice(&data);
@@ -995,6 +1005,7 @@ impl App {
 
     pub fn on_pty_exit(&mut self, exit_code: u32) {
         self.progress = None;
+        (self.waiting, self.ask_keys) = (None, 0);
         let remaining = self.running_line_buffer.flush();
         self.scrollback.extend(remaining.iter().map(|l| ansi_line(l)));
 
@@ -1125,6 +1136,15 @@ impl App {
 
     pub(crate) fn forward_key_to_pty(&mut self, key: crossterm::event::KeyEvent) {
         use crossterm::event::{KeyCode, KeyModifiers};
+        // an answer that is not shown is drawn as dots
+        if self.waiting.as_ref().is_some_and(|a| a.kind == crate::ask::Kind::Secret) {
+            match key.code {
+                KeyCode::Char(_) if !key.modifiers.contains(KeyModifiers::CONTROL) => self.ask_keys += 1,
+                KeyCode::Backspace => self.ask_keys = self.ask_keys.saturating_sub(1),
+                KeyCode::Enter => self.ask_keys = 0,
+                _ => {}
+            }
+        }
 
         let app_cur = self.relay.active && self.relay.app_cursor;
         let raw: Option<Vec<u8>> = match key.code {

@@ -750,6 +750,29 @@ leaves.
 with `%20` escapes writes what it says under the output. `brash-decode TEXT` does the same without
 the mouse. The signature of a JWT is not checked.
 
+### Questions that a command asks
+
+When a running command stops and waits for you (`Continue? [Y/n]`, `Overwrite? (y/N)`, a password,
+`Press Enter to continue`, a menu, `git add -p`), the question **moves to the bar**, where you
+answer: it is in bold, its list of answers in the accent color (the one `Enter` gives underlined),
+what you type goes right after it, and the lines of the bar turn to the warning color. At the right of
+the bar it says what can be answered:
+
+| The command asks | The bar says |
+|---|---|
+| `[Y/n]`, `(yes/no)` | `Y yes · n no · ⏎ = Y` |
+| `[y,n,q,a,d,/,e,?]` | each letter, with `q quit` and `? help` |
+| `Port [8080]:` | `⏎ = 8080` |
+| `Choose [1-3]:` | `1–3` |
+| `Press Enter`, `Press any key` | `⏎ continue`, `any key` |
+| a password (what is typed is not shown) | `🔒 hidden · ⏎ send`, and dots for what you type |
+| anything else that ends in `?` or `:` | `⏎ send` |
+
+When the program wants a line (most do), the keys carry a `⏎`: `y⏎`. It is only shown, never sent:
+every key goes to the command as always. It is noticed when the command has left a line unfinished and
+been quiet for a third of a second; a progress bar or a message that does not ask is left as it is.
+`ask_bar = 0` in `[style]` keeps the question where the command wrote it.
+
 ### Back to the directory before
 
 `Alt+←` goes to the directory you were in before, and `Alt+→` to the one after if you came back: the
@@ -1035,6 +1058,7 @@ is `\x{kube}`), `ttl` (seconds a result is reused) and `copy` (the segments a cl
 | `completion_accept` | all but letters and numbers | The characters that [take a proposed completion](#completing-with-tab); `none` for none. |
 | `highlight` | `1` | `0` or `1`: [colors as you type](#colors-as-you-type). |
 | `suggest` | `1` | `0` or `1`: after a failure, [offer what you meant](#did-you-mean) (and short names for commands you repeat). |
+| `ask_bar` | `1` | `0` or `1`: [a question that a running command asks](#questions-that-a-command-asks) goes to the bar, highlighted, with what can be answered. |
 | `paste_check` | `1` | `0` or `1`: [read what you paste](#pasting-with-care) for what is dangerous in it. |
 | `progress` | `1` | `0` or `1`: show on the bar the [percentage](#progress) a running command prints. |
 | `shift_tab_mode` | `1` | `0` or `1`: `Shift+Tab` goes to the next [bar](#bars-of-your-own-and-shifttab). |

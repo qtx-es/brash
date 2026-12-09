@@ -444,6 +444,17 @@ impl PtyHandle {
         let _ = self.writer.write_all(data);
     }
 
+    /// How the terminal of the command is set now: (lines are sent whole, what is typed is shown).
+    pub fn modes(&self) -> Option<(bool, bool)> {
+        let fd = self.master.as_raw_fd()?;
+        // SAFETY: `termios` is plain data that `tcgetattr` fills in
+        let mut t: libc::termios = unsafe { std::mem::zeroed() };
+        if unsafe { libc::tcgetattr(fd, &mut t) } != 0 {
+            return None;
+        }
+        Some((t.c_lflag & libc::ICANON != 0, t.c_lflag & libc::ECHO != 0))
+    }
+
     pub fn resize(&self, cols: u16, rows: u16) {
         let _ = self.master.resize(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 });
     }

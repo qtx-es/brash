@@ -206,6 +206,9 @@ pub struct Config {
     /// `[style] suggest` (default 1): offer what a failed command may have meant.
     pub suggest: bool,
     pub progress: bool,
+    /// `[style] ask_bar` (default 1): a question that a running command asks (`[y/N]`, a password)
+    /// is shown on the bar, highlighted, with what can be answered.
+    pub ask_bar: bool,
     /// `[style] paste_check` (default 1): what you paste is read for what is dangerous in it.
     pub paste_check: bool,
     /// `[keys]`: the keys of brash's own actions.
@@ -321,6 +324,7 @@ impl Default for Config {
             highlight: true,
             suggest: true,
             progress: true,
+            ask_bar: true,
             paste_check: true,
             keymap: Default::default(),
             notify: crate::notify::How::Bell,
@@ -770,7 +774,7 @@ pub fn parse_full(text: &str) -> (Config, Vec<String>) {
                         cfg.startup_cmd = Some(value.trim().to_string());
                     }
                 }
-                "banner" | "show_banner" | "mode" | "cycle" | "shift_tab_mode" | "command_preview" | "history_panel" | "highlight" | "suggest" | "progress" | "choosers" | "paste_check" | "completion_accept" | "completion_anywhere" | "completion_from" | "tmux_title" | "tmux_mark" | "theme" | "logo_fx" | "logo_fx_ms" | "bottom_margin" | "command_history" => {
+                "banner" | "show_banner" | "mode" | "cycle" | "shift_tab_mode" | "command_preview" | "history_panel" | "highlight" | "suggest" | "progress" | "choosers" | "paste_check" | "ask_bar" | "completion_accept" | "completion_anywhere" | "completion_from" | "tmux_title" | "tmux_mark" | "theme" | "logo_fx" | "logo_fx_ms" | "bottom_margin" | "command_history" => {
                     warn(format!("\"{}\" belongs in [style], not in [system]", key))
                 }
                 _ => warn(format!("unknown key \"{}\" in [system] (the keys are shell, fixed_bar, select_hint, auto_upgrade, update_notice, selection, scrollback_lines, history_file, history_size, persistent_shell, hide_secrets, notify, notify_after, notify_when, notify_command, editor and cmd)", key)),
@@ -795,6 +799,10 @@ pub fn parse_full(text: &str) -> (Config, Vec<String>) {
             "suggest" => match parse_bool_opt(&value) {
                 Some(b) => cfg.suggest = b,
                 None => warn(format!("suggest must be 0 or 1, not \"{}\"", value)),
+            },
+            "ask_bar" => match parse_bool_opt(&value) {
+                Some(b) => cfg.ask_bar = b,
+                None => warn(format!("ask_bar must be 0 or 1, not \"{}\"", value)),
             },
             "paste_check" => match parse_bool_opt(&value) {
                 Some(b) => cfg.paste_check = b,
