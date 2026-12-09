@@ -9,6 +9,8 @@ pub enum Edit {
     Line,
     /// something to read, or to cut from: what is saved is thrown away
     Text(String),
+    /// a file at a line (`Alt+E`): the command that opens it, and what to say afterwards
+    File(String, String),
 }
 
 /// `[system] editor`.

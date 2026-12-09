@@ -4,6 +4,18 @@
 The headings are the version numbers (`## 0.1.5`); keep them that way.
 
 ## 0.1.20
+- `| command` works on what the last command printed, without running it again (`|` on a block uses
+  that one).
+- `Alt+E` opens the errors (`file:line`) of the last output in your editor, one after another.
+- `j` on a block, or `brash-json [file]`: JSON as a tree to open, search and take paths from.
+- `g` in a table draws a column of numbers as bars.
+- `p` on a block, or `brash-pin`, keeps an output above the bar; it follows its command when it
+  runs again. `brash-unpin` lets it go.
+- `brash-save FILE.sh|.md|.cast`: the marked blocks (`x`), or all that worked, as a script,
+  Markdown or an asciinema recording.
+- Passwords and tokens are hidden in what is made to share (`hide_secrets = 0` turns it off).
+- A long command says how long it usually takes, and how much is left.
+- A command run again and again with one word changed is offered as a recipe.
 - Saving a command as a picture (`s` on a block, `brash-share`) also copies the SVG, to paste it
   elsewhere.
 

@@ -18,6 +18,10 @@ pub struct Block {
     pub end: usize,
     pub command: String,
     pub ok: bool,
+    /// how long it took
+    pub ms: u128,
+    /// chosen to be saved (`brash-save`)
+    pub marked: bool,
     /// folded: the lines taken out of the history (the header's last line, output and result)
     hidden: Option<Vec<Line<'static>>>,
 }
@@ -53,8 +57,23 @@ impl Blocks {
     pub fn finish(&mut self, tail: usize, end: usize, ok: bool) {
         if let Some((start, body, command)) = self.open.take() {
             let (start, body) = (start.max(self.base), body.max(self.base));
-            self.list.push(Block { start, body, tail: tail.max(body), end, command, ok, hidden: None });
+            self.list.push(Block { start, body, tail: tail.max(body), end, command, ok, ms: 0, marked: false, hidden: None });
         }
+    }
+
+    /// The last command to end took `ms`.
+    pub fn took(&mut self, ms: u128) {
+        if let Some(b) = self.list.last_mut() {
+            b.ms = ms;
+        }
+    }
+
+    /// Mark block `i`, or take the mark away; whether it has it now.
+    pub fn toggle_mark(&mut self, i: usize) -> bool {
+        self.list.get_mut(i).is_some_and(|b| {
+            b.marked = !b.marked;
+            b.marked
+        })
     }
 
     pub fn len(&self) -> usize {
@@ -103,14 +122,19 @@ impl Blocks {
         }
     }
 
+    /// The lines block `i` printed, as they look.
+    pub fn body<'a>(&'a self, i: usize, history: &'a [Line<'static>]) -> Option<&'a [Line<'static>]> {
+        let b = self.list.get(i)?;
+        match &b.hidden {
+            // the header's last line is the first one hidden
+            Some(h) => h.get(1..h.len() - (b.end_unfolded() - b.tail)),
+            None => history.get(b.body.checked_sub(self.base)?..b.tail.checked_sub(self.base)?),
+        }
+    }
+
     /// What block `i` printed, as text. `None` if it printed nothing.
     pub fn output(&self, i: usize, history: &[Line<'static>]) -> Option<String> {
-        let b = self.list.get(i)?;
-        let lines = match &b.hidden {
-            // the header's last line is the first one hidden
-            Some(h) => h.get(1..h.len() - (b.end_unfolded() - b.tail))?,
-            None => history.get(b.body.checked_sub(self.base)?..b.tail.checked_sub(self.base)?)?,
-        };
+        let lines = self.body(i, history)?;
         let out = lines.iter().map(|l| text(l).trim_end().to_string()).collect::<Vec<_>>().join("\n");
         let out = out.trim_end_matches('\n');
         (!out.is_empty()).then(|| out.to_string())

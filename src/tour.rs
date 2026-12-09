@@ -89,6 +89,13 @@ const PAGES: &[Page] = &[
         example: "recipe add find find . -name '{{what}}'",
     },
     Page {
+        title: "Go on from an output",
+        text: "Filter what was printed without running it again, jump through the errors, open JSON as a tree, keep an output in sight, or save the session.",
+        keys: &[("| command", "on the last output"), ("Alt+E", "open the next error"), ("brash-json", "JSON as a tree"), ("brash-pin", "keep it above the bar"), ("brash-save x.sh", "also .md and .cast")],
+        demo: &[Type("make"), Run, Out(" warning: unused variable"), Out("! main.c:12:5: error: expected ';'"), Out("! ✗ exit 2"), Pause(400), Type("| grep error"), Run, Out(" main.c:12:5: error: expected ';'"), Pause(500), Key("Alt+E"), Out("~ your editor opens main.c at line 12")],
+        example: "brash-save session.md",
+    },
+    Page {
         title: "A shell that stays",
         text: "With persistent_shell = 1 in brash.conf, one bash or zsh runs everything: variables, source and background jobs stay from one command to the next.",
         keys: &[("Ctrl+Z", "stop the program"), ("fg  bg  jobs", "as always")],

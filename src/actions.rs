@@ -2,6 +2,7 @@
 //! `recipe`), the palette and what is offered after a failure.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::text::Line;
 
 use crate::app::App;
 use crate::palette::Action;
@@ -11,10 +12,30 @@ const LOOKED_AT: usize = 60;
 /// The most lines of output `Alt+O` takes things from.
 const PICKED_FROM: usize = 500;
 
+/// What a command printed, kept above the bar (`p` on a block, `brash-pin`).
+pub struct Pin {
+    pub command: String,
+    pub lines: Vec<Line<'static>>,
+    /// the command ran again: take what it printed now
+    stale: bool,
+}
+
+fn own(command: &str) -> bool {
+    command.starts_with("brash-") || command.starts_with("recipe")
+}
+
+/// What to add after sharing, if something was hidden.
+pub(crate) fn hidden_note(hidden: usize) -> String {
+    match hidden {
+        0 => String::new(),
+        n => format!(" · {n} secret{} hidden", if n == 1 { "" } else { "s" }),
+    }
+}
+
 impl App {
     /// The block of the last command that is not one of these.
     fn last_block(&self) -> Option<usize> {
-        (0..self.blocks.len()).rev().find(|&i| self.blocks.get(i).is_some_and(|b| !b.command.starts_with("brash-") && !b.command.starts_with("recipe")))
+        (0..self.blocks.len()).rev().find(|&i| self.blocks.get(i).is_some_and(|b| !own(&b.command)))
     }
 
     /// What changed in the output of block `i` since the run before of the same command.
@@ -28,9 +49,11 @@ impl App {
     }
 
     /// Write block `i` as a picture in the directory, and ask for its text (SVG) to be copied;
-    /// returns where.
-    pub(crate) fn picture_of_block(&mut self, i: usize) -> Result<String, String> {
+    /// returns where, and how many secrets were hidden in it.
+    pub(crate) fn picture_of_block(&mut self, i: usize) -> Result<(String, usize), String> {
+        let mut hider = crate::secrets::Hider::new(self.config.hide_secrets);
         let lines = self.blocks.lines(i, &self.history).ok_or("that command is no longer remembered")?;
+        let lines: Vec<Line<'static>> = lines.iter().map(|l| hider.line(l)).collect();
         let at = crate::recall::now();
         let path = (0..100)
             .map(|n| std::path::Path::new(&self.cwd).join(if n == 0 { format!("brash-{at}.svg") } else { format!("brash-{at}-{n}.svg") }))
@@ -39,12 +62,169 @@ impl App {
         let picture = crate::share::svg(&lines);
         std::fs::write(&path, &picture).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
         self.clipboard = Some(("the picture (SVG)", picture));
-        Ok(path.to_string_lossy().to_string())
+        Ok((path.to_string_lossy().to_string(), hider.hidden))
     }
 
-    pub(crate) fn markdown_of_block(&self, i: usize) -> Option<String> {
+    /// Block `i` as Markdown, and how many secrets were hidden in it.
+    pub(crate) fn markdown_of_block(&self, i: usize) -> Option<(String, usize)> {
         let b = self.blocks.get(i)?;
-        Some(crate::share::markdown(&b.command, &self.blocks.output(i, &self.history).unwrap_or_default()))
+        let mut hider = crate::secrets::Hider::new(self.config.hide_secrets);
+        let command = hider.text(&b.command);
+        let output = hider.text(&self.blocks.output(i, &self.history).unwrap_or_default());
+        Some((crate::share::markdown(&command, &output), hider.hidden))
+    }
+
+    /// The JSON in what block `i` printed.
+    pub(crate) fn json_of_block(&self, i: usize) -> Result<crate::json::View, String> {
+        let output = self.blocks.output(i, &self.history).ok_or("that command left no output")?;
+        crate::json::parse(&output).map(crate::json::View::new).ok_or_else(|| "there is no JSON in that output".to_string())
+    }
+
+    /// Keep what block `i` printed above the bar, or let it go if it is the one there.
+    pub(crate) fn pin_block(&mut self, i: usize) -> Result<bool, String> {
+        let command = self.blocks.get(i).ok_or("that command is no longer remembered")?.command.clone();
+        let lines = self.blocks.body(i, &self.history).filter(|l| !l.is_empty()).ok_or("that command left no output")?.to_vec();
+        self.repaint = true;
+        if self.pin.as_ref().is_some_and(|p| p.command == command && p.lines == lines) {
+            self.pin = None;
+            return Ok(false);
+        }
+        self.pin = Some(Pin { command, lines, stale: false });
+        Ok(true)
+    }
+
+    pub(crate) fn pin_is_stale(&mut self, ran: &str) {
+        if let Some(pin) = self.pin.as_mut().filter(|p| p.command == ran) {
+            pin.stale = true;
+        }
+    }
+
+    /// What is pinned follows its command. Call when everything printed is in the history.
+    pub fn refresh_pin(&mut self) {
+        if !self.scrollback.is_empty() || !self.pin.as_ref().is_some_and(|p| p.stale) {
+            return;
+        }
+        let Some(pin) = self.pin.as_mut() else { return };
+        pin.stale = false;
+        let last = (0..self.blocks.len()).rev().find(|&i| self.blocks.get(i).is_some_and(|b| b.command == pin.command));
+        if let Some(lines) = last.and_then(|i| self.blocks.body(i, &self.history)) {
+            self.repaint |= pin.lines.len() != lines.len();
+            pin.lines = lines.to_vec();
+        }
+    }
+
+    /// `brash-save FILE`: the marked blocks, or every command that worked.
+    fn save_session(&mut self, file: &str) -> Result<Vec<String>, String> {
+        let kind = std::path::Path::new(file).extension().and_then(|e| e.to_str()).unwrap_or("");
+        if !matches!(kind, "sh" | "md" | "cast") {
+            return Err("brash-save FILE.sh, FILE.md or FILE.cast (`x` on a block marks it; with no marks, all that worked)".into());
+        }
+        let all = || (0..self.blocks.len()).filter_map(|i| self.blocks.get(i).map(|b| (i, b)));
+        let mut chosen: Vec<usize> = all().filter(|(_, b)| b.marked).map(|(i, _)| i).collect();
+        if chosen.is_empty() {
+            chosen = all().filter(|(_, b)| b.ok && !own(&b.command)).map(|(i, _)| i).collect();
+        }
+        if chosen.is_empty() {
+            return Err("there is no command to save".into());
+        }
+        let mut hider = crate::secrets::Hider::new(self.config.hide_secrets);
+        let steps: Vec<crate::save::Step> = chosen
+            .iter()
+            .filter_map(|&i| {
+                let b = self.blocks.get(i)?;
+                let command = hider.text(&b.command);
+                let output = self.blocks.body(i, &self.history).unwrap_or_default().iter().map(|l| hider.line(l)).collect();
+                Some(crate::save::Step { command, output, ms: b.ms })
+            })
+            .collect();
+        let text = match kind {
+            "sh" => crate::save::script(&steps),
+            "md" => crate::save::markdown(&steps),
+            _ => crate::save::cast(&steps, self.term_cols, self.term_rows),
+        };
+        let path = std::path::Path::new(&self.cwd).join(file);
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        if kind == "sh" {
+            std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o777);
+        }
+        use std::io::Write;
+        options.open(&path).and_then(|mut f| f.write_all(text.as_bytes())).map_err(|e| format!("cannot write {file}: {e}"))?;
+        let n = steps.len();
+        Ok(vec![format!("written: {} ({n} command{}{})", path.display(), if n == 1 { "" } else { "s" }, hidden_note(hider.hidden))])
+    }
+
+    /// `| command`: what runs, with the output of a command before as its input. `None`: the
+    /// line is not that.
+    pub(crate) fn pipe_command(&mut self, line: &str) -> Option<Result<String, String>> {
+        let from = self.pipe_from.take();
+        let rest = line.strip_prefix('|').filter(|r| !r.starts_with('|'))?.trim();
+        if rest.is_empty() {
+            return Some(Err("| command: what was printed before goes into it".into()));
+        }
+        // the last that was not itself one of these: another filter works on the same
+        let source = from.or_else(|| (0..self.blocks.len()).rev().find(|&i| self.blocks.get(i).is_some_and(|b| !own(&b.command) && !b.command.starts_with('|'))));
+        let Some(output) = source.and_then(|i| self.blocks.output(i, &self.history)) else {
+            return Some(Err("there is no output to work on".into()));
+        };
+        Some(match crate::editor::scratch(&(output + "\n"), "txt") {
+            Ok(file) => {
+                let exec = format!("cat {} | {rest}", crate::executor::shell_quote(&file.to_string_lossy()));
+                if let Some(old) = self.pipe_file.replace(file) {
+                    let _ = std::fs::remove_file(old);
+                }
+                Ok(exec)
+            }
+            Err(e) => Err(format!("cannot keep the output to read it: {e}")),
+        })
+    }
+
+    /// `Alt+E` (`back`: `Alt+Shift+E`): the next place the last command that spoke of any did.
+    pub(crate) fn jump_to_place(&mut self, back: bool) {
+        let found = (0..self.blocks.len()).rev().take(10).find_map(|i| {
+            let places = crate::errors::places(&self.blocks.output(i, &self.history)?, &self.cwd);
+            (!places.is_empty()).then_some((i, places))
+        });
+        let Some((i, places)) = found else {
+            self.show_toast("no file:line in what was printed");
+            return;
+        };
+        let which = format!("{i} {:?}", places);
+        let n = places.len();
+        let at = match &self.error_at {
+            Some((seen, at)) if *seen == which => (at + if back { n - 1 } else { 1 }) % n,
+            _ => {
+                if back {
+                    n - 1
+                } else {
+                    0
+                }
+            }
+        };
+        self.error_at = Some((which, at));
+        let p = &places[at];
+        let command = crate::links::editor_command(&crate::editor::command(), &p.path, Some(p.line), p.column);
+        let said = format!("{}/{n} {} · alt+e: the next", at + 1, p.said);
+        self.edit = Some(crate::editor::Edit::File(command, said));
+    }
+
+    /// A command that worked and is often run with one word changed: offer to keep it.
+    pub(crate) fn offer_recipe(&mut self, code: i32) {
+        if !self.config.suggest || code != 0 || self.suggestion.is_some() || self.cmd_history.last() != Some(&self.running_command) {
+            return;
+        }
+        let Some((mut name, template)) = crate::repeats::proposal(&self.cmd_history, &self.running_command) else { return };
+        let mut hider = crate::secrets::Hider::new(true);
+        hider.text(&template);
+        let kept = crate::recipes::path().map(|p| crate::recipes::load(&p)).unwrap_or_default();
+        if hider.hidden > 0 || kept.iter().any(|r| r.command == template) || !self.offered.insert(template.clone()) {
+            return;
+        }
+        if kept.iter().any(|r| r.name == name) {
+            name.push_str("-2");
+        }
+        self.suggestion = Some(format!("recipe add {name} {template}"));
+        self.show_toast("→ keeps it as a recipe");
     }
 
     /// The table in what block `i` printed.
@@ -53,7 +233,8 @@ impl App {
         crate::table::parse(&output).ok_or_else(|| "there are no columns in that output".to_string())
     }
 
-    /// `brash-diff`, `brash-share`, `brash-watch`, `brash-table`, `brash-tour` and `recipe`: true if `line` was one of them.
+    /// `brash-diff`, `brash-share`, `brash-watch`, `brash-table`, `brash-json`, `brash-pin`,
+    /// `brash-save`, `brash-tour` and `recipe`: true if `line` was one of them.
     pub(crate) fn own_command(&mut self, line: &str) -> bool {
         let (name, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
         let rest = rest.trim();
@@ -61,11 +242,11 @@ impl App {
             "brash-diff" => self.last_block().ok_or_else(|| "there is no command to compare".to_string()).and_then(|i| self.diff_block(i)),
             "brash-share" => match (rest, self.last_block()) {
                 (_, None) => Err("there is no command to share".to_string()),
-                ("" | "svg", Some(i)) => self.picture_of_block(i).map(|p| vec![format!("written: {p}")]),
+                ("" | "svg", Some(i)) => self.picture_of_block(i).map(|(p, hidden)| vec![format!("written: {p}{}", hidden_note(hidden))]),
                 ("md" | "markdown", Some(i)) => {
-                    let text = self.markdown_of_block(i).unwrap_or_default();
+                    let (text, hidden) = self.markdown_of_block(i).unwrap_or_default();
                     self.clipboard = Some(("Markdown", text));
-                    Ok(vec!["copied as Markdown".to_string()])
+                    Ok(vec![format!("copied as Markdown{}", hidden_note(hidden))])
                 }
                 _ => Err("brash-share [svg|md]".to_string()),
             },
@@ -89,6 +270,30 @@ impl App {
                     Err(e) => Err(e),
                 }
             }
+            "brash-json" => {
+                let found = match rest {
+                    "" => self.last_block().ok_or_else(|| "there is no command to look at".to_string()).and_then(|i| self.json_of_block(i)),
+                    file => std::fs::read_to_string(std::path::Path::new(&self.cwd).join(file))
+                        .map_err(|e| format!("cannot read {file}: {e}"))
+                        .and_then(|text| crate::json::parse(&text).map(crate::json::View::new).ok_or_else(|| format!("there is no JSON in {file}"))),
+                };
+                match found {
+                    Ok(view) => {
+                        self.json = Some(view);
+                        return true;
+                    }
+                    Err(e) => Err(e),
+                }
+            }
+            "brash-pin" if rest.is_empty() => match self.last_block().ok_or_else(|| "there is no command to pin".to_string()).and_then(|i| self.pin_block(i)) {
+                Ok(_) => return true,
+                Err(e) => Err(e),
+            },
+            "brash-unpin" if rest.is_empty() => {
+                self.repaint |= self.pin.take().is_some();
+                return true;
+            }
+            "brash-save" => self.save_session(rest),
             // (yours, if you have one, wins)
             "recipe" if !crate::executor::is_alias("recipe") && !crate::session::has_name("recipe") && !crate::completion::on_path("recipe") => match self.recipe(rest) {
                 Ok(Some(lines)) => Ok(lines),
@@ -201,6 +406,11 @@ impl App {
     pub(crate) fn insert_thing(&mut self, thing: &str) {
         let special = |c: char| c.is_whitespace() || "\"'$&;|<>()`*?[]{}!#\\".contains(c);
         let thing = if thing.contains(special) { crate::completion::escape_path(thing) } else { thing.to_string() };
+        self.insert_word(thing);
+    }
+
+    /// Put `thing`, already written for the shell, where the cursor is.
+    pub(crate) fn insert_word(&mut self, thing: String) {
         let at = self.input_cursor.min(self.input_chars.len());
         let apart = at > 0 && !matches!(self.input_chars[at - 1], ' ' | '\n' | '=' | '/' | '"' | '\'' | ':');
         let text: Vec<char> = if apart { format!(" {thing}") } else { thing }.chars().collect();

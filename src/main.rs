@@ -15,6 +15,11 @@ mod fx;
 mod gallery;
 mod diff;
 mod editor;
+mod errors;
+mod json;
+mod repeats;
+mod save;
+mod secrets;
 mod highlight;
 mod jump;
 mod palette;
@@ -369,6 +374,8 @@ fn view_signature(app: &App) -> u64 {
     app.toast_text().hash(&mut h);
     app.block_hint().hash(&mut h);
     app.watch_hint().hash(&mut h);
+    app.eta_text().hash(&mut h);
+    app.pin.as_ref().map(|p| (&p.command, p.lines.iter().map(ratatui::text::Line::to_string).collect::<Vec<_>>())).hash(&mut h);
     crate::upgrade::notice().hash(&mut h);
     crate::upgrade::available().hash(&mut h);
     app.term_cols.hash(&mut h);
@@ -620,6 +627,13 @@ fn edit(terminal: &mut Term, app: &mut App, fill_row: &mut Option<u16>, what: ed
     let (text, kind) = match &what {
         editor::Edit::Line => (app.input_chars.iter().collect::<String>(), "sh"),
         editor::Edit::Text(text) => (text.clone(), "txt"),
+        editor::Edit::File(command, said) => {
+            let cwd = app.cwd.clone();
+            let code = in_the_terminal(terminal, app, fill_row, command, &cwd)?;
+            app.show_toast(if code == 0 { said.clone() } else { "the editor failed".to_string() });
+            app.painted = None;
+            return Ok(());
+        }
     };
     let path = match editor::scratch(&text, kind) {
         Ok(path) => path,
@@ -646,14 +660,13 @@ fn edit(terminal: &mut Term, app: &mut App, fill_row: &mut Option<u16>, what: ed
     Ok(())
 }
 
-/// The table on a screen of its own; a cell taken goes on the line.
-fn show_tour(terminal: &mut Term, app: &mut App) -> io::Result<()> {
+/// Give the whole screen to a view of brash's own (the tour, a table, JSON), and come back.
+fn on_own_screen<T>(terminal: &mut Term, app: &mut App, view: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
     let top = terminal.get_frame().area().y;
     snap_to_live(terminal, app)?;
     close_panel(terminal, app)?;
     mouse_reporting(false);
-    let (logo, _) = banner::startup_lines(&app.config, &app.cwd, None);
-    let taken = tour::Tour::new(logo).show();
+    let taken = view();
     if app.config.fixed_bar {
         mouse_reporting(true);
     }
@@ -661,27 +674,38 @@ fn show_tour(terminal: &mut Term, app: &mut App) -> io::Result<()> {
     execute!(io::stdout(), cursor::MoveTo(0, top), crossterm::terminal::Clear(crossterm::terminal::ClearType::FromCursorDown))?;
     *terminal = make_terminal()?;
     app.painted = None;
-    if let Some(example) = taken? {
+    taken
+}
+
+fn show_tour(terminal: &mut Term, app: &mut App) -> io::Result<()> {
+    let (logo, _) = banner::startup_lines(&app.config, &app.cwd, None);
+    if let Some(example) = on_own_screen(terminal, app, || tour::Tour::new(logo).show())? {
         app.take_command(example);
     }
     Ok(())
 }
 
+/// The table on a screen of its own; a cell taken goes on the line.
 fn show_table(terminal: &mut Term, app: &mut App, found: table::Table) -> io::Result<()> {
-    let top = terminal.get_frame().area().y;
-    snap_to_live(terminal, app)?;
-    close_panel(terminal, app)?;
-    mouse_reporting(false);
-    let taken = table::View::new(found).show();
-    if app.config.fixed_bar {
-        mouse_reporting(true);
-    }
-    // the main screen is as it was: only the bar is drawn again
-    execute!(io::stdout(), cursor::MoveTo(0, top), crossterm::terminal::Clear(crossterm::terminal::ClearType::FromCursorDown))?;
-    *terminal = make_terminal()?;
-    app.painted = None;
-    if let Some(cell) = taken?.filter(|c| !c.is_empty()) {
+    if let Some(cell) = on_own_screen(terminal, app, || table::View::new(found).show())?.filter(|c| !c.is_empty()) {
         app.insert_thing(&cell);
+    }
+    Ok(())
+}
+
+/// The JSON tree on a screen of its own; a path goes on the line, or something is copied.
+fn show_json(terminal: &mut Term, app: &mut App, view: json::View) -> io::Result<()> {
+    match on_own_screen(terminal, app, || view.show())? {
+        // (as `jq` takes it: whole, in quotes if the shell would read something in it)
+        Some(json::Taken::Line(path)) => {
+            let plain = path.chars().all(|c| c.is_ascii_alphanumeric() || "._".contains(c));
+            app.insert_word(if plain { path } else { executor::shell_quote(&path) });
+        }
+        Some(json::Taken::Copy(what, text)) => {
+            let done = copied(app, what);
+            copy_text(app, text, &done);
+        }
+        None => {}
     }
     Ok(())
 }
@@ -813,17 +837,44 @@ fn block_key(terminal: &mut Term, app: &mut App, k: crossterm::event::KeyEvent, 
             Err(e) => app.show_toast(e),
         },
         KeyCode::Char('m') if !ctrl => {
-            if let Some(text) = app.markdown_of_block(i) {
-                let done = copied(app, "the block as Markdown");
+            if let Some((text, hidden)) = app.markdown_of_block(i) {
+                let done = format!("{}{}", copied(app, "the block as Markdown"), actions::hidden_note(hidden));
                 copy_text(app, text, &done);
             }
         }
+        KeyCode::Char('j') if !ctrl => match app.json_of_block(i) {
+            Ok(view) => {
+                snap_to_live(terminal, app)?;
+                app.json = Some(view);
+                return Ok(true);
+            }
+            Err(e) => app.show_toast(e),
+        },
+        KeyCode::Char('p') if !ctrl => {
+            snap_to_live(terminal, app)?;
+            match app.pin_block(i) {
+                Ok(true) => app.show_toast("pinned · brash-unpin lets it go"),
+                Ok(false) => app.show_toast("no longer pinned"),
+                Err(e) => app.show_toast(e),
+            }
+            return Ok(true);
+        }
+        KeyCode::Char('x') if !ctrl => {
+            let marked = app.blocks.toggle_mark(i);
+            app.show_toast(if marked { "marked: brash-save FILE.sh, .md or .cast" } else { "no longer marked" });
+        }
+        KeyCode::Char('|') if !ctrl => {
+            snap_to_live(terminal, app)?;
+            app.take_command("| ");
+            app.pipe_from = Some(i);
+            return Ok(true);
+        }
         KeyCode::Char('s') if !ctrl => match app.picture_of_block(i) {
-            Ok(path) => {
+            Ok((path, hidden)) => {
                 // copied here, to say both things at once
                 let name = std::path::Path::new(&path).file_name().map_or(path.clone(), |n| n.to_string_lossy().into_owned());
                 if let Some((_, picture)) = app.clipboard.take() {
-                    let done = format!("{} · written: {name}", copied(app, "the SVG"));
+                    let done = format!("{} · written: {name}{}", copied(app, "the SVG"), actions::hidden_note(hidden));
                     copy_text(app, picture, &done);
                 }
             }
@@ -1538,6 +1589,10 @@ fn leave(terminal: &mut Term, app: &mut App, fill_row: &mut Option<u16>) -> io::
     app.exiting = true;
     snap_to_live(terminal, app)?;
     flush_scrollback(terminal, app, fill_row)?;
+    // what is left on the screen is the output and the bar
+    if app.pin.take().is_some() {
+        repaint(terminal, app, fill_row)?;
+    }
     terminal.draw(|f| ui::render(f, app))?;
     let area = terminal.get_frame().area();
     // the last row of the live area is an empty one when there is a bottom margin; without it the
@@ -1595,6 +1650,10 @@ fn run_loop(
             show_table(terminal, app, found)?;
             last_sig = None;
         }
+        if let Some(view) = app.json.take() {
+            show_json(terminal, app, view)?;
+            last_sig = None;
+        }
         // Handle pending passthrough before drawing
         if let Some(p) = app.pending_passthrough.take() {
             title.show(Some(&p.exec));
@@ -1631,9 +1690,11 @@ fn run_loop(
             // the floating panel first: what scrolls or moves below must not take it along
             sync_panel(terminal, app)?;
 
-            // another bar (Shift+Tab): the screen is painted again from what brash remembers;
-            // moving the text up and down would leave empty rows in the terminal's scrollback
-            if app.config.bar_name() != shown_bar {
+            // another bar (Shift+Tab), or something pinned above it: the screen is painted again
+            // from what brash remembers; moving the text up and down would leave empty rows in
+            // the terminal's scrollback
+            app.refresh_pin();
+            if std::mem::take(&mut app.repaint) || app.config.bar_name() != shown_bar {
                 shown_bar = app.config.bar_name().to_string();
                 snap_to_live(terminal, app)?;
                 flush_scrollback(terminal, app, &mut fill_row)?;

@@ -231,6 +231,21 @@ pub struct App {
     pub tour: bool,
     /// text to put in the clipboard, and what to call it (the main loop does it)
     pub clipboard: Option<(&'static str, String)>,
+    /// JSON to show (the main loop does it)
+    pub json: Option<crate::json::View>,
+    /// what a command printed, kept in sight above the bar
+    pub pin: Option<crate::actions::Pin>,
+    /// the screen has to be painted again (the live area changed)
+    pub repaint: bool,
+    /// the block `| command` was asked to work on, and the file its output was written to
+    pub(crate) pipe_from: Option<usize>,
+    pub(crate) pipe_file: Option<std::path::PathBuf>,
+    /// how long the running command usually takes, in milliseconds
+    usual: Option<u64>,
+    /// where `Alt+E` is: the block it goes through, and the place in it
+    pub(crate) error_at: Option<(String, usize)>,
+    /// the recipes already proposed
+    pub(crate) offered: std::collections::HashSet<String>,
 
     // Passthrough pending (checked in main loop after draw)
     pub pending_passthrough: Option<PendingPassthrough>,
@@ -481,6 +496,14 @@ impl App {
             table: None,
             tour: false,
             clipboard: None,
+            json: None,
+            pin: None,
+            repaint: false,
+            pipe_from: None,
+            pipe_file: None,
+            usual: None,
+            error_at: None,
+            offered: Default::default(),
             running_command: String::new(),
             running_cwd: String::new(),
             running_branch: None,
@@ -596,6 +619,12 @@ impl App {
         self.is_running() && self.running_start.elapsed() < std::time::Duration::from_millis(200)
     }
 
+    /// What the bar says of how long the running command has left, going by other times.
+    pub fn eta_text(&self) -> Option<String> {
+        let usual = self.usual.filter(|_| self.is_running())?;
+        Some(crate::progress::estimate(usual, self.running_start.elapsed().as_millis() as u64))
+    }
+
     pub fn spinner_char(&self) -> &str {
         SPINNER_FRAMES[self.spinner_frame % SPINNER_FRAMES.len()]
     }
@@ -686,6 +715,7 @@ impl App {
         let (start, len) = (self.next_line(), lines.len());
         self.blocks.begin(start, header, &block.command);
         self.blocks.finish(start + len - tail, start + len, block.exit_code == 0);
+        self.blocks.took(block.duration_ms);
         self.scrollback.extend(lines);
     }
 
@@ -948,9 +978,13 @@ impl App {
         };
         let line = result_lines(&self.config.command_result, &ctx);
         self.suggest(ended.code, self.running_body);
+        self.offer_recipe(ended.code);
         self.note_run(ended.code, ended.ms);
         let tail = self.next_line();
         self.blocks.finish(tail, tail + line.len(), exit_code == 0);
+        self.blocks.took(ended.ms);
+        self.usual = None;
+        self.pin_is_stale(&self.running_command.clone());
         self.scrollback.extend(line);
         self.last = Some(ended);
         self.running_command.clear();
@@ -1187,6 +1221,16 @@ impl App {
             return;
         }
 
+        // `| command` works on what was printed before
+        let piped = match self.pipe_command(&trimmed) {
+            Some(Ok(exec)) => Some(exec),
+            Some(Err(error)) => {
+                self.say(&trimmed, vec![error], 1);
+                return;
+            }
+            None => None,
+        };
+
         // `z words` is a `cd` to a directory you use
         let several = trimmed.contains('\n');
         let line = match self.jump(&trimmed).filter(|_| !several) {
@@ -1205,7 +1249,7 @@ impl App {
                 });
                 return;
             }
-            None => trimmed.clone(),
+            None => piped.unwrap_or_else(|| trimmed.clone()),
         };
 
         // what the shell is to run: the line, or what follows `cd dir &&`
@@ -1389,6 +1433,12 @@ impl App {
         self.scrollback.extend(head);
         self.running_body = self.next_line();
         self.running_start = Instant::now();
+        self.usual = if self.config.progress {
+            let runs: Vec<_> = self.history_store().meta().load().iter().filter_map(|l| crate::recall::Run::parse(l)).collect();
+            crate::recall::usual(&runs, &self.running_command, &self.cwd)
+        } else {
+            None
+        };
     }
 
     // ── the shell that stays (`persistent_shell`) ───────────────────────────
@@ -1434,6 +1484,9 @@ impl App {
     /// Leave (its files are removed, and its jobs get the hang up of the closed terminal).
     pub fn end_session(&mut self) {
         self.session = None;
+        if let Some(file) = self.pipe_file.take() {
+            let _ = std::fs::remove_file(file);
+        }
     }
 
     /// False if the shell could not take the command (it is then run on its own).

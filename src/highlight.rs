@@ -24,7 +24,7 @@ const SHELL_WORDS: &[&str] = &[
     "fi", "for", "function", "getopts", "hash", "help", "history", "if", "in", "jobs", "kill", "let", "local", "logout", "popd", "printf",
     "pushd", "pwd", "read", "readonly", "return", "select", "set", "shift", "shopt", "source", "suspend", "test", "then", "time", "times",
     "trap", "true", "type", "typeset", "ulimit", "umask", "unalias", "unset", "until", "wait", "while", "quit", "clear", "z",
-    "brash-version", "brash-update", "brash-themes", "brash-diff", "brash-share", "brash-watch", "brash-table", "brash-tour", "recipe",
+    "brash-version", "brash-update", "brash-themes", "brash-diff", "brash-share", "brash-watch", "brash-table", "brash-tour", "brash-json", "brash-pin", "brash-unpin", "brash-save", "recipe",
 ];
 
 /// After these, another command comes.

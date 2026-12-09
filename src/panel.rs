@@ -231,6 +231,8 @@ const BLOCK_KEYS: &[(&str, &str)] = &[
     ("c", "copy output"), ("y", "copy command"), ("m", "copy Markdown"),
     ("e", "open in editor"), ("t", "see as table"), ("d", "compare"),
     ("s", "save as SVG"), ("w", "watch files"), ("/", "search"),
+    ("j", "see as JSON"), ("p", "pin it"), ("x", "mark to save"),
+    ("|", "use the output"),
 ];
 /// A key and what it does.
 const CELL: usize = 22;
@@ -274,7 +276,7 @@ pub fn block_help(app: &App, buf: &mut Buffer) {
         .collect();
     let mark = if block.ok { Span::styled("✓", Style::default().fg(theme.success)) } else { Span::styled("✗", Style::default().fg(theme.error)) };
     let command = cut(&crate::multiline::one_line(&block.command), inner.saturating_sub(24));
-    let title = Line::from(vec![Span::styled(format!(" block {}/{} ", i + 1, app.blocks.len()), Style::default().add_modifier(Modifier::BOLD)), mark, Span::raw(format!(" {command} "))]);
+    let title = Line::from(vec![Span::styled(format!(" block {}/{} ", i + 1, app.blocks.len()), Style::default().add_modifier(Modifier::BOLD)), mark, Span::raw(format!(" {command} ")), Span::styled(if block.marked { "● marked " } else { "" }, key)]);
     Clear.render(area, buf);
     let frame = Block::default()
         .borders(Borders::ALL)

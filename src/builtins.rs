@@ -9,7 +9,7 @@ pub struct Then {
 }
 
 /// The names of the commands brash runs itself: they are completed and suggested like any other.
-pub const NAMES: &[&str] = &["cd", "pushd", "popd", "clear", "exit", "quit", "export", "unset", "brash-version", "brash-update", "brash-themes", "brash-diff", "brash-share", "brash-watch", "brash-table", "brash-tour", "recipe"];
+pub const NAMES: &[&str] = &["cd", "pushd", "popd", "clear", "exit", "quit", "export", "unset", "brash-version", "brash-update", "brash-themes", "brash-diff", "brash-share", "brash-watch", "brash-table", "brash-tour", "brash-json", "brash-pin", "brash-unpin", "brash-save", "recipe"];
 
 pub enum BuiltinResult {
     /// `output`: lines to show when nothing follows (`pushd` and `popd` print the stack)

@@ -545,7 +545,29 @@ pub fn view_height(app: &App, cols: u16, rows: u16) -> u16 {
     let max = rows.saturating_sub(1).max(VIEW_H);
     let (top, bottom) = app.config.mode.lines();
     let extra = app.has_above_row() as u16 + app.has_under_row() as u16 + top as u16 + bottom as u16;
-    (bar_rows(app, cols) + CHROME + bottom_rows(app) + extra).clamp(CHROME + 1, max)
+    (bar_rows(app, cols) + CHROME + bottom_rows(app) + extra + pin_rows(app, rows)).clamp(CHROME + 1, max)
+}
+
+/// The rows of what is pinned: its command and what it printed, in a third of the screen at most.
+fn pin_rows(app: &App, rows: u16) -> u16 {
+    app.pin.as_ref().map_or(0, |p| (p.lines.len() + 1).min((rows as usize / 3).max(3)) as u16)
+}
+
+fn draw_pin(frame: &mut Frame, app: &App, area: Rect) {
+    let Some(pin) = app.pin.as_ref().filter(|_| area.height > 1) else { return };
+    let th = crate::theme::colors();
+    let name = crate::multiline::one_line(&pin.command);
+    let head = format!("── pinned: {name} ");
+    let fill = (area.width as usize).saturating_sub(Line::from(head.as_str()).width());
+    let mut lines = vec![Line::from(Span::styled(head + &"─".repeat(fill), Style::default().fg(th.accent)))];
+    let room = area.height as usize - 1;
+    if pin.lines.len() > room {
+        lines.extend(pin.lines[..room - 1].iter().cloned());
+        lines.push(Line::from(Span::styled(format!("… {} lines more", pin.lines.len() - (room - 1)), Style::default().dim())));
+    } else {
+        lines.extend(pin.lines.iter().cloned());
+    }
+    frame.render_widget(Paragraph::new(lines), area);
 }
 
 /// What clicking a piece of a prompt copies, if it is one of those that can be copied: the branch
@@ -566,9 +588,10 @@ fn copy_value(app: &App, seg: &crate::prompt::Seg) -> Option<String> {
 pub fn render(frame: &mut Frame, app: &App) {
     app.copyable.borrow_mut().clear();
     let area = frame.area();
-    // rows, top to bottom: output/prompt head, [above], the bar, [under], [margin]
+    // rows, top to bottom: [pinned], output/prompt head, [above], the bar, [under], [margin]
     let (has_above, has_under) = (app.has_above_row(), app.has_under_row());
-    let mut rows = vec![Constraint::Length(1)];
+    let pinned = pin_rows(app, app.term_rows).min(area.height.saturating_sub(2));
+    let mut rows = vec![Constraint::Length(pinned), Constraint::Length(1)];
     if has_above {
         rows.push(Constraint::Length(1));
     }
@@ -587,6 +610,7 @@ pub fn render(frame: &mut Frame, app: &App) {
         i += 1;
         r[i - 1]
     };
+    draw_pin(frame, app, next());
     let top = next();
     let above = has_above.then(&mut next);
     let bar = next();
@@ -787,6 +811,9 @@ fn render_bar_body(frame: &mut Frame, app: &App, area: Rect) {
         spans.push(Span::styled(crate::multiline::one_line(&app.running_command), Style::default().dim()));
         if let Some(p) = app.progress {
             spans.push(Span::styled(format!(" {p}%"), Style::default().fg(th.success)));
+        }
+        if let Some(eta) = app.eta_text() {
+            spans.push(Span::styled(format!("  {eta}"), Style::default().fg(th.warn)));
         }
         frame.render_widget(
             Paragraph::new(Line::from(spans)).block(border),

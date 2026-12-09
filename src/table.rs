@@ -171,12 +171,14 @@ pub struct View {
     filter: String,
     /// writing the filter
     filtering: bool,
+    /// `g`: the chosen column as bars
+    chart: bool,
 }
 
 impl View {
     pub fn new(table: Table) -> View {
         let shown = (0..table.rows.len()).collect();
-        View { table, shown, row: 0, col: 0, sorted: None, filter: String::new(), filtering: false }
+        View { table, shown, row: 0, col: 0, sorted: None, filter: String::new(), filtering: false, chart: false }
     }
 
     /// Choose the rows (those that have every word of the filter) and put them in order.
@@ -247,6 +249,8 @@ impl View {
                 self.row = 0;
             }
             KeyCode::Char('/') => self.filtering = true,
+            KeyCode::Char('g') => self.chart = !self.chart && self.numeric(self.col),
+            KeyCode::Esc | KeyCode::Char('q') if self.chart => self.chart = false,
             KeyCode::Enter => return Some(self.cell().map(String::from)),
             KeyCode::Esc if !self.filter.is_empty() => {
                 self.filter.clear();
@@ -258,7 +262,53 @@ impl View {
         None
     }
 
+    /// Is it a column of numbers (some may be missing)?
+    fn numeric(&self, col: usize) -> bool {
+        let cells = || self.table.rows.iter().map(|r| r[col].as_str()).filter(|s| !s.is_empty() && *s != "-");
+        cells().next().is_some() && cells().all(|s| number(s).is_some())
+    }
+
+    /// The chosen column as bars, each named by the first column that is not of numbers.
+    fn bars(&self, width: u16, height: u16) -> Vec<Line<'static>> {
+        let measure = |s: &str| Span::raw(s).width();
+        let columns = self.table.headers.len();
+        let by = (0..columns).find(|&c| c != self.col && !self.numeric(c)).unwrap_or(usize::from(self.col == 0).min(columns - 1));
+        let value = |r: usize| number(&self.table.rows[r][self.col]).unwrap_or(0.0);
+        let biggest = self.shown.iter().map(|&r| value(r).abs()).fold(0.0, f64::max);
+        let names = self.shown.iter().map(|&r| measure(&self.table.rows[r][by])).max().unwrap_or(0).min((width as usize / 3).max(8));
+        let values = self.shown.iter().map(|&r| measure(&self.table.rows[r][self.col])).max().unwrap_or(0).min(20);
+        let room = (width as usize).saturating_sub(names + values + 4).max(1);
+        let accent = Style::default().fg(crate::theme::colors().accent);
+        let fit = |s: &str, w: usize| {
+            let mut out: String = s.chars().take(w).collect();
+            while measure(&out) > w {
+                out.pop();
+            }
+            let fill = w - measure(&out);
+            (out, " ".repeat(fill))
+        };
+        let mut out = vec![Line::from(Span::styled(format!("{} by {}", self.table.headers[self.col], self.table.headers[by]), accent.add_modifier(Modifier::BOLD)))];
+        let seen = height.saturating_sub(2) as usize;
+        let top = (self.row + 1).saturating_sub(seen);
+        for (i, &r) in self.shown.iter().enumerate().skip(top).take(seen) {
+            // in eighths of a column
+            let eighths = if biggest > 0.0 { (value(r).abs() / biggest * (room * 8) as f64).round() as usize } else { 0 };
+            let mut bar = "█".repeat(eighths / 8);
+            if eighths % 8 > 0 {
+                bar.push(['▏', '▎', '▍', '▌', '▋', '▊', '▉'][eighths % 8 - 1]);
+            }
+            let (name, pad) = fit(&self.table.rows[r][by], names);
+            let (said, space) = fit(&self.table.rows[r][self.col], values);
+            let style = if i == self.row { Style::default().add_modifier(Modifier::BOLD | Modifier::REVERSED) } else { Style::default() };
+            out.push(Line::from(vec![Span::styled(name + &pad, style), Span::raw(format!("  {space}{said}  ")), Span::styled(bar, accent)]));
+        }
+        out
+    }
+
     fn lines(&self, width: u16, height: u16) -> Vec<Line<'static>> {
+        if self.chart {
+            return self.bars(width, height);
+        }
         let measure = |s: &str| Span::raw(s).width();
         let widths: Vec<usize> = (0..self.table.headers.len())
             .map(|c| {
@@ -315,7 +365,10 @@ impl View {
         }
         let at = if self.shown.is_empty() { 0 } else { self.row + 1 };
         let filtered = if self.filter.is_empty() { String::new() } else { format!(" · filter: {}", self.filter) };
-        format!("{at}/{}{filtered} · arrows move · s sort · / filter · ⏎ take the cell · q leave", self.shown.len())
+        if self.chart {
+            return format!("{at}/{}{filtered} · ↑↓ move · s sort · / filter · g back to the table", self.shown.len());
+        }
+        format!("{at}/{}{filtered} · arrows move · s sort · / filter · g chart · ⏎ take the cell · q leave", self.shown.len())
     }
 
     /// Show it on the alternate screen until it is left; the cell that was taken.
@@ -397,5 +450,20 @@ mod tests {
         assert_eq!(v.key(KeyCode::Enter, false, 1), Some(Some("1.5G".to_string())));
         assert_eq!(number("12%"), Some(12.0));
         assert_eq!(number("web-1"), None);
+    }
+
+    #[test]
+    fn a_column_of_numbers_as_bars() {
+        let mut v = View::new(parse("name,size\nb,2G\na,1G\n").unwrap());
+        v.key(KeyCode::Char('g'), false, 1);
+        assert!(!v.chart, "names are not numbers");
+        v.col = 1;
+        v.key(KeyCode::Char('g'), false, 1);
+        let text: Vec<String> = v.lines(30, 10).iter().map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect()).collect();
+        assert_eq!(text[0], "size by name");
+        let blocks = |s: &str| s.chars().filter(|&c| c == '█').count();
+        assert_eq!(blocks(&text[1]), 2 * blocks(&text[2]) + usize::from(blocks(&text[1]) % 2 == 1), "{text:?}");
+        assert_eq!(v.key(KeyCode::Char('q'), false, 1), None);
+        assert!(!v.chart);
     }
 }

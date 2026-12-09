@@ -21,6 +21,25 @@ pub fn percent(text: &str) -> Option<u8> {
     (total > 0 && done <= total).then(|| (done * 100 / total) as u8)
 }
 
+/// `45s`, `1m20s`, `2h5m`.
+pub fn time(ms: u64) -> String {
+    let s = (ms + 500) / 1000;
+    match s {
+        0..=59 => format!("{s}s"),
+        60..=3599 => format!("{}m{}s", s / 60, s % 60),
+        _ => format!("{}h{}m", s / 3600, s % 3600 / 60),
+    }
+}
+
+/// What the bar says of a command that usually takes `usual`, `elapsed` after it started.
+pub fn estimate(usual: u64, elapsed: u64) -> String {
+    if elapsed < usual {
+        format!("usually {} · {} left", time(usual), time((usual - elapsed).max(1000)))
+    } else {
+        format!("usually {} · taking longer", time(usual))
+    }
+}
+
 /// Does the terminal show progress on its tab or its icon (`OSC 9;4`)? Only those known to:
 /// others may take the sequence for a notification.
 pub fn terminal_shows_it(env: &dyn Fn(&str) -> Option<String>) -> bool {

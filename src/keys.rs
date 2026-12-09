@@ -5,7 +5,7 @@
 //! Yanking  : Ctrl+Y  Alt+Y (rotate)  Alt+. (last argument)
 //! Editing  : Ctrl+T Alt+T (transpose)  Alt+U/L/C (case)  Ctrl+D  Ctrl+H  Ctrl+_ (undo)
 //! History  : Up/Down Ctrl+P/N  Alt+< Alt+>  Ctrl+R (panel, see `recall`) / Ctrl+S (incremental search)
-//! Output   : Alt+/ (search it, see `find`)
+//! Output   : Alt+/ (search it, see `find`)  Alt+O (take from it)  Alt+E (the next `file:line`)
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -166,6 +166,13 @@ impl App {
         if key.code == KeyCode::Char('x') && key.modifiers == KeyModifiers::CONTROL {
             self.ed.ctrl_x = true;
             return false;
+        }
+        if let KeyCode::Char(c @ ('e' | 'E')) = key.code {
+            if key.modifiers.contains(KeyModifiers::ALT) && !key.modifiers.contains(KeyModifiers::CONTROL) {
+                self.dismiss_completions();
+                self.jump_to_place(c == 'E');
+                return false;
+            }
         }
         if key.code == KeyCode::Char('o') && key.modifiers == KeyModifiers::ALT {
             self.open_picker();

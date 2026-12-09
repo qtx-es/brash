@@ -1557,3 +1557,102 @@ fn the_tour_is_walked_and_gives_its_example() {
     assert!(s.wait_for("401done", long), "{:?}", s.text());
     assert!(s.text().contains("git status"), "{:?}", s.text());
 }
+
+#[test]
+fn what_was_printed_is_used_again_gone_through_and_saved() {
+    let s = Session::start("reuse", "command_preview = 0\nhighlight = 0\n[system]\neditor = \"echo EDITED\"\n", &[], &[]);
+    wait_ready(&s);
+    let run = runner(&s);
+    std::fs::write(s.home.join("x.rs"), "").unwrap();
+    std::fs::write(s.home.join("list"), "apple\nbanana\nerror at x.rs:7:2 here\nand x.rs:9\n").unwrap();
+    run("cat list", "banana");
+    // `| command` reads what was printed, and another one reads the same
+    run("| grep -c an", "2");
+    run("| tr a-z A-Z", "BANANA");
+    // Alt+E goes through the places, one after another
+    std::thread::sleep(Duration::from_millis(700));
+    run("cat list", "banana");
+    std::thread::sleep(Duration::from_millis(700));
+    s.clear();
+    s.send(b"\x1be");
+    assert!(s.wait_for("EDITED +7", Duration::from_secs(10)), "{:?}", s.text());
+    std::thread::sleep(Duration::from_millis(700));
+    s.clear();
+    s.send(b"\x1be");
+    assert!(s.wait_for("EDITED +9", Duration::from_secs(10)), "{:?}", s.text());
+    std::thread::sleep(Duration::from_millis(700));
+    // a secret is not written in what is saved
+    run("echo API_TOKEN=hunter2hunter", "hunter2");
+    run("brash-save out.sh", "hidden");
+    let script = std::fs::read_to_string(s.home.join("out.sh")).unwrap();
+    assert!(script.starts_with("#!") && script.contains("cat list\n") && script.contains("API_TOKEN=••••"), "{script}");
+    assert!(!script.contains("hunter2"), "{script}");
+    run("brash-save out.cast", "written:");
+    let cast = std::fs::read_to_string(s.home.join("out.cast")).unwrap();
+    assert!(cast.starts_with("{\"version\": 2") && cast.contains("banana") && !cast.contains("hunter2"), "{cast}");
+    // it does not write over what is there
+    run("brash-save out.sh", "cannot write");
+}
+
+#[test]
+fn json_and_a_chart_have_screens_of_their_own_and_a_block_stays_pinned() {
+    let s = Session::start("views", "command_preview = 0\nhighlight = 0\n", &[], &[]);
+    wait_ready(&s);
+    let run = runner(&s);
+    std::fs::write(s.home.join("d.json"), "{\"servers\": [{\"name\": \"web-one\"}]}\n").unwrap();
+    std::fs::write(s.home.join("t.csv"), "name,load\nweb,4\ndb,8\n").unwrap();
+    run("cat d.json", "servers");
+    std::thread::sleep(Duration::from_millis(700));
+    s.clear();
+    s.send(b"brash-json\r");
+    assert!(s.wait_for("servers", Duration::from_secs(10)) && s.wait_for("\x1b[?1049h", Duration::from_secs(10)), "{:?}", s.text());
+    // search, and the path goes to the line
+    s.send(b"/web-one\r");
+    std::thread::sleep(Duration::from_millis(400));
+    s.send(b"\r");
+    std::thread::sleep(Duration::from_millis(700));
+    s.clear();
+    s.send(b"\x01printf 'P=%s\\n' \r");
+    assert!(s.wait_for("P=.servers[0].name", Duration::from_secs(10)), "{:?}", s.text());
+    std::thread::sleep(Duration::from_millis(700));
+    s.clear();
+    s.send(b"brash-table t.csv\r");
+    assert!(s.wait_for("load", Duration::from_secs(10)), "{:?}", s.text());
+    s.send(b"\x1b[Cg");
+    assert!(s.wait_for("load by name", Duration::from_secs(10)) && s.wait_for("████", Duration::from_secs(10)), "{:?}", s.text());
+    s.send(b"qq");
+    std::thread::sleep(Duration::from_millis(700));
+    run("cat t.csv", "db,8");
+    std::thread::sleep(Duration::from_millis(700));
+    s.clear();
+    s.send(b"brash-pin\r");
+    assert!(s.wait_for("pinned:", Duration::from_secs(10)), "{:?}", s.text());
+    // it stays while other things run, and follows its command
+    run("echo other$((1+1))", "other2");
+    std::fs::write(s.home.join("t.csv"), "name,load\nweb,4\ndb,8\nnew-one,9\n").unwrap();
+    run("cat t.csv", "new-one");
+    std::thread::sleep(Duration::from_millis(700));
+    s.send(b"brash-unpin\r");
+    std::thread::sleep(Duration::from_millis(900));
+    run("echo last$((2+2))", "last4");
+    assert!(!s.text().contains("pinned:"), "{:?}", s.text());
+}
+
+#[test]
+fn how_long_it_takes_and_what_is_often_changed() {
+    let s = Session::start("habits", "command_preview = 0\nhighlight = 0\n", &[], &[]);
+    // two runs of six seconds, as the history keeps them
+    let at = |ms| format!("1\t0\t{ms}\t\t{}\tsleep 3\n", s.home.display());
+    std::fs::write(s.home.join(".brash_history.meta"), at(6000) + &at(6000)).unwrap();
+    wait_ready(&s);
+    let run = runner(&s);
+    s.send(b"sleep 3\r");
+    assert!(s.wait_for("usually", Duration::from_secs(10)), "{:?}", s.text());
+    std::thread::sleep(Duration::from_secs(4));
+    run("echo the value is aaaa", "aaaa");
+    run("echo the value is bbbb", "bbbb");
+    run("echo the value is cccc", "keeps it as a recipe");
+    std::thread::sleep(Duration::from_millis(500));
+    s.send(b"\x1b[C");
+    run("", "kept:");
+}

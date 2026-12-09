@@ -44,6 +44,21 @@ impl Run {
     }
 }
 
+/// The shortest a command usually takes for it to be worth saying.
+const WORTH_SAYING: u64 = 5000;
+
+/// How long `command` usually takes, in milliseconds: the middle of the last times it worked,
+/// here if it did here. Not for what is quick, or ran only once.
+pub fn usual(runs: &[Run], command: &str, cwd: &str) -> Option<u64> {
+    let worked = |anywhere: bool| -> Vec<u64> { runs.iter().rev().filter(|r| r.code == 0 && r.command == command && (anywhere || r.cwd == cwd)).take(7).map(|r| r.ms).collect() };
+    let mut times = worked(false);
+    if times.len() < 2 {
+        times = worked(true);
+    }
+    times.sort_unstable();
+    times.get(times.len() / 2).copied().filter(|&ms| times.len() >= 2 && ms >= WORTH_SAYING)
+}
+
 /// Which runs the panel looks at.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Scope {
@@ -206,6 +221,16 @@ impl Panel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn how_long_it_usually_takes() {
+        let run = |ms, code, cwd: &str| Run { at: 0, code, ms, branch: String::new(), cwd: cwd.into(), command: "make".into() };
+        let runs = [run(9000, 0, "/a"), run(11_000, 0, "/a"), run(30_000, 0, "/a"), run(1, 1, "/a"), run(600_000, 0, "/b")];
+        assert_eq!(usual(&runs, "make", "/a"), Some(11_000));
+        assert_eq!(usual(&runs, "make", "/b"), Some(30_000));
+        assert_eq!(usual(&runs[..1], "make", "/a"), None);
+        assert_eq!(usual(&runs, "ls", "/a"), None);
+    }
 
     fn run(command: &str, cwd: &str, code: i32) -> Run {
         Run { at: 100, code, ms: 5, branch: "main".into(), cwd: cwd.into(), command: command.into() }

@@ -592,6 +592,11 @@ runs it once they are all filled. `recipe` lists them and `recipe rm dsh` forget
 `~/.config/brash/recipes`, one `name = command` per line. Only `{{plain names}}` are holes, so the
 `{{.Name}}` of docker stays as it is.
 
+When you run a long command several times changing one word of it (`docker exec -it web bash`, then
+`db`, then `api`), brash offers to keep it: the line shows `recipe add ...` faintly and `→` takes
+it, to change the name if you like. `suggest = 0` in `[style]` turns it off, with the other
+suggestions.
+
 ### The history panel
 
 `Ctrl+R` opens a panel over the output with the commands of your history, each once, the last used
@@ -632,6 +637,10 @@ its left (green if the command worked, red if it failed), and then:
 | `s` | save the block as a picture, [SVG](#compare-share-and-watch) |
 | `d` | [compare](#compare-share-and-watch) with the run before of the same command |
 | `w` | run it again when files change |
+| `j` | see the output [as a JSON tree](#json) |
+| `\|` | [give the output to another command](#going-on-from-an-output) |
+| `p` | [pin it](#pinning-a-block) above the bar, or let it go |
+| `x` | mark it, to [save it](#saving-the-session) with others |
 | `/` | [search the output](#searching-the-output) |
 | `Enter` | put the command on the line, to edit it or run it again |
 | `Space`, `Tab` | fold the block into one line (`❯ cargo build   ▸ 214 lines folded   ✓  12s`, with the label in the theme's warning color), or unfold it |
@@ -649,9 +658,64 @@ While you are among the blocks, a box over the bar lists these keys.
 `t` on a block, or `brash-table` for the last command (`brash-table file.csv` for a file), shows it
 as a table on a screen of its own: CSV, TSV, `a | b`, or the columns of `ps`, `docker ps`, `df`,
 `ls -l`, `kubectl`... Arrows (or `h j k l`) move, `s` sorts by the column (again: the other way;
-sizes and percentages sort as numbers), `/` keeps the rows that have what you type, `Enter` puts
-the cell on your line, `q` leaves. Columns separated only by blanks are a guess: check them when
+sizes and percentages sort as numbers), `/` keeps the rows that have what you type, `g` draws the
+column you are on as bars (if it has numbers), `Enter` puts the cell on your line, `q` leaves. Columns separated only by blanks are a guess: check them when
 a value has spaces.
+
+### JSON
+
+`j` on a block, or `brash-json` for the last command (`brash-json file.json` for a file), shows the
+JSON as a tree on a screen of its own. Lines before it (the progress of `curl`) are skipped, and
+several values one per line are read as a list.
+
+| Keys | Action |
+|---|---|
+| `↑` `↓`, `PageUp` `PageDown` | move |
+| `→` `←`, `Space` | open and close |
+| `*` / `-` | open everything / close everything |
+| `/`, then `n` | search names and values, then the next one |
+| `Enter` | put the path of the field on your line, as `jq` writes it (`.items[0].name`) |
+| `p` / `y` | copy the path / the value |
+| `q`, `Esc` | leave |
+
+### Going on from an output
+
+A line that starts with `|` works on what the last command printed, **without running it again**:
+
+```
+❯ cargo build 2>&1
+❯ | grep -A3 warning
+❯ | grep -c error
+```
+
+Each of these reads the output of `cargo build`: lines that start with `|` are not read by the
+next one, so you can try one filter after another. `|` on a block uses that block instead. The
+command gets the text without colors.
+
+### Jumping between errors
+
+`Alt+E` opens in [your editor](#the-editor) the first `file:line` of what was last printed, and each
+`Alt+E` after it the next one (`Alt+Shift+E`: the one before). It knows `src/ui.rs:42:7`, the
+`File "x.py", line 3` of Python and `x.ts(3,4)`. Only files that exist count, seen from the
+directory you are in.
+
+### Pinning a block
+
+`p` on a block, or `brash-pin`, keeps what it printed just above the bar (a third of the screen at
+most) while you go on working. If you run the same command again, what is pinned is what it prints
+now. `brash-unpin`, or `p` on the same block, lets it go.
+
+### Saving the session
+
+`brash-save FILE` writes the blocks you marked with `x` (with no marks, every command that worked),
+and the name says what it is:
+
+* `.sh`: a script with the commands;
+* `.md`: each command and its output, step by step;
+* `.cast`: a recording that `asciinema play` shows, with the commands typed and their output (made
+  from what brash remembers: the timing is not the exact one).
+
+It never writes over a file that is there. Secrets are [hidden](#hidden-secrets).
 
 ### Compare, share and watch
 
@@ -662,13 +726,22 @@ Each works from the [block](#command-blocks) keys, or as a command on the last o
 * `brash-share`: a picture of the command and its output, with its colors, written as
   `brash-NUMBER.svg` in the current directory. The SVG text is copied too, to paste it where SVG
   is taken (an editor, a drawing program); `brash-share md` copies Markdown instead.
-  Nothing is sent anywhere. Look at it before you pass it on: the output may have secrets;
+  Nothing is sent anywhere;
 * `brash-watch [command]`: run it (or the last one) again every time a file under the current
   directory changes. `Esc` on the empty line stops, and so does running something else. Hidden
   files and `target`, `node_modules`, `build`, `dist` are not looked at, nor more than 5000 files;
   what changes while the command is running is not seen.
 
 They need what the command printed: full-screen programs leave nothing.
+
+#### Hidden secrets
+
+In what is made to be shared (`brash-share`, `m` and `s` on a block, `brash-save`), what looks like
+a password or a token is written as `••••`, and brash says how many it hid: values of `password=`,
+`token:`, `api_key=` and the like, `--password x`, the password of `https://user:pass@host`,
+`Bearer` headers, well known key formats (GitHub, GitLab, AWS, Google, Slack, JWT...) and private
+keys. It goes by their shape, so **look at what you pass on**. `c`, `y` and the mouse copy things as
+they are. `hide_secrets = 0` in `[system]` turns it off.
 
 ![brash-diff, brash-watch, recipes and z](docs/img/actions.gif)
 
@@ -705,6 +778,10 @@ While a command runs, a percentage it keeps rewriting (`pacman`, `yay`, `git`, `
 known to show it on their tab or icon (Windows Terminal, WezTerm, Ghostty, ConEmu; not through
 tmux) are told too. `progress = 0` in `[style]` turns it off. Full-screen programs have the whole
 screen, so there is no bar to fill.
+
+A command that has worked before and usually takes five seconds or more says how long it usually
+takes, and how much is left (`usually 2m10s · 40s left`), going by the times it ran, in this
+directory if it did. `progress = 0` turns that off too.
 
 ### The screen
 
@@ -797,6 +874,7 @@ Rules:
 |---|---|---|
 | `shell` | `$SHELL` | The shell commands run with: a path (`/bin/zsh`) or a name found in the `PATH` (`fish`). `~` is expanded. |
 | `persistent_shell` | `0` | `0` or `1`: with bash or zsh, [one shell runs every command](#the-persistent-shell-and-its-jobs): variables, functions and jobs stay. |
+| `hide_secrets` | `1` | `0` or `1`: [hide what looks like a password or a token](#hidden-secrets) in what is made to share. |
 | `editor` | `$VISUAL`, `$EDITOR`, `vi` | What [opens the line and outputs](#the-editor), and files with `Ctrl`+click. |
 | `fixed_bar` | `1` | `1`: **the bar stays still while the output scrolls.** The mouse wheel (and `Shift+PageUp` / `Shift+PageDown`) scroll the output above the bar, and the bar with the rows above and under it does not move; any key, a new command or a window resize bring the output back to its end, and output that arrives while you are looking at older lines waits (a `↓ N` mark in the corner says how far up you are). It keeps what has been printed in memory (the last 20000 lines). The price: brash takes the mouse from the terminal, so the terminal's own scrollback does not scroll and text is selected by brash itself where the terminal takes the copy (`selection`), and with `Shift` held (or `Alt` in some terminals) elsewhere. Full-screen programs (`vim`, `less`, `emacs`) get the mouse back while they run. With `0` the mouse stays with the terminal: the wheel scrolls its scrollback (the bar with it) and text is selected as usual. |
 | `auto_upgrade` | `1` | `0` or `1`: at startup, look for a newer release and install it in the background, telling how it goes at the right of the command line. `0` leaves that to you: run `brash-update`. In a brash from a package, cargo or the source it has no effect, and writing `auto_upgrade = 1` there is reported at startup ([Update](#update)). |

@@ -230,6 +230,9 @@ pub struct Config {
     pub fixed_bar: bool,
     /// `[system] persistent_shell` (default 0): one bash runs every command (see `session`).
     pub persistent_shell: bool,
+    /// `[system] hide_secrets` (default 1): what looks like a password or a token is hidden in
+    /// what is made to share.
+    pub hide_secrets: bool,
     /// `[system] select_hint` (default 1): tell, when the mouse tries to select text and brash does
     /// not, that `Shift` is needed.
     pub select_hint: bool,
@@ -315,6 +318,7 @@ impl Default for Config {
             startup_cmd: None,
             fixed_bar: true,
             persistent_shell: false,
+            hide_secrets: true,
             select_hint: true,
             auto_upgrade: true,
             auto_upgrade_line: None,
@@ -663,6 +667,10 @@ pub fn parse_full(text: &str) -> (Config, Vec<String>) {
                         cfg.shell = Some(expand_home(&value));
                     }
                 }
+                "hide_secrets" => match parse_bool_opt(&value) {
+                    Some(b) => cfg.hide_secrets = b,
+                    None => warn(format!("hide_secrets must be 0 or 1, not \"{}\"", value)),
+                },
                 "persistent_shell" => match parse_bool_opt(&value) {
                     Some(b) => cfg.persistent_shell = b,
                     None => warn(format!("persistent_shell must be 0 or 1, not \"{}\"", value)),
@@ -722,7 +730,7 @@ pub fn parse_full(text: &str) -> (Config, Vec<String>) {
                 "banner" | "show_banner" | "mode" | "cycle" | "shift_tab_mode" | "command_preview" | "history_panel" | "highlight" | "suggest" | "progress" | "completion_accept" | "completion_anywhere" | "completion_from" | "tmux_title" | "tmux_mark" | "theme" | "logo_fx" | "logo_fx_ms" | "bottom_margin" | "command_history" => {
                     warn(format!("\"{}\" belongs in [style], not in [system]", key))
                 }
-                _ => warn(format!("unknown key \"{}\" in [system] (the keys are shell, fixed_bar, select_hint, auto_upgrade, update_notice, selection, scrollback_lines, history_file, history_size, persistent_shell, editor and cmd)", key)),
+                _ => warn(format!("unknown key \"{}\" in [system] (the keys are shell, fixed_bar, select_hint, auto_upgrade, update_notice, selection, scrollback_lines, history_file, history_size, persistent_shell, hide_secrets, editor and cmd)", key)),
             }
             continue;
         }

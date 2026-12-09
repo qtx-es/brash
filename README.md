@@ -27,7 +27,11 @@ so your aliases and tools keep working.
   take a word of it, and `Ctrl`+click to open a file or an address.
 * **Colors as you type**, a palette of what it can do (`Alt+P`), recipes with holes, `z` to jump
   between directories, and the output of each command to compare, share or watch.
-* **Commands of several lines**, your editor one key away, outputs as sortable tables.
+* **Commands of several lines**, your editor one key away, outputs as sortable tables, charts and
+  JSON trees.
+* **Go on from what was printed**: `| grep x` without running it again, `Alt+E` through the errors,
+  a block pinned above the bar, and the session saved as a script, Markdown or a recording, with
+  passwords and tokens hidden.
 * **A persistent shell** if you want it (`persistent_shell = 1`, bash or zsh): variables, `source` and jobs
   (`Ctrl+Z`, `fg`, `bg`) stay.
 * **Click to copy**: a click on the git branch, tag or remote, the directory, the IP addresses
