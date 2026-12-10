@@ -198,7 +198,8 @@ fn own_aliases_line() -> String {
     match crate::aliases::path() {
         Some(p) => {
             let f = shell_quote(&p.to_string_lossy());
-            format!("[ -f {f} ] && . {f}")
+            let mine = crate::aliases::host_path().map(|h| shell_quote(&h.to_string_lossy())).map(|h| format!("; [ -f {h} ] && . {h}")).unwrap_or_default();
+            format!("[ -f {f} ] && . {f}{mine}")
         }
         None => String::new(),
     }

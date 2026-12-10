@@ -268,7 +268,8 @@ fn palette(app: &App, buf: &mut Buffer) -> Option<u16> {
             let how = cut(&e.how, 18);
             let title = cut(&e.title, inner.saturating_sub(width(&how) + 5));
             let pad = inner.saturating_sub(width(&title) + width(&how) + 3);
-            let style = if chosen { Style::default().add_modifier(Modifier::BOLD) } else { Style::default() };
+            // (a file git does not know yet is there at the end, with less color)
+            let style = if chosen { Style::default().add_modifier(Modifier::BOLD) } else if e.how == "untracked" { Style::default().dim() } else { Style::default() };
             let hit = style.fg(theme.accent).add_modifier(Modifier::BOLD | Modifier::UNDERLINED);
             let how_style = if chosen { style.fg(theme.accent) } else { style.dim() };
             let mut spans = vec![Span::styled(if chosen { "▸ " } else { "  " }, Style::default().fg(theme.accent).bold())];
@@ -383,6 +384,14 @@ pub fn draw(app: &App, buf: &mut Buffer) -> Option<u16> {
         return None;
     }
     let covered = palette(app, buf).or_else(|| history(app, buf)).or_else(|| completions(app, buf)).or_else(|| explain(app, buf));
+    // nothing open and nothing touched for a while: the rain falls over the blank cells
+    if covered.is_none() {
+        let rows = buf.area.height.saturating_sub(block_help_rows(app, buf.area.width, buf.area.height));
+        return app.idle_frame().map(|frame| {
+            crate::fx::rain(buf, rows, frame);
+            0
+        });
+    }
     // it comes in: its colors rise from the background
     if let (Some(from), Some(level)) = (covered, app.panel_level()) {
         let area = buf.area;

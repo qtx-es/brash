@@ -150,6 +150,38 @@ pub fn memory() -> String {
 }
 
 /// How many processors the machine has online.
+/// The load of the last minute, from the text of `/proc/loadavg`: `0.42`.
+pub fn parse_loadavg(text: &str) -> Option<f64> {
+    text.split_whitespace().next()?.parse().ok()
+}
+
+/// The load average of the last minute, as `0.42` (empty where there is no `/proc/loadavg`).
+pub fn load() -> String {
+    std::fs::read_to_string("/proc/loadavg").ok().and_then(|t| parse_loadavg(&t)).map(|l| format!("{l:.2}")).unwrap_or_default()
+}
+
+/// The hottest of the sensors, in degrees (millidegrees, as the kernel gives them, in `texts`).
+pub fn hottest(texts: &[String]) -> Option<f64> {
+    texts.iter().filter_map(|t| t.trim().parse::<f64>().ok()).filter(|m| *m > 0.0 && *m < 150_000.0).map(|m| m / 1000.0).reduce(f64::max)
+}
+
+/// How hot the machine is, in degrees (`None` without sensors).
+pub fn temperature_degrees() -> Option<f64> {
+    let zones: Vec<String> = std::fs::read_dir("/sys/class/thermal")
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with("thermal_zone"))
+        .filter_map(|e| std::fs::read_to_string(e.path().join("temp")).ok())
+        .collect();
+    hottest(&zones)
+}
+
+/// `54°C`, or nothing where there are no sensors.
+pub fn temperature() -> String {
+    temperature_degrees().map(|d| format!("{d:.0}°C")).unwrap_or_default()
+}
+
 pub fn cpu_count() -> usize {
     let n = unsafe { libc::sysconf(libc::_SC_NPROCESSORS_ONLN) };
     if n > 0 { n as usize } else { 0 }
@@ -487,6 +519,14 @@ mod tests {
             let m = memory();
             assert!(m.contains('/') && m.ends_with('G') || m.ends_with('M'), "{m}");
         }
+    }
+
+    #[test]
+    fn load_and_temperature_are_read() {
+        assert_eq!(parse_loadavg("0.42 0.38 0.30 1/500 12345\n"), Some(0.42));
+        assert_eq!(parse_loadavg(""), None);
+        assert_eq!(hottest(&["45000\n".into(), "61500\n".into(), "junk".into(), "0".into()]), Some(61.5));
+        assert_eq!(hottest(&[]), None);
     }
 
     #[test]

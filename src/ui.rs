@@ -813,6 +813,14 @@ fn render_bar(frame: &mut Frame, app: &App, area: Rect) {
     draw_progress(frame, app, area);
     draw_titles(frame, app, area);
     draw_run_timer(frame, app, area);
+    let th = crate::theme::colors();
+    if let Some(t) = app.sweep_state() {
+        let y = if app.config.mode.lines().0 { area.y } else { area.y + area.height.saturating_sub(1) };
+        crate::fx::sweep(frame.buffer_mut(), area, y, t, th.accent);
+    }
+    if let Some((level, seed)) = app.glitch_state() {
+        crate::fx::glitch(frame.buffer_mut(), area, level, seed, th.error);
+    }
 }
 
 /// How long the command has been running, at the right end of the bar's upper line, in a color that

@@ -273,6 +273,8 @@ pub const KEYS: &[(&str, &str, &str)] = &[
     ("prompt", "memory", "\\F  memory in use out of the total, `3.2G/15.5G` (follows tty)"),
     ("prompt", "cpus", "\\Q  how many processors the machine has (follows uptime)"),
     ("prompt", "cpu", "\\P  how busy the processors are, `12%` (follows warn)"),
+    ("prompt", "load", "\\q  the load average of the last minute, `0.42` (follows cpu)"),
+    ("prompt", "temp", "\\J  how hot the machine is, `54°C` (follows cpu)"),
     ("prompt", "net", "\\Y  network traffic per second, `↓1.2M ↑30K` (follows ip)"),
     ("prompt", "graph", "\\X  the small graphs, `▁▂▅▇` (follows cpu)"),
     ("prompt", "result_ok", "\\K  the check mark ✓ in the line printed when a command ends (follows success)"),
@@ -293,7 +295,7 @@ pub const KEYS: &[(&str, &str, &str)] = &[
 /// Keys that have their own color only if you set one: otherwise they follow the color of
 /// their group (the second field; "" = no color, the terminal's own). In a theme file
 /// `"none"` or `"inherit"` goes back to that.
-pub const EXT_KEYS: [(&str, &str); 44] = [
+pub const EXT_KEYS: [(&str, &str); 46] = [
     ("host_full", "host"),
     ("version_full", "version"),
     ("history", "number"),
@@ -332,6 +334,8 @@ pub const EXT_KEYS: [(&str, &str); 44] = [
     ("memory", "tty"),
     ("cpus", "uptime"),
     ("cpu", "warn"),
+    ("load", "cpu"),
+    ("temp", "cpu"),
     ("net", "ip"),
     ("graph", "cpu"),
     ("input", "text"),
@@ -701,6 +705,14 @@ const THEMES: &[(&str, Palette)] = &[
     ("ayu-light",            [0xff9940, 0x399ee6, 0xf2ae49, 0x86b300, 0xf07171, 0xfa8d3e, 0xd5d8da, 0x5c6166]),
     ("night-owl",            [0xc792ea, 0x7fdbca, 0xecc48d, 0xaddb67, 0xef5350, 0xf78c6c, 0x1d3b53, 0xd6deeb]),
     ("synthwave-84",         [0xff7edb, 0x36f9f6, 0xfede5d, 0x72f1b8, 0xfe4450, 0xf97e72, 0x495495, 0xf4eee4]),
+    ("matrix",               [0x00ff41, 0x2de0c0, 0xb6ffb0, 0x7dff5a, 0xff3b3b, 0xd9ff00, 0x0d5c22, 0x8dffa8]),
+    ("hacker-green",         [0x33ff33, 0x66e0ff, 0xccff66, 0x99ffaa, 0xff5555, 0xffcc00, 0x1a661a, 0xb3ffb3]),
+    ("amber-crt",            [0xffb000, 0xffcc4d, 0xffd980, 0xc9a227, 0xff5e1f, 0xffe066, 0x7a5200, 0xffc233]),
+    ("cyberpunk-2077",       [0xfcee0a, 0x00f0ff, 0xff2a6d, 0x05ffa1, 0xff003c, 0xff9d00, 0x4b2e83, 0xe8e6f0]),
+    ("tron",                 [0x6ee2ff, 0x00d4ff, 0xdffbff, 0x6effc5, 0xff5a1f, 0xffc857, 0x0a5f7a, 0xcff4ff]),
+    ("blade-runner",         [0xff6a3d, 0x4fd1d9, 0xf4b860, 0x7bd88f, 0xe5384f, 0xffa046, 0x3d4a66, 0xd9d4cc]),
+    ("outrun",               [0xff2e97, 0x2de2e6, 0xf6df0f, 0x00e676, 0xff1744, 0xff9100, 0x4a2a7c, 0xf0e6ff]),
+    ("vaporwave",            [0xff71ce, 0x01cdfe, 0xfffb96, 0x05ffa1, 0xff6b81, 0xb967ff, 0x5a4a8c, 0xf1e9ff]),
     ("tomorrow-night",       [0xb294bb, 0x8abeb7, 0xf0c674, 0xb5bd68, 0xcc6666, 0xde935f, 0x373b41, 0xc5c8c6]),
     ("zenburn",              [0xdc8cc3, 0x8cd0d3, 0xf0dfaf, 0x7f9f7f, 0xcc9393, 0xdfaf8f, 0x5f5f5f, 0xdcdccc]),
     ("rose-pine",            [0xc4a7e7, 0xebbcba, 0xf6c177, 0x9ccfd8, 0xeb6f92, 0xf6c177, 0x403d52, 0xe0def4]),
@@ -1226,6 +1238,8 @@ const SAMPLES: &[(&str, crate::prompt::Role, &str)] = {
         ("memory", Memory, "3.2G/15.5G"),
         ("cpus", Cpus, "8"),
         ("cpu", CpuUsage, "12%"),
+        ("load", Load, "0.42"),
+        ("temp", Temp, "54°C"),
         ("net", Net, "↓1.2M ↑30K"),
         ("graph", Graph, "▁▂▅▇"),
         ("result_ok", Result(true), "✓"),
@@ -1934,7 +1948,7 @@ mod tests {
             ("untracked_count", "modified"), ("stash", "branch"), ("operation", "error"), ("repo", "path"),
             ("repo_path", "dir"), ("tag", "branch"), ("remote", "dir"), ("pyenv", "shell"), ("ssh", "warn"),
             ("battery", "success"), ("battery_low", "error"), ("uptime", "version"),
-            ("result_ok", "success"), ("result_fail", "error"), ("memory", "tty"), ("cpus", "uptime"), ("cpu", "warn"), ("net", "ip"), ("graph", "cpu"),
+            ("result_ok", "success"), ("result_fail", "error"), ("memory", "tty"), ("cpus", "uptime"), ("cpu", "warn"), ("load", "cpu"), ("temp", "cpu"), ("net", "ip"), ("graph", "cpu"),
         ] {
             assert_eq!(d.get(key), d.get(parent), "{key} should follow {parent}");
             assert!(d.explicit(key).is_none(), "{key}");

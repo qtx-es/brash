@@ -25,7 +25,7 @@ pub fn parse(arg: &str) -> Option<(&str, usize)> {
 
 /// Is `what` one of brash's own (and not the name of a segment)?
 pub fn is_builtin(what: &str) -> bool {
-    matches!(what, "cpu" | "mem" | "net" | "down" | "up")
+    matches!(what, "cpu" | "mem" | "net" | "down" | "up" | "load" | "temp")
 }
 
 /// The first number in `text`.
@@ -44,6 +44,8 @@ fn read(what: &str, cwd: &str) -> Option<f64> {
             let (total, free) = crate::sysinfo::parse_meminfo(&std::fs::read_to_string("/proc/meminfo").ok()?)?;
             (total > 0).then(|| (total - free) as f64 * 100.0 / total as f64)
         }
+        "load" => std::fs::read_to_string("/proc/loadavg").ok().and_then(|t| crate::sysinfo::parse_loadavg(&t)),
+        "temp" => crate::sysinfo::temperature_degrees(),
         "net" => crate::sysinfo::net_bytes().map(|(down, up)| (down + up) as f64),
         "down" => crate::sysinfo::net_bytes().map(|(down, _)| down as f64),
         "up" => crate::sysinfo::net_bytes().map(|(_, up)| up as f64),
@@ -79,7 +81,8 @@ pub fn graph(what: &str, width: usize, cwd: &str) -> String {
     }
     let Some((values, _)) = samples.get(what) else { return String::new() };
     let (top, floor) = match what {
-        "cpu" | "mem" => (Some(100.0), 0.0),
+        "cpu" | "mem" | "temp" => (Some(100.0), 0.0),
+        "load" => (None, crate::sysinfo::cpu_count().max(1) as f64),
         "net" | "down" | "up" => (None, 10.0 * 1024.0),
         _ => (None, 1.0),
     };

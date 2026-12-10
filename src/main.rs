@@ -53,6 +53,7 @@ mod links;
 mod multiline;
 mod net;
 mod panel;
+mod audit;
 mod bang;
 mod kinds;
 mod progress;
@@ -431,6 +432,7 @@ fn view_signature(app: &App) -> u64 {
     app.completion_chosen.hash(&mut h);
     app.progress_shown().map(|p| (p * 4.0) as u32).hash(&mut h);
     app.cursor_level().map(|l| (l * 8.0) as u8).hash(&mut h);
+    (app.glitch_state().map(|g| g.1), app.sweep_state().map(|t| (t * 15.0) as u8)).hash(&mut h);
     app.toast_age().map(|ms| ms / 90).hash(&mut h);
     app.bar_prompt().hash(&mut h); // changes when \t etc. tick over
     app.bar_titles().hash(&mut h);
@@ -875,8 +877,12 @@ fn show_json(terminal: &mut Term, app: &mut App, view: json::View) -> io::Result
 /// What the floating panel shows now: when it changes, the screen is painted again.
 fn panel_signature(app: &App) -> Option<u64> {
     use std::hash::{Hash, Hasher};
-    if app.is_running() || (app.recall.is_none() && app.completions.is_empty() && app.palette.is_none() && app.explain.is_none()) {
+    if app.is_running() {
         return None;
+    }
+    if app.recall.is_none() && app.completions.is_empty() && app.palette.is_none() && app.explain.is_none() {
+        // nothing open: the rain, if it is falling
+        return app.idle_frame().map(|f| u64::from(f) + 1);
     }
     let mut h = std::collections::hash_map::DefaultHasher::new();
     app.panel_level().map(|l| (l * 12.0) as u8).hash(&mut h);
@@ -2110,7 +2116,7 @@ fn run_loop(
         // no waiting when there is more output to show: that is what slows a fast program down
         // (a command just started may well be about to end: it should not wait for the next turn)
         let mut poll_ms = if backlog { 0 } else if app.relay.active || app.just_started() { 5 } else { 50 };
-        if app.panel_level().is_some() || app.progress_moving() {
+        if app.panel_level().is_some() || app.progress_moving() || app.glitch_state().is_some() || app.sweep_state().is_some() {
             poll_ms = poll_ms.min(16);
         }
         if !app.relay.active && app.config.fixed_bar && autoscroll(terminal, app)? {
@@ -2141,6 +2147,7 @@ fn run_loop(
         } else if event::poll(Duration::from_millis(poll_ms))? {
             // (a burst of wheel events is one scroll: the screen is painted once, not once each)
             let mut next = Some(event::read()?);
+            app.last_activity = std::time::Instant::now();
             while let Some(event) = next.take() {
             let is_mouse = matches!(event, Event::Mouse(_));
             match event {
@@ -2248,6 +2255,7 @@ fn run_loop(
 
         app.tick_spinner();
         app.poll_history();
+        app.poll_timers();
         let cwd = app.cwd.clone();
         if let Some(p) = app.palette.as_mut() {
             p.update_preview(&cwd);

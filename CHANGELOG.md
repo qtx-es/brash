@@ -3,6 +3,20 @@
 `brash-update` prints the entries of the versions after yours before it offers to update.
 The headings are the version numbers (`## 0.1.5`); keep them that way.
 
+## 0.1.36
+- **Matrix rain** (`idle_fx = "matrix"`, after `idle_after` seconds without touching anything): green characters fall over the empty part
+  of the screen (`fixed_bar = 1`); what is written stays; a key ends it. **Glitch** (`error_glitch = 1`): a command that fails shakes
+  the bar for a moment, with noise. **Sweep** (`cd_sweep = 1`): a light runs along the bar when the directory changes.
+- Eight themes: `matrix`, `hacker-green`, `amber-crt`, `cyberpunk-2077`, `tron`, `blade-runner`, `outrun` and `vaporwave`.
+- `\q` (load average) and `\J` (temperature) for the bar, and `\X{load}` and `\X{temp}` as graphs.
+- `cd`, `pushd`, `rmdir` and `chroot` (and the aliases of them) are offered directories only after them.
+- `brash-timer 5m "message"` rings on the bar, in the output and to the terminal (`brash-timer` lists, `brash-timer stop` clears).
+- `brash-log` shows the record of what ran (`audit_log = 1`: when, user@host, directory, exit code, time and command, in
+  `~/.local/state/brash/audit.log`).
+- `brash-alias --host NAME COMMAND` keeps an alias for this machine only (`aliases.HOSTNAME`, next to `aliases`: both can live in one
+  repository of dotfiles, and each machine reads its own).
+- In the list of `git add`, what git does not know yet shows with less color.
+
 ## 0.1.35
 - `Tab` after a program offers first the files it is for, then the directories, then the rest: `evince` the PDFs, `mpv` videos and
   audio, `unzip` zips, `python` the `.py`, `gcc` the sources; a text editor (`vim`, `less`, `grep`...) leaves images, archives and

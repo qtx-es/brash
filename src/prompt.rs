@@ -174,6 +174,9 @@ pub enum Role {
     Memory,
     Cpus,
     CpuUsage,
+    /// `\q`: the load average; `\J`: the temperature
+    Load,
+    Temp,
     Net,
     Graph,
     /// what you type in the bar (not a token)
@@ -243,6 +246,8 @@ impl Role {
             Role::Memory => "memory",
             Role::Cpus => "cpus",
             Role::CpuUsage => "cpu",
+            Role::Load => "load",
+            Role::Temp => "temp",
             Role::Net => "net",
             Role::Graph => "graph",
             Role::Input => "input",
@@ -340,8 +345,10 @@ pub const PROMPT_TOKENS: &[(&str, &str, Role, &str)] = &[
     ("System", "\\F", Role::Memory, "memory in use out of the total: 3.2G/15.5G (what the system could not give back, like free's \"used\")  [brash]"),
     ("System", "\\Q", Role::Cpus, "how many processors the machine has: 8  [brash]"),
     ("System", "\\P", Role::CpuUsage, "how busy the processors are right now: 12% (empty for the first second, while it measures)  [brash]"),
+    ("System", "\\q", Role::Load, "the load average of the last minute: 0.42  [brash]"),
+    ("System", "\\J", Role::Temp, "how hot the machine is, from its hottest sensor: 54°C (empty without sensors)  [brash]"),
     ("System", "\\Y", Role::Net, "network traffic per second, received and sent: ↓1.2M ↑30K (empty for the first second)  [brash]"),
-    ("System", "\\X{what}", Role::Graph, "a graph of the last values of cpu, mem, net, down, up or a segment: ▁▂▅▇ (\\X{cpu:20} for 20 columns)  [brash]"),
+    ("System", "\\X{what}", Role::Graph, "a graph of the last values of cpu, mem, load, temp, net, down, up or a segment: ▁▂▅▇ (\\X{cpu:20} for 20 columns)  [brash]"),
     ("System", "\\B", Role::Battery(false), "the battery: 87%, or 87%+ while charging; nothing without one  [brash]"),
     ("System", "\\z", Role::Ssh, "ssh, inside an SSH session  [brash]"),
     ("System", "\\y", Role::PyEnv, "the active Python environment (virtualenv, venv or conda)  [brash]"),
@@ -887,6 +894,8 @@ fn expand_with(fmt: &str, ctx: &PromptCtx, banner: bool) -> Prompt {
             }
             'P' => b.push(&crate::sysinfo::cpu_usage(), Role::CpuUsage),
             'Y' => b.push(&crate::sysinfo::net_usage(), Role::Net),
+            'q' => b.push(&crate::sysinfo::load(), Role::Load),
+            'J' => b.push(&crate::sysinfo::temperature(), Role::Temp),
             'B' => {
                 if let Some(bat) = crate::sysinfo::battery() {
                     b.push(&bat.text(), Role::Battery(bat.is_low()));
@@ -1005,8 +1014,8 @@ mod tests {
     fn user_colors_are_gone() {
         // $FRED, $RS... are ordinary environment variables (unset here, so empty)
         assert_eq!(ex("$FRED|${HC}|$RS|$F208|$B17"), "||||");
-        // there are no color tokens: \J{..} is not a token at all, it is shown literally
-        assert_eq!(ex("\\J{208}"), "\\J{208}");
+        // there are no color tokens: \~{..} is not a token at all, it is shown literally
+        assert_eq!(ex("\\~{208}"), "\\~{208}");
         // escape sequences, however written, are removed
         assert_eq!(ex("\\e[31mx\\e[0m"), "x");
         assert_eq!(ex("\\[\\033[1;32m\\]x\\[\\033[0m\\]"), "x");
@@ -1029,7 +1038,7 @@ mod tests {
                 "\\nnn" => "\\101".to_string(),
                 "\\[ \\]" | "$NAME ${NAME}" | "\\\\" | "\\n" => continue,
                 // network, hardware and environment dependent: tested on their own
-                "\\i" | "\\I" | "\\B" | "\\z" | "\\y" | "\\x{name}" | "\\P" | "\\Y" | "\\X{what}" => continue,
+                "\\i" | "\\I" | "\\B" | "\\z" | "\\y" | "\\x{name}" | "\\P" | "\\Y" | "\\X{what}" | "\\q" | "\\J" => continue,
                 // they read /proc, so they print nothing outside Linux (tested on their own)
                 "\\k" | "\\F" if !cfg!(target_os = "linux") => continue,
                 other => other.to_string(),
@@ -1076,7 +1085,7 @@ mod tests {
                     "date", "date_format", "ip", "ip_public", "variable", "command", "mark", "arrow",
                     "exit_ok", "exit_fail", "duration", "path_short", "ahead_behind", "staged_count",
                     "changed_count", "untracked_count", "stash", "operation", "repo", "repo_path", "tag",
-                    "remote", "pyenv", "ssh", "battery", "uptime", "segment", "result_ok", "memory", "cpus", "cpu", "net", "graph"] {
+                    "remote", "pyenv", "ssh", "battery", "uptime", "segment", "result_ok", "memory", "cpus", "cpu", "load", "temp", "net", "graph"] {
             assert!(used.contains(&key), "no token uses the color key {key}");
         }
     }

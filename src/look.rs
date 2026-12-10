@@ -45,6 +45,29 @@ pub struct Look {
     pub cursor_blink: Blink,
     /// a command that took this many seconds or more gets a line that says when it ended (0: none)
     pub long_run: u32,
+    /// what fills the empty part of the screen after a while without touching anything
+    pub idle_fx: IdleFx,
+    /// seconds without touching anything before it begins
+    pub idle_after: u32,
+    /// a command that fails shakes the bar for a moment
+    pub glitch: bool,
+    /// a light runs along the bar when the directory changes
+    pub sweep: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum IdleFx {
+    Off,
+    /// green characters that fall over the blank cells
+    Matrix,
+}
+
+pub fn parse_idle(s: &str) -> Option<IdleFx> {
+    match s.trim().to_ascii_lowercase().as_str() {
+        "0" | "off" | "none" | "" => Some(IdleFx::Off),
+        "matrix" | "rain" => Some(IdleFx::Matrix),
+        _ => None,
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -104,6 +127,10 @@ const DEFAULT: Look = Look {
     cursor: CursorStyle::Block,
     cursor_blink: Blink::Still,
     long_run: 120,
+    idle_fx: IdleFx::Off,
+    idle_after: 120,
+    glitch: false,
+    sweep: false,
 };
 
 impl Default for Look {

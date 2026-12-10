@@ -205,6 +205,14 @@ pub fn complete_with(chars: &[char], cursor: usize, cwd: &str, anywhere: bool) -
     if found.is_empty() && anywhere {
         found = search(true);
     }
+    // `cd` and the like only go into directories: a file is no use to them
+    if !is_first {
+        let before: String = chars[..start].iter().collect();
+        let words: Vec<&str> = before.split_whitespace().collect();
+        if crate::kinds::only_directories(&words) {
+            found.retain(|f| f.ends_with('/'));
+        }
+    }
     // a program has the files it is for first (`evince`: the PDFs), then the directories, then the rest
     if !is_first {
         let before: String = chars[..start].iter().collect();
@@ -248,10 +256,15 @@ pub fn complete_for_tab(chars: &[char], cursor: usize, cwd: &str, anywhere: bool
             let mut words: Vec<String> = found.into_iter().map(|c| c.word).collect();
             // the files that the program is for first (what the program offers is not always in that order)
             let before: Vec<&str> = line.split_whitespace().collect();
+            if crate::kinds::only_directories(&before) {
+                words.retain(|w| w.ends_with('/') || Path::new(cwd).join(w).is_dir());
+            }
             if let Some(kind) = crate::kinds::kind_of(&before) {
                 crate::kinds::sort(&mut words, &kind, &|w| Path::new(cwd).join(w).is_dir());
             }
-            return (words, notes);
+            if !words.is_empty() {
+                return (words, notes);
+            }
         }
     }
     (complete_with(chars, cursor, cwd, anywhere), Default::default())

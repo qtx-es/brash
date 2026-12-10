@@ -290,3 +290,138 @@ mod tests {
         assert_eq!(Fx::parse("shake"), None); // not selectable
     }
 }
+
+// ───────────────────────── effects of the bar and the screen ─────────────────────────
+
+fn hash(a: u32, b: u32, c: u32) -> u32 {
+    let mut h = a.wrapping_mul(0x9E37_79B1) ^ b.wrapping_mul(0x85EB_CA6B) ^ c.wrapping_mul(0xC2B2_AE35);
+    h ^= h >> 15;
+    h = h.wrapping_mul(0x2C1B_3C6D);
+    h ^= h >> 12;
+    h = h.wrapping_mul(0x297A_2D39);
+    h ^ (h >> 15)
+}
+
+const RAIN: &[char] = &[
+    'ｱ', 'ｲ', 'ｳ', 'ｴ', 'ｵ', 'ｶ', 'ｷ', 'ｸ', 'ｹ', 'ｺ', 'ｻ', 'ｼ', 'ｽ', 'ｾ', 'ｿ', 'ﾀ', 'ﾁ', 'ﾂ', 'ﾃ', 'ﾄ', 'ﾅ', 'ﾆ', 'ﾇ', 'ﾈ', 'ﾉ', 'ﾊ', 'ﾋ', 'ﾌ', 'ﾍ', 'ﾎ', 'ﾏ', 'ﾐ', 'ﾑ', 'ﾒ', 'ﾓ', 'ﾔ', 'ﾕ', 'ﾖ', 'ﾗ', 'ﾘ', 'ﾙ', 'ﾚ', 'ﾛ', 'ﾜ', 'ﾝ', '0', '1', '2', '3', '4', '5', '7', '8', '9', ':', '.', '=', '*', '+', '-', '<', '>', '|',
+];
+
+/// Green characters that fall over the empty part of the first `rows` rows of `buf` (right of what is written on
+/// each row): the text stays as it is. `frame` advances about every 80 ms.
+pub fn rain(buf: &mut Buffer, rows: u16, frame: u32) {
+    use ratatui::style::Color;
+    let width = buf.area.width;
+    // it falls only where the row has nothing more to say: after the last written cell
+    let edge: Vec<u16> = (0..rows).map(|y| (0..width).rev().find(|&x| buf[(x, y)].symbol() != " ").map_or(0, |x| x + 1)).collect();
+    for x in 0..width {
+        let h = hash(x as u32, 7, 0);
+        // about one column in three has a drop
+        if !h.is_multiple_of(3) {
+            continue;
+        }
+        let tail = 5 + (h >> 4) % 11;
+        let speed = 1 + (h >> 9) % 3;
+        let cycle = rows as u32 + tail * 2;
+        let head = (frame * speed / 2 + (h >> 13)) % cycle;
+        for d in 0..=tail {
+            let Some(y) = head.checked_sub(d) else { break };
+            if y >= rows as u32 {
+                continue;
+            }
+            let cell = &mut buf[(x, y as u16)];
+            if x < edge[y as usize] || cell.symbol() != " " {
+                continue;
+            }
+            // the head changes at each frame, the rest more slowly
+            let g = hash(x as u32, y, if d == 0 { frame } else { frame / 6 });
+            let ch = RAIN[g as usize % RAIN.len()];
+            let color = if d == 0 {
+                Color::Rgb(205, 255, 215)
+            } else {
+                let k = 1.0 - d as f32 / (tail + 1) as f32;
+                Color::Rgb(0, (40.0 + 215.0 * k * k) as u8, (12.0 + 40.0 * k) as u8)
+            };
+            cell.set_char(ch);
+            cell.set_fg(color);
+        }
+    }
+}
+
+/// Noise over the bar after a failure: `level` goes from 1.0 to 0.0, `seed` changes at every frame.
+pub fn glitch(buf: &mut Buffer, area: Rect, level: f32, seed: u32, error: ratatui::style::Color) {
+    use ratatui::style::Color;
+    const NOISE: &[char] = &['▓', '▒', '░', '█', '▌', '▐', '╳', '╱', '╲', '#', '%', '&', '@', '▚', '▞'];
+    let hues = [error, Color::Rgb(0, 255, 255), Color::Rgb(255, 0, 255)];
+    for y in area.top()..area.bottom() {
+        // the rows of the bar can shift sideways, as a broken screen does
+        let shift = hash(y as u32, seed, 3) % 100 < (level * 40.0) as u32;
+        let by = if shift { 1 + hash(y as u32, seed, 4) % 3 } else { 0 };
+        for x in area.left()..area.right() {
+            let h = hash(x as u32, y as u32 + seed * 31, seed);
+            let line = matches!(buf[(x, y)].symbol(), "─" | "━" | "═" | "╌" | "│" | "┄" | "╭" | "╮" | "╰" | "╯");
+            let chance = if line { 55.0 } else { 14.0 } * level;
+            if h % 100 < chance as u32 {
+                let cell = &mut buf[(x, y)];
+                cell.set_char(NOISE[(h >> 8) as usize % NOISE.len()]);
+                cell.set_fg(hues[(h >> 16) as usize % 3]);
+            } else if by > 0 && x + (by as u16) < area.right() {
+                let moved = buf[(x + by as u16, y)].clone();
+                if moved.symbol() != " " && h.is_multiple_of(3) {
+                    let cell = &mut buf[(x, y)];
+                    cell.set_symbol(moved.symbol());
+                    cell.set_fg(hues[1 + (h >> 20) as usize % 2]);
+                }
+            }
+        }
+    }
+}
+
+/// A light that runs along the row `y` of the bar: `t` goes from 0.0 to 1.0.
+pub fn sweep(buf: &mut Buffer, area: Rect, y: u16, t: f32, color: ratatui::style::Color) {
+    let width = area.width as f32;
+    let head = t * (width + 12.0) - 2.0;
+    for x in area.left()..area.right() {
+        let d = head - (x - area.left()) as f32;
+        if !(0.0..12.0).contains(&d) {
+            continue;
+        }
+        let cell = &mut buf[(x, y)];
+        let strength = 1.0 - d / 12.0;
+        let base = cell.fg;
+        let white = ratatui::style::Color::Rgb(255, 255, 255);
+        let color = crate::look::rgb_of(color).unwrap_or(white);
+        let lit = crate::look::mix(color, white, if d < 1.0 { 0.8 } else { 0.0 });
+        cell.set_fg(crate::look::mix(crate::look::rgb_of(base).unwrap_or(color), lit, strength));
+        if d < 3.0 && matches!(cell.symbol(), "─" | "━" | "═" | "╌" | "┄") {
+            cell.set_symbol("━");
+        }
+    }
+}
+
+#[cfg(test)]
+mod effect_tests {
+    use super::*;
+
+    #[test]
+    fn the_rain_only_falls_on_blank_cells() {
+        let mut buf = Buffer::empty(Rect::new(0, 0, 40, 10));
+        buf.set_string(0, 0, "x".repeat(40), ratatui::style::Style::default());
+        for frame in 0..60 {
+            rain(&mut buf, 10, frame);
+        }
+        // row 0 is all text: nothing was written over it
+        assert!((0..40).all(|x| buf[(x, 0)].symbol() == "x"));
+        // and something fell on the rest
+        assert!((0..40).flat_map(|x| (1..10).map(move |y| (x, y))).any(|p| buf[p].symbol() != " "));
+    }
+
+    #[test]
+    fn the_noise_goes_away_with_the_level() {
+        let mut buf = Buffer::empty(Rect::new(0, 0, 30, 3));
+        buf.set_string(0, 0, "─".repeat(30), ratatui::style::Style::default());
+        glitch(&mut buf, Rect::new(0, 0, 30, 3), 0.0, 5, ratatui::style::Color::Red);
+        assert!((0..30).all(|x| buf[(x, 0)].symbol() == "─"));
+        glitch(&mut buf, Rect::new(0, 0, 30, 3), 1.0, 5, ratatui::style::Color::Red);
+        assert!((0..30).any(|x| buf[(x, 0)].symbol() != "─"));
+    }
+}

@@ -834,6 +834,26 @@ brings the last command with `sudo` in front, to read it before pressing `Enter`
 you see what will run as root. (After a command that failed for lack of permission, brash already offers it in faint
 text: `→` takes it.) The key is `sudo` in `[keys]`.
 
+### Effects: rain, glitch and sweep
+
+Three optional effects, off by default (`animations = 0` turns them all off):
+
+* `idle_fx = "matrix"`: after `idle_after` seconds (120) without touching anything, green characters fall over the empty part of
+  the screen (with `fixed_bar = 1`). What is written stays where it is; any key ends it.
+* `error_glitch = 1`: a command that fails shakes the bar for less than half a second, with noise in the colors of the error.
+* `cd_sweep = 1`: a light runs along the top line of the bar when the directory changes.
+
+Eight themes go with them: `matrix`, `hacker-green`, `amber-crt`, `cyberpunk-2077`, `tron`, `blade-runner`, `outrun` and `vaporwave`.
+
+### Timers, the record and aliases of a machine
+
+* `brash-timer 5m "look at the deploy"` tells you when the time is up, on the bar, in the output and with the bell or the
+  notification of `notify`. `brash-timer` alone lists them, `brash-timer stop` takes them away. 90, 30s, 5m and 2h are times.
+* `audit_log = 1` in `[style]` adds each command that runs to `~/.local/state/brash/audit.log` (tab-separated: when,
+  `user@host`, directory, exit code, time, command). `brash-log [N] [text]` shows the last N lines, those with `text`.
+* `brash-alias --host gs "git status -sb"` keeps the alias for this machine only, in `aliases.HOSTNAME` next to `aliases`. Both
+  files are read as the shell reads them, so they can be kept in one repository of dotfiles. `brash-alias` marks those of the machine.
+
 ### What a program is for
 
 After a program, `Tab` puts first the files it is for (`evince`: PDFs, DjVu and the like; `mpv` and `vlc`: video and audio; `unzip`:
@@ -1559,7 +1579,9 @@ bar_command = "\W (\g) \$ "     # → project (main) $
 | `\Q` | how many processors the machine has: 8 | `cpus` |
 | `\P` | how busy the processors are right now: 12% (empty for the first second, while it measures) | `cpu` |
 | `\Y` | network traffic per second, received and sent, of the interface of the default route: ↓1.2M ↑30K (empty for the first second) | `net` |
-| `\X{what}` | a graph of the last values, one a second: `▁▂▅▇`. `what` is `cpu`, `mem`, `net`, `down`, `up`, or the name of a [segment](#10-custom-segments) that prints a number. 8 columns wide; `\X{cpu:20}` for 20 (60 at most) | `graph` |
+| `\q` | the load average of the last minute: 0.42 | `load` |
+| `\J` | how hot the machine is, from its hottest sensor: 54°C (empty without sensors) | `temp` |
+| `\X{what}` | a graph of the last values, one a second: `▁▂▅▇`. `what` is `cpu`, `mem`, `load`, `temp`, `net`, `down`, `up`, or the name of a [segment](#10-custom-segments) that prints a number. 8 columns wide; `\X{cpu:20}` for 20 (60 at most) | `graph` |
 | `\B` | the battery: 87%, or 87%+ while charging; nothing without one | `battery` |
 | `\z` | ssh, inside an SSH session | `ssh` |
 | `\y` | the active Python environment (virtualenv, venv or conda) | `pyenv` |
@@ -1609,7 +1631,7 @@ Notes:
   some prompt or banner of yours contains it**, at most once every 10 minutes, in the
   background.
 * `\P` is empty during the first second after starting, while it takes its first sample.
-* `\k`, `\F`, `\Q`, `\P`, `\Y` and `\B` read `/proc` and `/sys`, so they work on Linux and WSL and
+* `\k`, `\F`, `\Q`, `\P`, `\q`, `\J`, `\Y` and `\B` read `/proc` and `/sys`, so they work on Linux and WSL and
   print nothing on macOS.
 * `\w{N}` keeps the last N components of the directory: `\w{2}` gives `…/dir/sub`.
 * `\D{fmt}` takes a `strftime` format: `\D{%Y-%m-%d}`.

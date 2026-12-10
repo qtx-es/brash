@@ -91,49 +91,111 @@ pub fn set_project(list: Vec<(String, String)>) {
     *PROJECT.lock().unwrap_or_else(|e| e.into_inner()) = list;
 }
 
-/// Only the aliases of the file of the user.
-fn user() -> Vec<(String, String)> {
-    let mut c = cache().lock().unwrap_or_else(|e| e.into_inner());
-    c.get_or_insert_with(|| path().and_then(|p| std::fs::read_to_string(p).ok()).map(|t| parse(&t)).unwrap_or_default()).clone()
+/// The name of this machine, as far as it can be told.
+pub fn host_name() -> String {
+    let mut buf = [0u8; 256];
+    // SAFETY: gethostname writes at most buf.len() bytes
+    let ok = unsafe { libc::gethostname(buf.as_mut_ptr() as *mut libc::c_char, buf.len()) == 0 };
+    let name = if ok { String::from_utf8_lossy(&buf[..buf.iter().position(|&b| b == 0).unwrap_or(buf.len())]).to_string() } else { String::new() };
+    name.chars().filter(|c| c.is_ascii_alphanumeric() || "-_.".contains(*c)).collect()
 }
 
-fn write(list: &[(String, String)]) -> std::io::Result<()> {
-    let Some(path) = path() else { return Err(std::io::Error::other("there is no directory for the configuration")) };
+/// The aliases of this machine only (`brash-alias --host`): another file, next to `aliases`, so that the two can be
+/// kept in one repository of dotfiles and each machine reads its own.
+pub fn host_path() -> Option<PathBuf> {
+    let host = host_name();
+    (!host.is_empty()).then(|| crate::config::config_dir().map(|d| d.join(format!("aliases.{host}")))).flatten()
+}
+
+fn read(path: Option<PathBuf>) -> Vec<(String, String)> {
+    path.and_then(|p| std::fs::read_to_string(p).ok()).map(|t| parse(&t)).unwrap_or_default()
+}
+
+/// Those of the file for everybody and those of this machine (which win), as the shell reads them.
+fn user() -> Vec<(String, String)> {
+    let mut c = cache().lock().unwrap_or_else(|e| e.into_inner());
+    c.get_or_insert_with(|| {
+        let mut list = read(path());
+        for (n, command) in read(host_path()) {
+            list.retain(|(m, _)| *m != n);
+            list.push((n, command));
+        }
+        list
+    })
+    .clone()
+}
+
+fn write_to(path: Option<PathBuf>, header: &str, list: &[(String, String)]) -> std::io::Result<()> {
+    let Some(path) = path else { return Err(std::io::Error::other("there is no directory for the configuration")) };
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let mut text = String::from("# aliases of brash (brash-alias); the shell can read this file too\n");
+    let mut text = format!("# {header}\n");
     for (n, c) in list {
         text.push_str(&format!("alias {n}={}\n", quote(c)));
     }
     std::fs::write(path, text)?;
-    *cache().lock().unwrap_or_else(|e| e.into_inner()) = Some(list.to_vec());
+    *cache().lock().unwrap_or_else(|e| e.into_inner()) = None;
     Ok(())
 }
 
-/// Keep `name` as `command` (a name that exists is changed).
-pub fn save(name: &str, command: &str) -> std::io::Result<()> {
-    let mut list = user();
-    list.retain(|(n, _)| n != name);
-    list.push((name.to_string(), command.trim().to_string()));
-    write(&list)
+fn write(list: &[(String, String)]) -> std::io::Result<()> {
+    write_to(path(), "aliases of brash (brash-alias); the shell can read this file too", list)
 }
 
-/// Take `name` away: false if there was no such alias.
-pub fn remove(name: &str) -> std::io::Result<bool> {
-    let mut list = user();
-    let before = list.len();
+fn write_host(list: &[(String, String)]) -> std::io::Result<()> {
+    write_to(host_path(), "aliases of this machine only (brash-alias --host); the shell can read this file too", list)
+}
+
+/// Keep `name` as `command` (a name that exists is changed). `host`: only on this machine.
+pub fn save(name: &str, command: &str, host: bool) -> std::io::Result<()> {
+    let mut list = read(if host { host_path() } else { path() });
     list.retain(|(n, _)| n != name);
-    if list.len() == before {
-        return Ok(false);
+    list.push((name.to_string(), command.trim().to_string()));
+    if host {
+        write_host(&list)
+    } else {
+        // (what this machine has under that name would hide it)
+        let mut mine = read(host_path());
+        if mine.iter().any(|(n, _)| n == name) {
+            mine.retain(|(n, _)| n != name);
+            write_host(&mine)?;
+        }
+        write(&list)
     }
-    write(&list).map(|_| true)
+}
+
+/// The names of the aliases that are only of this machine.
+pub fn host_names() -> Vec<String> {
+    read(host_path()).into_iter().map(|(n, _)| n).collect()
+}
+
+/// Take `name` away, from the file for everybody and from that of this machine: false if there was no such alias.
+pub fn remove(name: &str) -> std::io::Result<bool> {
+    let mut found = false;
+    for host in [false, true] {
+        let mut list = read(if host { host_path() } else { path() });
+        let before = list.len();
+        list.retain(|(n, _)| n != name);
+        if list.len() != before {
+            found = true;
+            if host {
+                write_host(&list)?;
+            } else {
+                write(&list)?;
+            }
+        }
+    }
+    Ok(found)
 }
 
 /// When the file of aliases changed and how long it is (another window of brash that wrote to it changes this).
 pub fn stamp() -> Option<(std::time::SystemTime, u64)> {
-    let m = std::fs::metadata(path()?).ok()?;
-    Some((m.modified().ok()?, m.len()))
+    let one = |p: Option<PathBuf>| p.and_then(|p| std::fs::metadata(p).ok()).and_then(|m| Some((m.modified().ok()?, m.len())));
+    match (one(path()), one(host_path())) {
+        (Some(a), Some(b)) => Some((a.0.max(b.0), a.1 + b.1)),
+        (a, b) => a.or(b),
+    }
 }
 
 /// Read the file again, because another window changed it: the aliases that are new or changed, and the names that went.

@@ -214,6 +214,8 @@ pub struct Config {
     /// `[style] run_summary` (default 1): next to the result of a command, how many lines it printed
     /// and how many were warnings and errors.
     pub run_summary: bool,
+    /// `[style] audit_log` (default 0): every command that runs is added to a record (`brash-log`)
+    pub audit_log: bool,
     /// `[style] animations` (default 1): the logo comes in with an effect and the spinner turns.
     /// With 0 neither moves (for accessibility, or a slow connection).
     pub animations: bool,
@@ -368,6 +370,7 @@ impl Default for Config {
             mark_copyable: true,
             look: crate::look::Look::default(),
             run_summary: true,
+            audit_log: false,
             animations: true,
             ask_bar: true,
             history_live: true,
@@ -843,7 +846,7 @@ pub fn parse_full(text: &str) -> (Config, Vec<String>) {
                         cfg.startup_cmd = Some(value.trim().to_string());
                     }
                 }
-                "banner" | "show_banner" | "mode" | "cycle" | "shift_tab_mode" | "command_preview" | "history_panel" | "highlight" | "suggest" | "progress" | "choosers" | "choosers_skip" | "paste_check" | "minimap" | "border" | "gradient" | "icons" | "zebra" | "log_colors" | "block_bar" | "block_time" | "fade" | "breathe" | "run_timer" | "indent_guides" | "syntax_colors" | "block_gap" | "cursor_style" | "cursor_blink" | "long_run_mark" | "fast_output" | "link_menu" | "chooser_preview" | "history_live" | "project_file" | "danger_confirm" | "mark_copyable" | "run_summary" | "animations" | "ask_bar" | "completion_accept" | "completion_anywhere" | "history_expand" | "history_scope" | "completion_from" | "tmux_title" | "tmux_mark" | "theme" | "logo_fx" | "logo_fx_ms" | "bottom_margin" | "command_history" => {
+                "banner" | "show_banner" | "mode" | "cycle" | "shift_tab_mode" | "command_preview" | "history_panel" | "highlight" | "suggest" | "progress" | "choosers" | "choosers_skip" | "paste_check" | "minimap" | "border" | "gradient" | "icons" | "zebra" | "log_colors" | "block_bar" | "block_time" | "fade" | "breathe" | "run_timer" | "indent_guides" | "syntax_colors" | "block_gap" | "cursor_style" | "cursor_blink" | "long_run_mark" | "idle_fx" | "idle_after" | "error_glitch" | "cd_sweep" | "audit_log" | "fast_output" | "link_menu" | "chooser_preview" | "history_live" | "project_file" | "danger_confirm" | "mark_copyable" | "run_summary" | "animations" | "ask_bar" | "completion_accept" | "completion_anywhere" | "history_expand" | "history_scope" | "completion_from" | "tmux_title" | "tmux_mark" | "theme" | "logo_fx" | "logo_fx_ms" | "bottom_margin" | "command_history" => {
                     warn(format!("\"{}\" belongs in [style], not in [system]", key))
                 }
                 _ => warn(format!("unknown key \"{}\" in [system] (the keys are shell, fixed_bar, select_hint, auto_upgrade, update_notice, selection, scrollback_lines, history_file, history_size, persistent_shell, hide_secrets, notify, notify_after, notify_when, notify_command, editor and cmd)", key)),
@@ -932,6 +935,22 @@ pub fn parse_full(text: &str) -> (Config, Vec<String>) {
                 Some(b) => cfg.look.cursor_blink = b,
                 None => warn(format!("cursor_blink must be 0, blink or breathe, not \"{}\"", value)),
             },
+            "idle_fx" => match crate::look::parse_idle(&value) {
+                Some(f) => cfg.look.idle_fx = f,
+                None => warn(format!("idle_fx must be 0 or matrix, not \"{}\"", value)),
+            },
+            "idle_after" => match value.trim().parse::<u32>() {
+                Ok(n) if n >= 5 => cfg.look.idle_after = n,
+                _ => warn(format!("idle_after must be a number of seconds, 5 or more, not \"{}\"", value)),
+            },
+            "error_glitch" => match parse_bool_opt(&value) {
+                Some(b) => cfg.look.glitch = b,
+                None => warn(format!("error_glitch must be 0 or 1, not \"{}\"", value)),
+            },
+            "cd_sweep" => match parse_bool_opt(&value) {
+                Some(b) => cfg.look.sweep = b,
+                None => warn(format!("cd_sweep must be 0 or 1, not \"{}\"", value)),
+            },
             "long_run_mark" => match value.trim().parse::<u32>() {
                 Ok(n) => cfg.look.long_run = n,
                 Err(_) => warn(format!("long_run_mark must be a number of seconds (0: never), not \"{}\"", value)),
@@ -939,6 +958,10 @@ pub fn parse_full(text: &str) -> (Config, Vec<String>) {
             "fade" => match parse_bool_opt(&value) {
                 Some(b) => cfg.look.fade = b,
                 None => warn(format!("fade must be 0 or 1, not \"{}\"", value)),
+            },
+            "audit_log" => match parse_bool_opt(&value) {
+                Some(b) => cfg.audit_log = b,
+                None => warn(format!("audit_log must be 0 or 1, not \"{}\"", value)),
             },
             "run_summary" => match parse_bool_opt(&value) {
                 Some(b) => cfg.run_summary = b,

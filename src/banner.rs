@@ -187,7 +187,7 @@ mod tests {
     #[test]
     fn ascii_art_is_left_alone() {
         // `$` runs, `$name`, `$(..)`, backticks and unknown `\x` are art, not code
-        let art = "$$$$$M-  $HOME $(x) `y` \\q";
+        let art = "$$$$$M-  $HOME $(x) `y` \\%";
         assert_eq!(text(&render(art, &ctx(), true, None)), vec![art]);
         // but known tokens are tokens: `\_` is a real space
         assert_eq!(text(&render("/\\_/", &ctx(), true, None)), vec!["/ /"]);

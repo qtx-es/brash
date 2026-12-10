@@ -194,6 +194,25 @@ pub fn kind_of(words: &[&str]) -> Option<Kind> {
     None
 }
 
+/// Commands that only take directories: `Tab` offers no files after them.
+const DIRECTORIES_ONLY: &[&str] = &["cd", "pushd", "rmdir", "chdir", "chroot"];
+
+/// Does the line `words` run something that only takes directories (`cd`, or an alias of it)?
+pub fn only_directories(words: &[&str]) -> bool {
+    let Some(mut program) = program_of(words) else { return false };
+    for _ in 0..5 {
+        let name = program.rsplit('/').next().unwrap_or(&program);
+        if DIRECTORIES_ONLY.contains(&name) {
+            return true;
+        }
+        let Some(body) = crate::executor::alias_command(&program) else { return false };
+        let inner: Vec<&str> = body.split_whitespace().collect();
+        let Some(next) = program_of(&inner) else { return false };
+        program = next;
+    }
+    false
+}
+
 /// `found` in the order that suits the program in `before` (what was typed ahead of the word), if it is known.
 /// Run after the order by use: what a program is for goes ahead of what you used with it.
 pub fn arrange(found: &mut [String], before: &str, cwd: &str) {
@@ -270,8 +289,8 @@ mod tests {
 
     #[test]
     fn yours_win_and_a_bang_sends_to_the_end() {
-        set_user(vec![("evince".into(), parse("djvu, .epub !pdf"))]);
-        let kind = for_program("evince").unwrap();
+        set_user(vec![("mupdf".into(), parse("djvu, .epub !pdf"))]);
+        let kind = for_program("mupdf").unwrap();
         assert_eq!((kind.first.clone(), kind.last.clone()), (vec!["djvu".to_string(), "epub".to_string()], vec!["pdf".to_string()]));
         let mut list = names(&["a.pdf", "b.djvu", "c.txt"]);
         sort(&mut list, &kind, &|_| false);
@@ -305,6 +324,22 @@ mod tests {
         assert_eq!(of("sudo evince "), ["b.pdf", "z.PDF", "docs/", "a.txt", "c.png"]);
         // a text editor: what is not text goes last
         assert_eq!(of("vim "), ["docs/", "a.txt", "b.pdf", "c.png", "z.PDF"]);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn cd_is_offered_directories_only() {
+        let d = std::env::temp_dir().join(format!("brash-cd-{}", std::process::id()));
+        std::fs::create_dir_all(d.join("docs")).unwrap();
+        std::fs::write(d.join("docs.txt"), "").unwrap();
+        let of = |line: &str| {
+            let chars: Vec<char> = line.chars().collect();
+            crate::completion::complete_with(&chars, chars.len(), &d.to_string_lossy(), false)
+        };
+        assert_eq!(of("cd d"), ["docs/"]);
+        assert_eq!(of("sudo rmdir d"), ["docs/"]);
+        assert_eq!(of("ls d"), ["docs.txt", "docs/"]);
+        assert!(only_directories(&["pushd"]) && !only_directories(&["ls"]));
         let _ = std::fs::remove_dir_all(&d);
     }
 

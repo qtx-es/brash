@@ -300,6 +300,14 @@ pub struct App {
     pub(crate) env_at_start: Vec<(String, String)>,
     /// until when the bar's lines are lit: a long command just ended
     flash_until: Option<Instant>,
+    /// when the screen was last touched (a key, the mouse): the idle effect waits for this
+    pub last_activity: Instant,
+    /// `brash-timer`: when each one rings, and what it says
+    pub timers: Vec<(Instant, String)>,
+    /// the bar shakes until then (a command failed), and began at
+    glitch_at: Option<Instant>,
+    /// a light runs along the bar since then (the directory changed)
+    sweep_at: Option<Instant>,
     /// the next line of output is one of the striped ones (`zebra`)
     stripe: bool,
     /// the running command has printed a diff (see `look::syntax`)
@@ -610,6 +618,10 @@ impl App {
             held_lines: 0,
             env_at_start: std::env::vars().collect(),
             flash_until: None,
+            last_activity: Instant::now(),
+            timers: Vec::new(),
+            glitch_at: None,
+            sweep_at: None,
             stripe: false,
             in_diff: false,
             history_stamp: None,
@@ -816,6 +828,28 @@ impl App {
     }
 
     /// The lines of the bar are lit (a long command just ended).
+    /// The frame of the rain over the empty screen (`idle_fx`), if it is falling now.
+    pub fn idle_frame(&self) -> Option<u32> {
+        let look = crate::look::get();
+        if look.idle_fx == crate::look::IdleFx::Off || !self.config.animations || !self.config.fixed_bar || self.relay.active || self.exiting || self.is_running() {
+            return None;
+        }
+        let idle = self.last_activity.elapsed();
+        (idle.as_secs() >= u64::from(look.idle_after)).then_some((idle.as_millis() / 80) as u32)
+    }
+
+    /// How much the bar shakes (1.0 down to 0.0) and the frame of it, after a failure (`error_glitch`).
+    pub fn glitch_state(&self) -> Option<(f32, u32)> {
+        let ms = self.glitch_at?.elapsed().as_millis();
+        (ms < 420).then(|| (1.0 - ms as f32 / 420.0, (ms / 45) as u32))
+    }
+
+    /// How far the light has got along the bar (0.0 to 1.0), when the directory just changed (`cd_sweep`).
+    pub fn sweep_state(&self) -> Option<f32> {
+        let ms = self.sweep_at?.elapsed().as_millis();
+        (ms < 450).then(|| (ms / 30) as f32 * 30.0 / 450.0)
+    }
+
     pub fn flash_active(&self) -> bool {
         self.flash_until.is_some_and(|t| Instant::now() < t)
     }
@@ -921,6 +955,9 @@ impl App {
                     }
                 }
                 self.dir_forward.clear();
+            }
+            if self.config.animations && crate::look::get().sweep && !self.cwd.is_empty() {
+                self.sweep_at = Some(Instant::now());
             }
             self.prev_cwd = Some(std::mem::take(&mut self.cwd));
         }
@@ -1334,6 +1371,9 @@ impl App {
         // a command that took a while: the lines of the bar light up for a moment, to see it ended
         if self.config.animations && crate::look::get().fade && duration_ms >= 10_000 {
             self.flash_until = Some(Instant::now() + std::time::Duration::from_millis(900));
+        }
+        if self.config.animations && exit_code != 0 && crate::look::get().glitch {
+            self.glitch_at = Some(Instant::now());
         }
         let ended = LastRun { code: exit_code as i32, ms: duration_ms };
         let ctx = PromptCtx {

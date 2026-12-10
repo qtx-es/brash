@@ -292,8 +292,14 @@ impl App {
         let args = args.trim();
         if args.is_empty() {
             let all = crate::aliases::all();
-            return Ok(if all.is_empty() { vec!["no aliases yet: brash-alias NAME COMMAND".to_string()] } else { all.iter().map(|(n, c)| format!("{n:<10} {c}")).collect() });
+            let mine = crate::aliases::host_names();
+            return Ok(if all.is_empty() { vec!["no aliases yet: brash-alias NAME COMMAND   (--host: only on this machine)".to_string()] } else { all.iter().map(|(n, c)| format!("{n:<10} {c}{}", if mine.contains(n) { format!("   ({} only)", crate::aliases::host_name()) } else { String::new() })).collect() });
         }
+        // `--host NAME COMMAND`: kept for this machine only
+        let (host, args) = match args.strip_prefix("--host") {
+            Some(rest) if rest.starts_with(char::is_whitespace) => (true, rest.trim_start()),
+            _ => (false, args),
+        };
         let (first, rest) = args.split_once(char::is_whitespace).unwrap_or((args, ""));
         if matches!(first, "-d" | "rm" | "remove") {
             let name = rest.trim();
@@ -318,13 +324,56 @@ impl App {
             return Err(format!("{name} is one of brash's own commands"));
         }
         let hides = (crate::completion::on_path(name) && !crate::aliases::all().iter().any(|(n, _)| n == name)).then(|| format!("(it hides the program {name})"));
-        crate::aliases::save(name, &command).map_err(|e| format!("cannot write the file of aliases: {e}"))?;
+        crate::aliases::save(name, &command, host).map_err(|e| format!("cannot write the file of aliases: {e}"))?;
         if let Some(shell) = self.session.as_mut() {
             shell.before_next(crate::aliases::line(name, &command));
         }
-        let mut said = vec![format!("{name} → {command}")];
+        let mut said = vec![format!("{name} → {command}{}", if host { format!("   (only on {})", crate::aliases::host_name()) } else { String::new() })];
         said.extend(hides);
         Ok(said)
+    }
+
+    /// `brash-timer 5m message`: tell me when it is time. Alone it lists them; `stop` takes them all away.
+    fn timer_command(&mut self, args: &str) -> Result<Vec<String>, String> {
+        let args = args.trim();
+        let now = std::time::Instant::now();
+        if args.is_empty() {
+            self.timers.sort_by_key(|t| t.0);
+            return Ok(if self.timers.is_empty() {
+                vec!["no timers: brash-timer 5m \"look at the deploy\"".to_string()]
+            } else {
+                self.timers.iter().map(|(at, text)| format!("in {:<8} {text}", describe_interval(std::time::Duration::from_secs(at.saturating_duration_since(now).as_secs())))).collect()
+            });
+        }
+        if matches!(args, "stop" | "clear" | "off") {
+            let n = std::mem::take(&mut self.timers).len();
+            return Ok(vec![format!("{n} timer{} taken away", if n == 1 { "" } else { "s" })]);
+        }
+        let (first, rest) = args.split_once(char::is_whitespace).unwrap_or((args, ""));
+        let Some(wait) = parse_interval(first).filter(|d| d.as_secs() >= 1 || first.ends_with("ms")) else {
+            return Err("brash-timer TIME [message]   (TIME: 90, 30s, 5m, 2h; brash-timer alone lists them, stop clears them)".to_string());
+        };
+        let text = rest.trim().trim_matches(|c| c == '"' || c == '\'').to_string();
+        let text = if text.is_empty() { format!("{} are up", describe_interval(wait)) } else { text };
+        self.timers.push((now + wait, text.clone()));
+        Ok(vec![format!("in {}: {text}", describe_interval(wait))])
+    }
+
+    /// A timer that has run out: said on the bar, in the output and, if you are elsewhere, to the terminal.
+    pub fn poll_timers(&mut self) {
+        let now = std::time::Instant::now();
+        if !self.timers.iter().any(|t| t.0 <= now) {
+            return;
+        }
+        let (due, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut self.timers).into_iter().partition(|t| t.0 <= now);
+        self.timers = waiting;
+        for (_, text) in due {
+            self.show_toast(format!("⏰ {text}"));
+            self.scrollback.push(crate::ui::ansi_line(&format!("⏰ {text}")));
+            let how = if self.config.notify == crate::notify::How::Off { crate::notify::How::Bell } else { self.config.notify };
+            let how = if how == crate::notify::How::Command { crate::notify::How::Bell } else { how };
+            self.notice.extend(crate::notify::sequence(how, "brash", &text).unwrap_or_default());
+        }
     }
 
     /// `brash-every [SECONDS] COMMAND`: run it again and again, saying if the output changed.
@@ -350,6 +399,9 @@ impl App {
 
     /// The command ended after a while, or you asked (`brash-notify`): tell if you are elsewhere.
     pub(crate) fn tell_ended(&mut self, code: i32, ms: u128) {
+        if self.config.audit_log {
+            crate::audit::record(&self.running_cwd, code, ms, &self.running_command);
+        }
         let forced = std::mem::take(&mut self.notify_next);
         let cfg = &self.config;
         let long = cfg.notify_after > 0 && ms >= u128::from(cfg.notify_after) * 1000;
@@ -649,6 +701,22 @@ impl App {
             "brash-stats" => {
                 let runs: Vec<_> = self.history_store().meta().load().iter().filter_map(|l| crate::recall::Run::parse(l)).collect();
                 Ok(crate::stats::report(&runs))
+            }
+            "brash-timer" => self.timer_command(rest),
+            "brash-log" => {
+                let mut words = rest.split_whitespace();
+                let (n, filter) = match words.next().map(|w| (w, w.parse::<usize>())) {
+                    Some((_, Ok(n))) => (n, words.collect::<Vec<_>>().join(" ")),
+                    Some((first, Err(_))) => (20, std::iter::once(first).chain(words).collect::<Vec<_>>().join(" ")),
+                    None => (20, String::new()),
+                };
+                let mut lines = crate::audit::last(n, &filter);
+                if lines.is_empty() {
+                    lines.push(if self.config.audit_log { "nothing recorded yet".to_string() } else { "nothing is recorded: audit_log = 1 in [style] starts it".to_string() });
+                } else if !self.config.audit_log {
+                    lines.push("(audit_log = 0: no more is being added)".to_string());
+                }
+                Ok(lines)
             }
             "brash-watch" => return self.start_watch(rest),
             "brash-every" => return self.start_every(rest),
