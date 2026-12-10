@@ -130,6 +130,22 @@ pub fn remove(name: &str) -> std::io::Result<bool> {
     write(&list).map(|_| true)
 }
 
+/// When the file of aliases changed and how long it is (another window of brash that wrote to it changes this).
+pub fn stamp() -> Option<(std::time::SystemTime, u64)> {
+    let m = std::fs::metadata(path()?).ok()?;
+    Some((m.modified().ok()?, m.len()))
+}
+
+/// Read the file again, because another window changed it: the aliases that are new or changed, and the names that went.
+pub fn reload() -> (Vec<(String, String)>, Vec<String>) {
+    let before = user();
+    *cache().lock().unwrap_or_else(|e| e.into_inner()) = None;
+    let after = user();
+    let changed = after.iter().filter(|a| !before.contains(a)).cloned().collect();
+    let gone = before.iter().filter(|(n, _)| !after.iter().any(|(m, _)| m == n)).map(|(n, _)| n.clone()).collect();
+    (changed, gone)
+}
+
 /// The aliases as the shell is given them, ahead of a command (`fish`: its own way).
 pub fn definitions(fish: bool) -> String {
     all().iter().map(|(n, c)| if fish { format!("alias {n} {}; ", quote(c)) } else { format!("alias {n}={}; ", quote(c)) }).collect()

@@ -88,6 +88,8 @@ fn entries(recipes: &[crate::recipes::Recipe], keys: &crate::keymap::Keymap) -> 
         configured("Forward to the directory after", crate::keymap::Action::CdForward),
         configured("Put an environment variable on the line", crate::keymap::Action::Variables),
         configured("Show the jobs in the background", crate::keymap::Action::Jobs),
+        configured("Choose one of your recipes", crate::keymap::Action::Recipes),
+        configured("Put sudo before the command (or the last one)", crate::keymap::Action::Sudo),
         Entry { title: "Run a command again every few seconds".into(), how: "brash-every".into(), action: Line("brash-every 5 ".into()) },
         Entry { title: "Give a long command a short name (alias)".into(), how: "brash-alias".into(), action: Line("brash-alias ".into()) },
         Entry { title: "Tell me when a command ends".into(), how: "brash-notify".into(), action: Line("brash-notify ".into()) },
@@ -187,6 +189,13 @@ impl Palette {
         }
         let shown = (0..entries.len()).collect();
         Palette { query: String::new(), entries, shown, selected: 0, verb: "do it", preview: None }
+    }
+
+    /// The recipes you keep, to put one on the line (its `{{holes}}` are filled with Tab).
+    pub fn recipes(all: &[crate::recipes::Recipe]) -> Palette {
+        let entries: Vec<Entry> = all.iter().map(|r| Entry { title: r.name.clone(), how: r.command.clone(), action: Action::Line(crate::recipes::with_holes(&r.command)) }).collect();
+        let shown = (0..entries.len()).collect();
+        Palette { query: String::new(), entries, shown, selected: 0, verb: "put it on the line", preview: None }
     }
 
     /// Those that have every word of what is typed.

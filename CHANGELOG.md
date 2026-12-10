@@ -3,6 +3,25 @@
 `brash-update` prints the entries of the versions after yours before it offers to update.
 The headings are the version numbers (`## 0.1.5`); keep them that way.
 
+## 0.1.34
+- `Alt+S` puts `sudo ` before the line (or takes it off); on an empty line, before the last command, to read it before it runs.
+- `!!`, `!$`, `!^`, `!*`, `!-2`, `!git` and `^old^new` are written out on the line when you press `Enter`, and a second `Enter`
+  runs them (`history_expand = 0` turns it off).
+- `↑` goes first through what was run in this repository or directory, and `Ctrl+R` begins there (`history_scope = "all"` for the old way).
+- `Alt+R` chooses one of your recipes. `brash-diff list` numbers the earlier runs of the last command and `brash-diff N` compares with one.
+- Searching the output (`Alt+/`) takes a regular expression after `re:`.
+- Aliases kept in one window are known in the others (and in their shell) within a second.
+- The panels (Tab, `Ctrl+R`, `Alt+P`) fade in; the progress of a command advances smoothly; a message that does not fit moves along
+  and stays longer; the cursor can be a block, an underline or a colored letter, and blink or breathe (`cursor_style`, `cursor_blink`);
+  the line of the cursor in a command of several lines has its mark lit; a command that took 2 minutes or more ends with a line that says
+  when it ended and how long it took (`long_run_mark`).
+- A `.cast` has a marker for each command and a pause to read what came out.
+- `brash-config` has the new settings (cursor, bar mode, colors, history, progress, questions...), shows the colors of the themes around the
+  chosen one, and `p` shows what saving would change in `brash.conf`.
+- Fixes: the passphrase asked by a program that has the screen (`ssh`, `ssh-add`) says that it is hidden; the first command no longer arrives
+  garbled when the startup files of the shell are slow; the fade of the message includes its rounded ends; `brash-themes` groups the themes
+  by background.
+
 ## 0.1.33
 - The first command no longer arrives garbled (or lost) when the startup files of the persistent shell take time or read the terminal: it is typed once the shell says it is ready.
 

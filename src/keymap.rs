@@ -24,17 +24,23 @@ pub enum Action {
     CdForward,
     Variables,
     Jobs,
+    /// `sudo ` before what is written (the last command, on an empty line)
+    Sudo,
+    /// the recipes you keep
+    Recipes,
     /// `↑` through the commands that begin like what is written
     HistoryUp,
     HistoryDown,
 }
 
 /// Every action: its name in `[keys]`, and its key if the file says nothing.
-pub const ACTIONS: [(Action, &str, &str); 6] = [
+pub const ACTIONS: [(Action, &str, &str); 8] = [
     (Action::CdBack, "cd_back", "alt+left"),
     (Action::CdForward, "cd_forward", "alt+right"),
     (Action::Variables, "variables", "alt+v"),
     (Action::Jobs, "jobs", "alt+j"),
+    (Action::Sudo, "sudo", "alt+s"),
+    (Action::Recipes, "recipes", "alt+r"),
     (Action::HistoryUp, "history_up", "alt+up"),
     (Action::HistoryDown, "history_down", "alt+down"),
 ];

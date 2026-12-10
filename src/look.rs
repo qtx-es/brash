@@ -40,6 +40,44 @@ pub struct Look {
     pub syntax: bool,
     /// what goes between one command and the next
     pub gap: Gap,
+    /// how the cursor of the line looks, and how it moves
+    pub cursor: CursorStyle,
+    pub cursor_blink: Blink,
+    /// a command that took this many seconds or more gets a line that says when it ended (0: none)
+    pub long_run: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum CursorStyle {
+    Block,
+    Underline,
+    /// the letter in the accent color, bold
+    Soft,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Blink {
+    Still,
+    Blinking,
+    Breathing,
+}
+
+pub fn parse_cursor(s: &str) -> Option<CursorStyle> {
+    match s.trim().to_ascii_lowercase().as_str() {
+        "block" | "" => Some(CursorStyle::Block),
+        "underline" | "line" => Some(CursorStyle::Underline),
+        "soft" | "color" => Some(CursorStyle::Soft),
+        _ => None,
+    }
+}
+
+pub fn parse_blink(s: &str) -> Option<Blink> {
+    match s.trim().to_ascii_lowercase().as_str() {
+        "0" | "still" | "none" | "off" | "" => Some(Blink::Still),
+        "1" | "blink" | "on" => Some(Blink::Blinking),
+        "breathe" | "breath" => Some(Blink::Breathing),
+        _ => None,
+    }
 }
 
 /// The line before each command.
@@ -63,6 +101,9 @@ const DEFAULT: Look = Look {
     indent_guides: false,
     syntax: true,
     gap: Gap::Blank,
+    cursor: CursorStyle::Block,
+    cursor_blink: Blink::Still,
+    long_run: 120,
 };
 
 impl Default for Look {
@@ -271,6 +312,65 @@ pub fn lerp(a: (u8, u8, u8), b: (u8, u8, u8), t: f32) -> Color {
     let t = t.clamp(0.0, 1.0);
     let m = |x: u8, y: u8| (f32::from(x) + (f32::from(y) - f32::from(x)) * t).round() as u8;
     Color::Rgb(m(a.0, b.0), m(a.1, b.1), m(a.2, b.2))
+}
+
+/// The RGB of a color, to fade it: a basic color is taken as the usual one of terminals.
+pub(crate) fn rgb_of(c: Color) -> Option<Color> {
+    use Color::*;
+    let (r, g, b) = match c {
+        Rgb(r, g, b) => (r, g, b),
+        Red => (205, 49, 49),
+        Green => (13, 188, 121),
+        Yellow => (229, 229, 16),
+        Blue => (36, 114, 200),
+        Magenta => (188, 63, 188),
+        Cyan => (17, 168, 205),
+        LightRed => (241, 76, 76),
+        LightGreen => (35, 209, 139),
+        LightYellow => (245, 245, 67),
+        LightBlue => (59, 142, 234),
+        LightMagenta => (214, 112, 214),
+        LightCyan => (41, 184, 219),
+        _ => return None,
+    };
+    Some(Rgb(r, g, b))
+}
+
+/// The terminal's background, as far as it can be told (COLORFGBG says if it is light); a fade goes towards it.
+pub(crate) fn terminal_background() -> Color {
+    let light = std::env::var("COLORFGBG").ok().and_then(|v| v.rsplit(';').next().map(str::to_string)).is_some_and(|b| b == "7" || b == "15");
+    if light { Color::Rgb(250, 250, 250) } else { Color::Rgb(24, 24, 28) }
+}
+
+/// What a cell is drawn in, as an RGB (the terminal's own text color, which is not known, as the opposite of its background).
+fn cell_rgb(c: Color, base: Color) -> Option<Color> {
+    match c {
+        Color::Reset => Some(if matches!(base, Color::Rgb(r, _, _) if r > 128) { Color::Rgb(40, 40, 40) } else { Color::Rgb(215, 215, 215) }),
+        other => rgb_of(other),
+    }
+}
+
+/// The cells of `rect` as they would be at `level` (1: as they are, 0: the terminal's background): the colors of
+/// the text go into the background. A color that cannot be mixed (indexed, for instance) goes faint at the half.
+pub fn fade_cells(buf: &mut ratatui::buffer::Buffer, rect: ratatui::layout::Rect, level: f32) {
+    use ratatui::style::Modifier;
+    let rect = rect.intersection(buf.area);
+    let base = terminal_background();
+    let level = level.clamp(0.0, 1.0);
+    for y in rect.top()..rect.bottom() {
+        for x in rect.left()..rect.right() {
+            let cell = &mut buf[(x, y)];
+            // (a blank has no color of its own: it takes that of the text, so that words are not cut by codes)
+            if cell.symbol().trim().is_empty() && cell.fg != Color::Reset {
+                continue;
+            }
+            match cell_rgb(cell.fg, base) {
+                Some(fg) => cell.fg = mix(base, fg, level),
+                None if level < 0.5 => cell.modifier.insert(Modifier::DIM),
+                None => {}
+            }
+        }
+    }
 }
 
 /// A color between two of the theme (when both are RGB; otherwise the second).

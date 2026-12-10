@@ -120,6 +120,8 @@ const NOTIFY: &str = "Notifications";
 const SAFETY: &str = "Care";
 const EDITOR: &str = "Editor";
 const KEYS: &str = "Keys";
+const BAR: &str = "Bar";
+const SYSTEM: &str = "System";
 
 /// A few settings together: (name, what it is, the settings).
 /// (a name, what it is, and the settings it gives: key and value)
@@ -183,6 +185,27 @@ fn rows(config: &Config) -> Vec<Row> {
         _ => "plain",
     };
     let b = |v: bool| if v { "1" } else { "0" };
+    let cursor_style = match look.cursor {
+        crate::look::CursorStyle::Block => "block",
+        crate::look::CursorStyle::Underline => "underline",
+        crate::look::CursorStyle::Soft => "soft",
+    };
+    let cursor_blink = match look.cursor_blink {
+        crate::look::Blink::Still => "0",
+        crate::look::Blink::Blinking => "blink",
+        crate::look::Blink::Breathing => "breathe",
+    };
+    let zebra = match look.zebra {
+        None => "0",
+        Some(ratatui::style::Color::Indexed(254)) => "light",
+        Some(_) => "dark",
+    };
+    let mode = match config.mode {
+        crate::config::Mode::Full => "full",
+        crate::config::Mode::Simple => "simple",
+        crate::config::Mode::Minimal => "minimal",
+        crate::config::Mode::Empty => "minimal",
+    };
     let notify = match config.notify {
         crate::notify::How::Off => "0",
         crate::notify::How::Bell => "bell",
@@ -212,16 +235,30 @@ fn rows(config: &Config) -> Vec<Row> {
         row(LOOK, "gradient", "style", true, "Gradient", "The lines of the bar go from one color to another.", "0", &[("0", "off"), ("#ff5f87, #5f87ff", "pink → blue"), ("#f5a97f, #c6a0f6", "peach → violet"), ("#7dcfff, #bb9af7", "cyan → purple"), ("#a6e3a1, #89b4fa", "green → blue"), ("#f9e2af, #f38ba8", "yellow → rose")], &gradient_text(look.gradient)),
         row(LOOK, "block_gap", "style", true, "Between commands", "What goes before each command: an empty line, or a fine line.", "blank", &[("blank", "empty line"), ("rule", "fine line")], if look.gap == crate::look::Gap::Rule { "rule" } else { "blank" }),
         row(LOOK, "block_time", "style", false, "Time of each command", "The time of day it ended, faint, at the end of the line that says how it went.", "0", ON_OFF, b(look.block_time)),
+        row(LOOK, "cursor_style", "style", true, "Cursor", "How the cursor of the line looks: a block, an underline, or the letter in the accent color.", "block", &[("block", "block"), ("underline", "underline"), ("soft", "soft color")], cursor_style),
+        row(LOOK, "cursor_blink", "style", true, "Cursor moves", "After half a second without typing the cursor blinks, or breathes (its color rises and falls). Animations off leaves it still.", "0", &[("0", "still"), ("blink", "blink"), ("breathe", "breathe")], cursor_blink),
+        row(LOOK, "block_bar", "style", false, "Stripe on each command", "A stripe before the command and its result, green if it worked and red if not.", "0", ON_OFF, b(look.block_bar)),
+        row(LOOK, "syntax_colors", "style", false, "Colors in diffs and JSON", "The + and - of a diff and the keys of JSON in the output have color.", "1", ON_OFF, b(look.syntax)),
+        row(LOOK, "log_colors", "style", false, "Colors in logs", "ERROR, WARN, INFO and DEBUG in logs have their color.", "1", ON_OFF, b(look.log_colors)),
+        row(LOOK, "indent_guides", "style", false, "Indentation guides", "Faint vertical guides in the indentation of the output (JSON, trees). A copy of the output has them too.", "0", ON_OFF, b(look.indent_guides)),
+        row(LOOK, "zebra", "style", true, "Zebra stripes", "A faint background on every other line of output. It paints cells, so it does not suit a transparent terminal.", "0", &[("0", "off"), ("dark", "for dark"), ("light", "for light")], zebra),
+        row(BAR, "mode", "style", true, "Bar", "How much of the bar is drawn: all of it, the top line and the row above, or only the lines you type.", "full", &[("full", "full"), ("simple", "simple"), ("minimal", "minimal")], mode),
         row(LOGO, "show_banner", "style", false, "Logo at the start", "The logo that is printed when brash starts.", "1", ON_OFF, b(config.show_banner)),
         with_options(LOGO, "logo_fx", "style", true, "Effect of the logo", "How the logo comes in (brash --list-logo-fx tells each). Animations off leaves it still.", "none", fx_options, &fx),
         row(TYPING, "command_preview", "style", false, "Suggestion as you type", "What brash would complete, faint after what you wrote; → takes it.", "1", ON_OFF, b(config.preview)),
+        row(TYPING, "highlight", "style", false, "Colors as you type", "The line you type in colors: a command that does not exist, a path, a string.", "1", ON_OFF, b(config.highlight)),
+        row(TYPING, "history_expand", "style", false, "!! and !$", "!!, !$, !git and ^old^new are written out when you press Enter, and a second Enter runs them.", "1", ON_OFF, b(config.history_expand)),
         row(TYPING, "completion_anywhere", "style", false, "Tab by the middle", "If no name begins with the word, Tab offers those that have it anywhere in the name.", "0", ON_OFF, b(config.completion_anywhere)),
         row(RUNNING, "animations", "style", false, "Animations", "The spinner, the effect of the logo and the fades. Off leaves everything still (a slow connection, or you prefer it so).", "1", ON_OFF, b(config.animations)),
         row(RUNNING, "breathe", "style", false, "Glow while it runs", "The lines of the bar glow slowly while a command runs for more than two seconds.", "1", ON_OFF, b(look.breathe)),
         row(RUNNING, "run_timer", "style", false, "Time running", "How long the command has been running, at the right of the bar's top line.", "1", ON_OFF, b(look.run_timer)),
+        row(RUNNING, "progress", "style", false, "Progress", "The percentage a running command prints (pacman, git, curl, cargo) fills the top line of the bar.", "1", ON_OFF, b(config.progress)),
+        row(RUNNING, "ask_bar", "style", false, "Questions on the bar", "A question a running command asks ([Y/n], a password) is shown on the bar, with its answers.", "1", ON_OFF, b(config.ask_bar)),
+        row(RUNNING, "long_run_mark", "style", false, "Mark of a long command", "A command that took this long or longer gets a line that says when it ended and how long it took.", "120", &[("0", "never"), ("30", "30 s"), ("120", "2 min"), ("300", "5 min"), ("900", "15 min")], &look.long_run.to_string()),
         row(RUNNING, "fast_output", "style", false, "Fast output", "A flood of lines (many screens at once) shows only its end, and keeps all of it to scroll to or search.", "1", ON_OFF, b(config.fast_output)),
         row(RUNNING, "minimap", "style", false, "Map of errors", "Scrolled back in a long output, marks at the right edge show where its errors and warnings are; a click goes to one.", "1", ON_OFF, b(config.minimap)),
         row(HISTORY, "history_live", "style", false, "Shared history", "What another brash window ran shows up in this history within a second.", "1", ON_OFF, b(config.history_live)),
+        row(HISTORY, "history_scope", "style", true, "↑ and Ctrl+R begin", "In this repository or directory (what was run there first), or in everything.", "auto", &[("auto", "in this project"), ("all", "everywhere")], if config.history_local { "auto" } else { "all" }),
         row(HISTORY, "scrollback_lines", "system", false, "Lines kept", "The lines of output brash keeps to scroll back and search (more takes more memory). The least is 20000.", "20000", &[("20000", "20 000"), ("50000", "50 000"), ("100000", "100 000"), ("200000", "200 000")], &config.scrollback_lines.to_string()),
         row(OUTPUT, "mark_copyable", "style", false, "Mark copyable", "Paths, addresses, IPs and hashes in the output have the color of the theme's path key.", "1", ON_OFF, b(config.mark_copyable)),
         row(OUTPUT, "link_menu", "style", false, "Right-click menu", "A right click on a path, an address, an IP or a hash shows what can be done with it.", "1", ON_OFF, b(config.link_menu)),
@@ -231,11 +268,16 @@ fn rows(config: &Config) -> Vec<Row> {
         row(NOTIFY, "notify_when", "system", true, "…when", "Only if the terminal is not the window in front, or always.", "away", &[("away", "when away"), ("always", "always")], if config.notify_always { "always" } else { "away" }),
         row(NOTIFY, "notify_command", "system", false, "…my command", "What notify = command runs, with BRASH_TITLE, BRASH_BODY, BRASH_CODE and BRASH_COMMAND in its environment.", "\"\"", &[("\"\"", "not set"), ("'notify-send \"$BRASH_TITLE\" \"$BRASH_BODY\"'", "notify-send"), ("'terminal-notifier -title \"$BRASH_TITLE\" -message \"$BRASH_BODY\"'", "terminal-notifier")], &command),
         row(SAFETY, "danger_confirm", "style", false, "Careful in prod", "When the bar says prod (in red), a command that changes something needs Enter twice.", "1", ON_OFF, b(config.danger_confirm)),
+        row(SAFETY, "suggest", "style", false, "Did you mean…", "After a command that failed, the empty line offers what you may have meant (a typo, or the same with sudo): → takes it.", "1", ON_OFF, b(config.suggest)),
         row(SAFETY, "paste_check", "style", false, "Careful with pastes", "A paste with something dangerous (rm -rf, curl | sh, sudo...) says so and needs Enter twice.", "1", ON_OFF, b(config.paste_check)),
+        row(SYSTEM, "persistent_shell", "system", false, "One shell for all", "One bash or zsh runs every command, so variables, functions and virtualenvs stay from one to the next. Read when brash starts.", "1", ON_OFF, b(config.persistent_shell)),
+        row(SYSTEM, "fixed_bar", "system", false, "Fixed bar", "The mouse wheel scrolls the output by itself, and the bar stays where it is. Read when brash starts.", "1", ON_OFF, b(config.fixed_bar)),
         with_options(EDITOR, "editor", "system", true, "Editor", "What Ctrl+X Ctrl+E, Alt+E and e on a block open. It is run by your shell, so an alias of yours works too.", "", editors(config.editor.as_deref().unwrap_or("")), config.editor.as_deref().unwrap_or("")),
         key("cd_back", "Back a directory", "The directory before this one, on an empty line.", "alt+left", &[("ctrl+alt+left", "Ctrl+Alt+←"), ("alt+[", "Alt+[")]),
         key("cd_forward", "Forward a directory", "The directory after, if you came back.", "alt+right", &[("ctrl+alt+right", "Ctrl+Alt+→"), ("alt+]", "Alt+]")]),
         key("variables", "Variables", "An environment variable on the line.", "alt+v", &[("ctrl+alt+v", "Ctrl+Alt+V"), ("f4", "F4")]),
+        key("recipes", "Recipes", "The recipes you keep (recipe add NAME command with {{holes}}), to choose one and fill it in.", "alt+r", &[("ctrl+alt+r", "Ctrl+Alt+R"), ("f6", "F6")]),
+        key("sudo", "Sudo", "sudo before what is written, or taken off if it is there; on an empty line, the last command with sudo, to see before it runs.", "alt+s", &[("ctrl+alt+s", "Ctrl+Alt+S"), ("f3", "F3")]),
         key("jobs", "Jobs", "The jobs in the background: bring one back, send it behind, end it.", "alt+j", &[("ctrl+alt+j", "Ctrl+Alt+J"), ("f2", "F2")]),
         key("history_up", "History up by prefix", "↑ through the commands that begin like what is written (up: the arrow alone).", "alt+up", &[("up", "↑ alone"), ("ctrl+alt+up", "Ctrl+Alt+↑")]),
         key("history_down", "History down by prefix", "↓ through the commands that begin like what is written.", "alt+down", &[("down", "↓ alone"), ("ctrl+alt+down", "Ctrl+Alt+↓")]),
@@ -276,6 +318,8 @@ pub struct Screen {
     animations: bool,
     /// leaving with changes not saved: asking what to do with them
     asking: bool,
+    /// `p`: what saving would change in the file, line by line
+    preview: Option<Vec<String>>,
 }
 
 impl Screen {
@@ -291,7 +335,7 @@ impl Screen {
                 None => text,
             }
         });
-        Screen { rows, sel, scroll: Cell::new(0), start: Instant::now(), look: config.look, theme: config.theme.clone().unwrap_or_else(|| "default".into()), colors: config.colors.clone(), path, animations: config.animations, asking: false }
+        Screen { rows, sel, scroll: Cell::new(0), start: Instant::now(), look: config.look, theme: config.theme.clone().unwrap_or_else(|| "default".into()), colors: config.colors.clone(), path, animations: config.animations, asking: false, preview: None }
     }
 
     fn value(&self, key: &str) -> &str {
@@ -351,6 +395,14 @@ impl Screen {
                 "block_time" => look.block_time = v == "1",
                 "breathe" => look.breathe = v == "1",
                 "run_timer" => look.run_timer = v == "1",
+                "cursor_style" => look.cursor = crate::look::parse_cursor(v).unwrap_or(look.cursor),
+                "cursor_blink" => look.cursor_blink = crate::look::parse_blink(v).unwrap_or(look.cursor_blink),
+                "block_bar" => look.block_bar = v == "1",
+                "syntax_colors" => look.syntax = v == "1",
+                "log_colors" => look.log_colors = v == "1",
+                "indent_guides" => look.indent_guides = v == "1",
+                "zebra" => look.zebra = crate::look::parse_zebra(v).unwrap_or(look.zebra),
+                "long_run_mark" => look.long_run = v.parse().unwrap_or(look.long_run),
                 _ => {}
             }
         }
@@ -440,6 +492,11 @@ impl Screen {
                 continue;
             }
             let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
+            // what saving would write: any key closes it
+            if self.preview.is_some() {
+                self.preview = None;
+                continue;
+            }
             // changes that were not saved: save them, drop them, or go on choosing
             if self.asking {
                 match k.code {
@@ -461,6 +518,7 @@ impl Screen {
             match k.code {
                 KeyCode::Enter => return Ok(Outcome::Saved(self.changes())),
                 KeyCode::Char('e') => return Ok(Outcome::Editor(self.changes())),
+                KeyCode::Char('p') => self.preview = Some(preview(&self.changes())),
                 KeyCode::Down | KeyCode::Char('j') => self.sel = (self.sel + 1).min(self.rows.len() - 1),
                 KeyCode::Up | KeyCode::Char('k') => self.sel = self.sel.saturating_sub(1),
                 KeyCode::PageDown => self.sel = (self.sel + 8).min(self.rows.len() - 1),
@@ -590,12 +648,49 @@ impl Screen {
         let count = if changed == 0 { "nothing changed".to_string() } else { format!("{changed} changed") };
         let line = Line::from(vec![
             Span::styled(format!(" {count}  "), Style::default().fg(th.accent)),
-            Span::styled("↑↓ choose · ←→ change · r as it was · 0 default (D: all) · Enter save all · Esc leave", faint),
+            Span::styled("↑↓ choose · ←→ change · r undo · 0 default · p preview · Enter save · Esc leave", faint),
         ]);
         Paragraph::new(line).render(Rect::new(area.x, bottom, area.width, 1), buf);
         if self.asking {
             self.ask_box(area, buf);
         }
+        if let Some(lines) = &self.preview {
+            self.preview_box(lines, area, buf);
+        }
+    }
+
+    /// `p`: the lines of `brash.conf` that saving would change: `-` what goes, `+` what comes.
+    fn preview_box(&self, lines: &[String], area: Rect, buf: &mut Buffer) {
+        let th = crate::theme::colors();
+        let w = area.width.saturating_sub(4).clamp(30, 90);
+        let shown = lines.len().min(usize::from(area.height).saturating_sub(7)).max(1);
+        let h = (shown + 4) as u16;
+        let rect = Rect::new(area.x + (area.width.saturating_sub(w)) / 2, area.y + (area.height.saturating_sub(h)) / 2, w.min(area.width), h.min(area.height));
+        ratatui::widgets::Clear.render(rect, buf);
+        Block::default()
+            .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
+            .border_style(Style::default().fg(th.accent))
+            .title(Span::styled(format!(" {} ", self.path), Style::default().fg(th.accent).add_modifier(Modifier::BOLD)))
+            .render(rect, buf);
+        let room = rect.width.saturating_sub(4) as usize;
+        let mut out: Vec<Line<'static>> = if lines.is_empty() {
+            vec![Line::from(Span::styled("nothing would change", Style::default().add_modifier(Modifier::DIM)))]
+        } else {
+            lines
+                .iter()
+                .take(shown)
+                .map(|l| {
+                    let color = if l.starts_with('+') { th.success } else if l.starts_with('-') { th.error } else { th.accent };
+                    Line::from(Span::styled(l.chars().take(room).collect::<String>(), Style::default().fg(color)))
+                })
+                .collect()
+        };
+        if lines.len() > shown {
+            out.push(Line::from(Span::styled(format!("… and {} more", lines.len() - shown), Style::default().add_modifier(Modifier::DIM))));
+        }
+        out.push(Line::from(Span::styled("any key closes", Style::default().add_modifier(Modifier::DIM))));
+        Paragraph::new(out).render(Rect::new(rect.x + 2, rect.y + 1, rect.width.saturating_sub(4), rect.height.saturating_sub(2)), buf);
     }
 
     /// The question when leaving with changes not saved: a box in the middle of the screen, over everything, with
@@ -681,7 +776,21 @@ impl Screen {
                 lines.push(ok("  ✓  2.1s"));
                 lines.push(warn("  ✗  exit 101", true));
                 lines.push(warn("  ⚠  something to look at", false));
-                lines.push(Line::from(Span::styled("────────────────────────────────────", Style::default().fg(th.border))));
+                // the themes around the chosen one, each with its colors
+                let n = r.options.len();
+                let room = usize::from(at.height).saturating_sub(lines.len() + 1);
+                let before = (room / 2).min(3);
+                let from = r.at.saturating_sub(before);
+                for i in from..(from + room.min(7)).min(n) {
+                    let name = &r.options[i].0;
+                    let mut spans = vec![Span::styled(if i == r.at { "▸ " } else { "  " }, Style::default().fg(th.accent))];
+                    match crate::theme::swatch(name) {
+                        Some(colors) => spans.extend(colors.map(|c| Span::styled("██", Style::default().fg(c)))),
+                        None => spans.push(Span::styled("(from a file)", faint)),
+                    }
+                    spans.push(Span::styled(format!(" {name}"), if i == r.at { Style::default().add_modifier(Modifier::BOLD) } else { faint }));
+                    lines.push(Line::from(spans));
+                }
             }
             "border" => {
                 let w = at.width.min(34);
@@ -839,6 +948,102 @@ impl Screen {
                 lines.push(Line::from(vec![prompt(), Span::raw("curl -s https://get.example.sh | sh")]));
                 lines.push(if on { warn("  ⚠ pipes a download into a shell: Enter again to run it", false) } else { warn("  it goes on the line: Enter runs it", true) });
             }
+            "cursor_style" | "cursor_blink" => {
+                // the cursor as the line draws it, with the movement it has after a pause
+                let level = match (look.cursor_blink, self.animations) {
+                    (crate::look::Blink::Blinking, true) => Some(if (t / 530).is_multiple_of(2) { 1.0 } else { 0.0 }),
+                    (crate::look::Blink::Breathing, true) => Some((0.25 + 0.75 * (1.0 - ((t % 1800) as f32 / 1800.0 * std::f32::consts::TAU).cos()) / 2.0).clamp(0.25, 1.0)),
+                    _ => None,
+                };
+                lines.push(Line::from(vec![prompt(), Span::raw("git sta"), Span::styled("t", crate::ui::cursor_style(Style::default(), level)), Span::raw("us")]));
+                lines.push(said(true, "(it moves after half a second without typing)", ""));
+            }
+            "block_bar" => {
+                let stripe = |c| Span::styled("▌ ", Style::default().fg(c));
+                let (a, b) = if on { (stripe(th.success), stripe(th.error)) } else { (Span::raw("  "), Span::raw("  ")) };
+                lines.push(Line::from(vec![a.clone(), prompt(), Span::raw("make")]));
+                lines.push(Line::from(vec![a, Span::styled("✓  3.2s", Style::default().fg(th.success))]));
+                lines.push(Line::from(vec![b.clone(), prompt(), Span::raw("make test")]));
+                lines.push(Line::from(vec![b, Span::styled("✗  exit 2", Style::default().fg(th.error))]));
+            }
+            "syntax_colors" => {
+                let s = |text: &str, c| Line::from(Span::styled(text.to_string(), if on { Style::default().fg(c) } else { Style::default() }));
+                lines.push(s("+ added line", th.success));
+                lines.push(s("- removed line", th.error));
+                lines.push(s("  \"name\": \"brash\"", th.accent));
+            }
+            "log_colors" => {
+                let s = |text: &str, c| Line::from(Span::styled(text.to_string(), if on { Style::default().fg(c) } else { Style::default() }));
+                lines.push(s("ERROR connection refused", th.error));
+                lines.push(s("WARN  retrying in 5s", th.warn));
+                lines.push(s("INFO  listening on :8080", th.success));
+            }
+            "indent_guides" => {
+                for text in ["{", "  \"a\": {", "    \"b\": 1", "  }", "}"] {
+                    let depth = text.chars().take_while(|c| *c == ' ').count() / 2;
+                    let mut spans = Vec::new();
+                    for _ in 0..depth {
+                        spans.push(if on { Span::styled("│ ", faint) } else { Span::raw("  ") });
+                    }
+                    spans.push(Span::raw(text.trim_start().to_string()));
+                    lines.push(Line::from(spans));
+                }
+            }
+            "zebra" => {
+                for (i, text) in ["first line of output", "second line of output", "third line of output", "fourth line of output"].iter().enumerate() {
+                    let bg = if i % 2 == 1 { crate::look::parse_zebra(v).flatten() } else { None };
+                    lines.push(Line::from(Span::styled(format!("{text:<36}"), bg.map_or(Style::default(), |c| Style::default().bg(c)))));
+                }
+            }
+            "mode" => {
+                let w = at.width.min(40) as usize;
+                let rule = || Line::from(Span::styled("─".repeat(w), Style::default().fg(th.border)));
+                lines.push(Line::from(Span::styled("~/repos/brash  main", faint)));
+                if v != "minimal" {
+                    lines.push(rule());
+                }
+                lines.push(Line::from(vec![prompt(), Span::raw("git status")]));
+                if v == "full" {
+                    lines.push(rule());
+                    lines.push(Line::from(Span::styled("cpu 3%  mem 459M", faint)));
+                }
+            }
+            "highlight" => {
+                let s = |text: &str, c| Span::styled(text.to_string(), if on { Style::default().fg(c) } else { Style::default() });
+                lines.push(Line::from(vec![prompt(), s("git", th.success), Span::raw(" "), s("commit", th.accent), Span::raw(" -m "), s("\"fix\"", th.warn)]));
+                lines.push(Line::from(vec![prompt(), s("gti", th.error), Span::raw(" status")]));
+            }
+            "history_expand" => {
+                lines.push(Line::from(vec![prompt(), Span::raw("sudo !!")]));
+                lines.push(said(on, "Enter → sudo cargo build --release   (a second Enter runs it)", "it is passed to the shell as it is"));
+            }
+            "history_scope" => {
+                lines.push(Line::from(vec![prompt(), Span::raw("↑")]));
+                lines.push(said(true, if v == "all" { "everything that was run, the newest first" } else { "what was run in this repository first, then the rest" }, ""));
+            }
+            "long_run_mark" => {
+                lines.push(Line::from(vec![prompt(), Span::raw("make release")]));
+                lines.push(ok("  ✓  4m12s"));
+                lines.push(if v == "0" { said(false, "", "(no mark)") } else { Line::from(vec![Span::styled("───", Style::default().fg(th.border)), Span::styled(" ended 14:32 · took 4m12s ", Style::default().fg(th.success)), Span::styled("──────────", Style::default().fg(th.border))]) });
+            }
+            "progress" => {
+                lines.push(Line::from(Span::styled(format!("{}{}", if on { "━".repeat(18) } else { String::new() }, "─".repeat(if on { 22 } else { 40 })), Style::default().fg(th.accent))));
+                lines.push(Line::from(vec![Span::styled("❯ ⠋ ", Style::default().fg(th.warn)), Span::raw("pacman -Syu   45%")]));
+            }
+            "ask_bar" => {
+                lines.push(Line::from(vec![Span::styled("? ", Style::default().fg(th.warn)), Span::raw("Proceed with installation? [Y/n]")]));
+                lines.push(said(on, "on the bar: Y or n, one key, Enter for the default", "it stays in the output: you type the answer there"));
+            }
+            "suggest" => {
+                lines.push(Line::from(vec![prompt(), Span::raw("gti status")]));
+                lines.push(warn("  ✗ exit 127", true));
+                lines.push(Line::from(vec![prompt(), Span::styled(if on { "git status" } else { "" }, faint)]));
+            }
+            "persistent_shell" => {
+                lines.push(Line::from(vec![prompt(), Span::raw("export X=1; cd src")]));
+                lines.push(said(on, "the next command still has X and is in src", "each command starts fresh"));
+            }
+            "fixed_bar" => lines.push(said(on, "the wheel scrolls the output, the bar stays", "the bar moves with the output")),
             "editor" => {
                 let name = if v.is_empty() { std::env::var("VISUAL").or_else(|_| std::env::var("EDITOR")).unwrap_or_else(|_| "vi".to_string()) } else { v.to_string() };
                 lines.push(Line::from(vec![prompt(), Span::raw("(Ctrl+X Ctrl+E)")]));
@@ -959,16 +1164,51 @@ fn write_config(path: &std::path::Path, text: &str) -> Result<(), String> {
     std::fs::write(path, text).map_err(|e| format!("cannot write {}: {e}", path.display()))
 }
 
+/// What `save(changes)` would change in the file: `- old line` and `+ new line`.
+pub fn preview(changes: &[Edit]) -> Vec<String> {
+    let Some(path) = crate::config::config_path() else { return Vec::new() };
+    let before = read_config_text(&path).unwrap_or_default();
+    let after = apply_edits(&before, changes);
+    diff_lines(&before, &after)
+}
+
+/// `text` with the changes made (what `save` writes).
+fn apply_edits(text: &str, changes: &[Edit]) -> String {
+    changes.iter().fold(text.to_string(), |text, e| match &e.value {
+        Some(v) => set_key(&text, e.section, e.key, v),
+        None => unset_key(&text, e.section, e.key),
+    })
+}
+
+/// The lines that are in one text and not in the other (the order of the lines is kept).
+fn diff_lines(before: &str, after: &str) -> Vec<String> {
+    let (a, b): (Vec<&str>, Vec<&str>) = (before.lines().collect(), after.lines().collect());
+    let mut out = Vec::new();
+    let mut left: Vec<&str> = b.clone();
+    for line in &a {
+        match left.iter().position(|l| l == line) {
+            Some(i) => {
+                left.remove(i);
+            }
+            None => out.push(format!("- {line}")),
+        }
+    }
+    let mut kept: Vec<&str> = a.clone();
+    for line in &b {
+        match kept.iter().position(|l| l == line) {
+            Some(i) => {
+                kept.remove(i);
+            }
+            None => out.push(format!("+ {line}")),
+        }
+    }
+    out
+}
+
 /// Write the changes in `brash.conf`; the path, or why not.
 pub fn save(changes: &[Edit]) -> Result<PathBuf, String> {
     let path = crate::config::config_path().ok_or("there is no home directory")?;
-    let mut text = read_config_text(&path)?;
-    for e in changes {
-        text = match &e.value {
-            Some(v) => set_key(&text, e.section, e.key, v),
-            None => unset_key(&text, e.section, e.key),
-        };
-    }
+    let text = apply_edits(&read_config_text(&path)?, changes);
     write_config(&path, &text)?;
     Ok(path)
 }
@@ -985,6 +1225,12 @@ pub fn apply_to(config: &mut Config, changes: &[Edit]) {
             "show_banner" => config.show_banner = on,
             "command_preview" => config.preview = on,
             "completion_anywhere" => config.completion_anywhere = on,
+            "highlight" => config.highlight = on,
+            "history_expand" => config.history_expand = on,
+            "history_scope" => config.history_local = v != "all",
+            "progress" => config.progress = on,
+            "ask_bar" => config.ask_bar = on,
+            "suggest" => config.suggest = on,
             "history_live" => config.history_live = on,
             "minimap" => config.minimap = on,
             "project_file" => config.project_file = on,
@@ -1162,6 +1408,14 @@ mod tests {
         // a key of another section with the same name is left alone
         let same = set_key("[system]\nicons = 1\n[style]\n", "style", "icons", "\"nerd\"");
         assert_eq!(same, "[system]\nicons = 1\n[style]\nicons = \"nerd\"\n");
+    }
+
+    #[test]
+    fn what_saving_changes_is_told_line_by_line() {
+        let after = apply_edits(CONF, &[Edit { section: "style", key: "theme", value: Some("\"dracula\"".into()), plain: "dracula".into() }, Edit { section: "style", key: "icons", value: Some("\"emoji\"".into()), plain: "emoji".into() }]);
+        let lines = diff_lines(CONF, &after);
+        assert_eq!(lines, vec!["- theme = \"nord\"  # my theme", "- # icons    = \"nerd\"   # none (default), nerd or emoji", "+ theme = \"dracula\"   # my theme", "+ icons = \"emoji\"   # none (default), nerd or emoji"]);
+        assert!(diff_lines(CONF, CONF).is_empty());
     }
 
     #[test]

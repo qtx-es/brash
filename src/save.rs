@@ -97,6 +97,8 @@ pub fn cast(steps: &[Step], cols: u16, rows: u16) -> String {
     let mut at = 0.2;
     let say = |out: &mut String, at: f64, text: &str| out.push_str(&format!("[{at:.3}, \"o\", {}]\n", json_string(text)));
     for s in steps {
+        // a marker for each command: the player can jump from one to the next
+        out.push_str(&format!("[{at:.3}, \"m\", {}]\n", json_string(s.command.lines().next().unwrap_or(""))));
         say(&mut out, at, "\x1b[1;32m$\x1b[0m ");
         at += 0.4;
         for c in s.command.chars() {
@@ -112,7 +114,8 @@ pub fn cast(steps: &[Step], cols: u16, rows: u16) -> String {
             at += took / pieces as f64;
             say(&mut out, at, &chunk.iter().map(|l| ansi(l) + "\r\n").collect::<String>());
         }
-        at += 1.0;
+        // the time to read what came out: more for a longer output
+        at += (0.8 + s.output.len() as f64 * 0.06).clamp(1.0, 6.0);
     }
     say(&mut out, at + 1.0, "");
     out
@@ -137,7 +140,9 @@ mod tests {
     #[test]
     fn as_a_recording() {
         let out = cast(&steps(), 80, 24);
-        assert!(out.starts_with("{\"version\": 2, \"width\": 80, \"height\": 24}\n[0.200, \"o\", "));
+        assert!(out.starts_with("{\"version\": 2, \"width\": 80, \"height\": 24}\n[0.200, \"m\", \"ls\"]\n[0.200, \"o\", "));
+        // a marker for each command, and the pause after a longer output is longer
+        assert_eq!(out.matches("\"m\"").count(), 2);
         assert!(out.contains(r#""\u001b[31ma \"b\"\u001b[0m\r\n""#), "{out}");
     }
 }

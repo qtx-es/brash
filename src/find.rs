@@ -24,15 +24,27 @@ fn folded(c: char, exact: bool) -> char {
     }
 }
 
-/// Where `query` begins in `text` (counted in characters), every time.
-fn places(text: &[char], query: &str) -> Vec<usize> {
+/// Where `query` is in `text`, every time: (where it begins, how long it is), counted in characters.
+/// `re:` before it makes it a regular expression (a capital in it asks for the case as it is).
+fn places(text: &[char], query: &str) -> Vec<(usize, usize)> {
+    if let Some(pattern) = query.strip_prefix("re:") {
+        let flags = if pattern.chars().any(char::is_uppercase) { "" } else { "(?i)" };
+        let Ok(re) = regex::Regex::new(&format!("{flags}{pattern}")) else { return Vec::new() };
+        if pattern.is_empty() {
+            return Vec::new();
+        }
+        let string: String = text.iter().collect();
+        // byte offsets to character positions
+        let at: std::collections::HashMap<usize, usize> = string.char_indices().enumerate().map(|(n, (b, _))| (b, n)).chain(std::iter::once((string.len(), text.len()))).collect();
+        return re.find_iter(&string).filter(|m| !m.is_empty()).filter_map(|m| Some((*at.get(&m.start())?, m.as_str().chars().count()))).collect();
+    }
     let exact = query.chars().any(char::is_uppercase);
     let q: Vec<char> = query.chars().map(|c| folded(c, exact)).collect();
     let n = q.len();
     if n == 0 || text.len() < n {
         return Vec::new();
     }
-    (0..=text.len() - n).filter(|&i| (0..n).all(|k| folded(text[i + k], exact) == q[k])).collect()
+    (0..=text.len() - n).filter(|&i| (0..n).all(|k| folded(text[i + k], exact) == q[k])).map(|i| (i, n)).collect()
 }
 
 /// The lines that have `query` (as `Find` reads it), command by command, the newest last:
@@ -148,9 +160,8 @@ impl Find {
                 columns.push(x);
             }
         }
-        let n = self.query.chars().count();
-        for at in places(&text, &self.query) {
-            for &x in &columns[at..at + n] {
+        for (at, n) in places(&text, &self.query) {
+            for &x in &columns[at..(at + n).min(columns.len())] {
                 let cell = &mut buf[(x, y)];
                 cell.modifier.insert(Modifier::REVERSED);
                 if let Some(color) = color {
@@ -208,9 +219,14 @@ mod tests {
     #[test]
     fn the_places_in_a_line() {
         let t: Vec<char> = "abABab".chars().collect();
-        assert_eq!(places(&t, "ab"), [0, 2, 4]);
-        assert_eq!(places(&t, "AB"), [2]);
-        assert_eq!(places(&t, "abababab"), Vec::<usize>::new());
+        assert_eq!(places(&t, "ab"), [(0, 2), (2, 2), (4, 2)]);
+        assert_eq!(places(&t, "AB"), [(2, 2)]);
+        assert_eq!(places(&t, "abababab"), Vec::<(usize, usize)>::new());
+        // a regular expression: how long each match is is its own
+        let line: Vec<char> = "error 42 and Error 7".chars().collect();
+        assert_eq!(places(&line, "re:error \\d+"), [(0, 8), (13, 7)]);
+        assert_eq!(places(&line, "re:Error \\d+"), [(13, 7)]);
+        assert!(places(&line, "re:(").is_empty() && places(&line, "re:").is_empty());
     }
 }
 

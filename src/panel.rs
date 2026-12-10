@@ -382,7 +382,13 @@ pub fn draw(app: &App, buf: &mut Buffer) -> Option<u16> {
     if app.is_running() {
         return None;
     }
-    palette(app, buf).or_else(|| history(app, buf)).or_else(|| completions(app, buf)).or_else(|| explain(app, buf))
+    let covered = palette(app, buf).or_else(|| history(app, buf)).or_else(|| completions(app, buf)).or_else(|| explain(app, buf));
+    // it comes in: its colors rise from the background
+    if let (Some(from), Some(level)) = (covered, app.panel_level()) {
+        let area = buf.area;
+        crate::look::fade_cells(buf, Rect::new(area.x, from, area.width, area.bottom().saturating_sub(from)), level);
+    }
+    covered
 }
 
 #[cfg(test)]

@@ -753,6 +753,14 @@ fn builtin_names() -> Vec<&'static str> {
     v
 }
 
+/// The six main colors of a built-in theme (accent, path, branch, success, error, warn), to show as a swatch;
+/// `None` for one of yours (it is read from a file).
+pub fn swatch(name: &str) -> Option<[Color; 6]> {
+    let d = builtin_def(name)?;
+    let t = truecolor();
+    Some([d.accent, d.path, d.branch, d.success, d.error, d.warn].map(|s| to_color(s, t)))
+}
+
 /// Is the theme for a light background (`Some(true)`), a dark one (`Some(false)`), or does it take the
 /// terminal's own colors or is it yours, so that it is not known (`None`)? The built-in ones say it by
 /// their text color: dark on a light background.

@@ -53,6 +53,7 @@ mod links;
 mod multiline;
 mod net;
 mod panel;
+mod bang;
 mod progress;
 mod rank;
 mod prompt;
@@ -427,7 +428,9 @@ fn view_signature(app: &App) -> u64 {
     app.completions.hash(&mut h);
     app.completion_idx.hash(&mut h);
     app.completion_chosen.hash(&mut h);
-    app.progress.hash(&mut h);
+    app.progress_shown().map(|p| (p * 4.0) as u32).hash(&mut h);
+    app.cursor_level().map(|l| (l * 8.0) as u8).hash(&mut h);
+    app.toast_age().map(|ms| ms / 90).hash(&mut h);
     app.bar_prompt().hash(&mut h); // changes when \t etc. tick over
     app.bar_titles().hash(&mut h);
     app.bar_around().hash(&mut h);
@@ -875,6 +878,7 @@ fn panel_signature(app: &App) -> Option<u64> {
         return None;
     }
     let mut h = std::collections::hash_map::DefaultHasher::new();
+    app.panel_level().map(|l| (l * 12.0) as u8).hash(&mut h);
     (&app.completions, app.completion_idx, app.completion_chosen, &app.input_chars, app.term_cols).hash(&mut h);
     app.explain.as_ref().map(|e| (&e.of, app.input_cursor)).hash(&mut h);
     if let Some(p) = &app.recall {
@@ -892,6 +896,9 @@ fn sync_panel(terminal: &mut Term, app: &mut App) -> io::Result<()> {
     let sig = panel_signature(app);
     if sig == app.panel_sig {
         return Ok(());
+    }
+    if app.panel_sig.is_none() && sig.is_some() {
+        app.panel_since = Some(std::time::Instant::now());
     }
     app.panel_sig = sig;
     let (cols, avail) = (terminal.size()?.width.max(1), terminal.get_frame().area().y);
@@ -2102,6 +2109,9 @@ fn run_loop(
         // no waiting when there is more output to show: that is what slows a fast program down
         // (a command just started may well be about to end: it should not wait for the next turn)
         let mut poll_ms = if backlog { 0 } else if app.relay.active || app.just_started() { 5 } else { 50 };
+        if app.panel_level().is_some() || app.progress_moving() {
+            poll_ms = poll_ms.min(16);
+        }
         if !app.relay.active && app.config.fixed_bar && autoscroll(terminal, app)? {
             poll_ms = poll_ms.min(10);
         }

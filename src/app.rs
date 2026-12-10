@@ -179,6 +179,8 @@ pub struct App {
     pub saved_input: Vec<char>,
     /// what was written when `↑` began to go through the history (the commands that begin so)
     pub hist_prefix: String,
+    /// the order `↑` goes through the history (see `history_order`)
+    hist_order: Vec<i64>,
 
     // Completions
     pub completions: Vec<String>,
@@ -203,6 +205,8 @@ pub struct App {
     pub find: Option<crate::find::Find>,
     /// how far along the running command says it is, and the lines printed since it said so
     pub progress: Option<u8>,
+    /// the percentage as it is drawn: it goes to `progress` smoothly (the percentage, when it was moved)
+    progress_shown: std::cell::Cell<(f32, Instant)>,
     progress_age: usize,
     /// `Ctrl+R`: the history panel
     pub recall: Option<crate::recall::Panel>,
@@ -262,6 +266,14 @@ pub struct App {
     pub(crate) offered: std::collections::HashSet<String>,
     /// what the running command asks and waits for (see `ask`)
     pub(crate) waiting: Option<crate::ask::Ask>,
+    /// while a program has the screen (passthrough): what it has written of the line it has not ended, and if
+    /// the hint about a hidden answer was given for it
+    pub(crate) relay_tail: Vec<u8>,
+    pub(crate) relay_hinted: bool,
+    /// when the floating panel appeared (it fades in)
+    pub(crate) panel_since: Option<Instant>,
+    /// the last key (the cursor moves only after a moment without typing)
+    pub(crate) typed_at: Instant,
     /// when the running command last wrote
     pub(crate) last_output: Instant,
     /// keys sent to a question whose answer is not shown (to draw them as dots)
@@ -295,6 +307,8 @@ pub struct App {
     /// the history file as it was when last read or written, and when it was last looked at
     history_stamp: Option<(std::time::SystemTime, u64)>,
     history_looked: Instant,
+    /// the file of aliases as it was when last looked at
+    aliases_stamp: Option<(std::time::SystemTime, u64)>,
     /// the `.brash` in use: where it is, and its fingerprint
     pub(crate) project_in_use: Option<(std::path::PathBuf, String)>,
     /// the aliases it brought to the shell that stays, to take away when it is left
@@ -535,6 +549,7 @@ impl App {
             hist_idx: -1,
             saved_input: Vec::new(),
             hist_prefix: String::new(),
+            hist_order: Vec::new(),
             completions: Vec::new(),
             completion_idx: 0,
             completion_base: 0,
@@ -551,6 +566,7 @@ impl App {
             pending_run: None,
             find: None,
             progress: None,
+            progress_shown: std::cell::Cell::new((0.0, Instant::now())),
             progress_age: 0,
             pty_handle: None,
             session: None,
@@ -575,6 +591,10 @@ impl App {
             error_at: None,
             offered: Default::default(),
             waiting: None,
+            relay_tail: Vec::new(),
+            relay_hinted: false,
+            panel_since: None,
+            typed_at: Instant::now(),
             last_output: Instant::now(),
             ask_keys: 0,
             focused: true,
@@ -593,6 +613,7 @@ impl App {
             in_diff: false,
             history_stamp: None,
             history_looked: Instant::now(),
+            aliases_stamp: crate::aliases::stamp(),
             project_in_use: None,
             project_aliases: Vec::new(),
             explain: None,
@@ -749,7 +770,16 @@ impl App {
             self.toasts.remove(0);
         }
         let from = self.toasts.last().map_or(now, |t| t.until.max(now));
-        self.toasts.push(Toast { text, from, until: from + Duration::from_secs(4) });
+        // a long one stays for the time to read it (and to move along, if it does not fit)
+        let extra = text.chars().count().saturating_sub(40).min(120) as u64 * 60;
+        self.toasts.push(Toast { text, from, until: from + Duration::from_millis(4000 + extra) });
+    }
+
+    /// How long the message that shows has been up, if it is long (it moves along when it does not fit).
+    pub fn toast_age(&self) -> Option<u64> {
+        let now = Instant::now();
+        let t = self.toasts.iter().find(|t| t.from <= now && now < t.until)?;
+        (t.text.chars().count() > 30).then(|| now.saturating_duration_since(t.from).as_millis() as u64)
     }
 
     /// How many messages wait behind the one that shows.
@@ -797,6 +827,62 @@ impl App {
         let current = self.toasts.iter().find(|t| t.from <= now && now < t.until)?;
         let left = current.until.saturating_duration_since(now).as_millis();
         (crate::look::get().fade && self.config.animations && left < FADE).then(|| left as f32 / FADE as f32)
+    }
+
+    /// The progress as it is drawn: it goes towards the real one, a little at each look (`None`: no progress).
+    pub fn progress_shown(&self) -> Option<f32> {
+        let (now, (cur, at)) = (Instant::now(), self.progress_shown.get());
+        let Some(target) = self.progress.filter(|_| self.is_running()).map(f32::from) else {
+            self.progress_shown.set((0.0, now));
+            return None;
+        };
+        if !(crate::look::get().fade && self.config.animations) {
+            self.progress_shown.set((target, now));
+            return Some(target);
+        }
+        let dt = now.saturating_duration_since(at).as_secs_f32().min(0.5);
+        let mut next = cur + (target - cur) * (1.0 - (-dt / 0.22).exp());
+        if (target - next).abs() < 0.15 {
+            next = target;
+        }
+        self.progress_shown.set((next, now));
+        Some(next)
+    }
+
+    /// The drawn progress has not got to the real one yet.
+    pub fn progress_moving(&self) -> bool {
+        self.progress.is_some() && self.progress_shown().zip(self.progress).is_some_and(|(s, p)| (s - f32::from(p)).abs() > 0.01)
+    }
+
+    /// How lit the cursor of the line is (`None`: it is still). It moves after half a second without typing.
+    pub fn cursor_level(&self) -> Option<f32> {
+        use crate::look::Blink;
+        let look = crate::look::get();
+        if look.cursor_blink == Blink::Still || !self.config.animations || self.is_running() || self.exiting {
+            return None;
+        }
+        let idle = self.typed_at.elapsed().as_millis() as u64;
+        if idle < 500 {
+            return None;
+        }
+        let t = idle - 500;
+        Some(match look.cursor_blink {
+            Blink::Blinking => {
+                if (t / 530).is_multiple_of(2) { 1.0 } else { 0.0 }
+            }
+            _ => {
+                let wave = (1.0 - ((t % 1800) as f32 / 1800.0 * std::f32::consts::TAU).cos()) / 2.0;
+                ((0.25 + 0.75 * wave) * 8.0).round() / 8.0
+            }
+        })
+    }
+
+    /// How much of its colors the floating panel has while it fades in (`None`: all of them).
+    pub fn panel_level(&self) -> Option<f32> {
+        const FADE: u128 = 170;
+        let since = self.panel_since?;
+        let ms = since.elapsed().as_millis();
+        (crate::look::get().fade && self.config.animations && ms < FADE).then(|| ms as f32 / FADE as f32)
     }
 
     /// The message, while it lasts.
@@ -944,7 +1030,11 @@ impl App {
         let repo = std::path::Path::new(&self.cwd).ancestors().find(|d| d.join(".git").exists()).map(|d| d.to_string_lossy().to_string());
         let saved = (self.input_chars.clone(), self.input_cursor);
         self.dismiss_completions();
-        self.recall = Some(crate::recall::Panel::new(&self.cmd_history, runs, &self.cwd, repo, saved));
+        let mut panel = crate::recall::Panel::new(&self.cmd_history, runs, &self.cwd, repo, saved);
+        if self.config.history_local {
+            panel.begin_local();
+        }
+        self.recall = Some(panel);
     }
 
     /// Close the history panel, with `command` on the line, or what was there before.
@@ -1092,6 +1182,26 @@ impl App {
             return;
         }
         self.history_looked = Instant::now();
+        // an alias that another window kept (or took away) is known here, and by the shell that stays
+        let stamp = crate::aliases::stamp();
+        if stamp != self.aliases_stamp {
+            self.aliases_stamp = stamp;
+            let (changed, gone) = crate::aliases::reload();
+            if let Some(shell) = self.session.as_mut() {
+                let fish = crate::executor::shell().ends_with("fish");
+                for name in &gone {
+                    shell.before_next(format!("unalias {name} 2>/dev/null"));
+                }
+                if !fish {
+                    for (name, command) in &changed {
+                        shell.before_next(crate::aliases::line(name, command));
+                    }
+                }
+            }
+            if !changed.is_empty() {
+                self.show_toast(format!("alias {} from another window", changed.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>().join(", ")));
+            }
+        }
         let store = crate::history::Store::new(self.config.history_file.as_deref(), self.config.history_size);
         let stamp = store.stamp();
         if self.history_stamp.is_none() {
@@ -1112,6 +1222,17 @@ impl App {
         if self.relay.active {
             self.relay.scan(&data);
             self.relay.out.extend_from_slice(&data);
+            for &b in &data {
+                if b == b'\n' {
+                    self.relay_tail.clear();
+                    self.relay_hinted = false;
+                } else {
+                    self.relay_tail.push(b);
+                }
+            }
+            if self.relay_tail.len() > 400 {
+                self.relay_tail.drain(..self.relay_tail.len() - 400);
+            }
             return;
         }
         // Did the program just switch to the alternate screen?
@@ -1228,6 +1349,19 @@ impl App {
             if let (Some(text), Some(last)) = (crate::summary::of(&printed).text(), line.last_mut()) {
                 last.spans.push(ratatui::text::Span::styled(format!("  · {text}"), ratatui::style::Style::default().add_modifier(ratatui::style::Modifier::DIM)));
             }
+        }
+        // a long one says when it ended and how long it took, so that it is found when you come back to it
+        let long = crate::look::get().long_run;
+        if long > 0 && duration_ms >= u128::from(long) * 1000 {
+            let th = crate::theme::colors();
+            let color = if ended.code == 0 { th.success } else { th.error };
+            let text = format!(" ended {} · took {} ", crate::prompt::strftime("%H:%M"), crate::progress::time(duration_ms as u64));
+            let fill = usize::from(self.term_cols).min(72).saturating_sub(text.chars().count() + 3);
+            line.push(ratatui::text::Line::from(vec![
+                ratatui::text::Span::styled("───", ratatui::style::Style::default().fg(th.border)),
+                ratatui::text::Span::styled(text, ratatui::style::Style::default().fg(color)),
+                ratatui::text::Span::styled("─".repeat(fill), ratatui::style::Style::default().fg(th.border)),
+            ]));
         }
         self.suggest(ended.code, self.running_body);
         self.offer_recipe(ended.code);
@@ -1400,25 +1534,56 @@ impl App {
     }
 
     /// `↑` and `↓` through the commands run. `by_prefix`: only those that begin like what was written.
+    /// The order `↑` goes through the history, as distances from the newest: what was run in this repository or
+    /// directory first (newest first), then the rest.
+    fn history_order(&self) -> Vec<i64> {
+        let len = self.cmd_history.len() as i64;
+        let all = 0..len;
+        if !self.config.history_local {
+            return all.collect();
+        }
+        let repo = std::path::Path::new(&self.cwd).ancestors().find(|d| d.join(".git").exists()).map(|d| d.to_string_lossy().to_string());
+        let root = repo.unwrap_or_else(|| self.cwd.clone());
+        let local: std::collections::HashSet<String> = self
+            .history_store()
+            .meta()
+            .load()
+            .iter()
+            .filter_map(|l| crate::recall::Run::parse(l))
+            .filter(|r| std::path::Path::new(&r.cwd).starts_with(&root))
+            .map(|r| r.command)
+            .collect();
+        if local.is_empty() {
+            return all.collect();
+        }
+        let is_local = |i: &i64| local.contains(&self.cmd_history[(len - 1 - i) as usize]);
+        all.clone().filter(is_local).chain(all.filter(|i| !is_local(i))).collect()
+    }
+
     pub(crate) fn nav_history(&mut self, up: bool, by_prefix: bool) {
         let len = self.cmd_history.len() as i64;
         let entry = |app: &App, i: i64| app.cmd_history[(len - 1 - i) as usize].clone();
+        if self.cmd_history.is_empty() {
+            return;
+        }
+        if up && self.hist_idx == -1 {
+            self.saved_input = self.input_chars.clone();
+            let upto = self.input_cursor.min(self.input_chars.len());
+            self.hist_prefix = self.input_chars[..upto].iter().collect();
+        }
+        if self.hist_order.len() as i64 != len || self.hist_idx == -1 && up {
+            self.hist_order = self.history_order();
+        }
+        let here: String = self.input_chars.iter().collect();
+        let prefix = if by_prefix { self.hist_prefix.clone() } else { String::new() };
+        // (with a prefix, what is already on the line is not offered again)
+        let wanted = |app: &App, i: i64| {
+            let e = entry(app, i);
+            e.starts_with(&prefix) && (prefix.is_empty() || e != here)
+        };
+        let pos = self.hist_order.iter().position(|&i| i == self.hist_idx).map_or(-1, |p| p as i64);
         if up {
-            if self.cmd_history.is_empty() {
-                return;
-            }
-            if self.hist_idx == -1 {
-                self.saved_input = self.input_chars.clone();
-                let upto = self.input_cursor.min(self.input_chars.len());
-                self.hist_prefix = self.input_chars[..upto].iter().collect();
-            }
-            let here: String = self.input_chars.iter().collect();
-            let prefix = if by_prefix { self.hist_prefix.clone() } else { String::new() };
-            // (with a prefix, what is already on the line is not offered again)
-            let next = ((self.hist_idx + 1)..len).find(|&i| {
-                let e = entry(self, i);
-                e.starts_with(&prefix) && (prefix.is_empty() || e != here)
-            });
+            let next = self.hist_order.iter().skip((pos + 1) as usize).copied().find(|&i| wanted(self, i));
             let Some(next) = next else { return };
             self.hist_idx = next;
             self.input_chars = entry(self, next).chars().collect();
@@ -1427,12 +1592,7 @@ impl App {
             if self.hist_idx == -1 {
                 return;
             }
-            let here: String = self.input_chars.iter().collect();
-            let prefix = if by_prefix { self.hist_prefix.clone() } else { String::new() };
-            let next = (0..self.hist_idx).rev().find(|&i| {
-                let e = entry(self, i);
-                e.starts_with(&prefix) && (prefix.is_empty() || e != here)
-            });
+            let next = self.hist_order.iter().take(pos.max(0) as usize).rev().copied().find(|&i| wanted(self, i));
             match next {
                 Some(i) => {
                     self.hist_idx = i;

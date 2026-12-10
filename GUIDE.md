@@ -827,6 +827,30 @@ directories you went through, as the back and forward buttons of a browser (`cd`
 in the history). On a line with text `Alt+←` and `Alt+→` still move by words. The keys are in
 `[keys]` ([see below](#keys-of-brash)).
 
+### sudo before the command
+
+`Alt+S` puts `sudo ` before what is written (and takes it off if it is already there). On an empty line it
+brings the last command with `sudo` in front, to read it before pressing `Enter`: it is what `sudo !!` does, but
+you see what will run as root. (After a command that failed for lack of permission, brash already offers it in faint
+text: `→` takes it.) The key is `sudo` in `[keys]`.
+
+### Expanding `!!` and company
+
+`!!` (the last command), `!$` (its last word), `!^` (the first argument), `!*` (all of them), `!-2` (two commands ago), `!git` (the last
+one that began so) and `^old^new` (the last, with a change) are written out on the line when you press `Enter`, and a second `Enter`
+runs it: you read what is going to run, also in `sudo !!`. Inside single quotes or after a `\` they are left alone. `history_expand = 0`
+in `[style]` turns it off.
+
+### The history of the project
+
+`↑` goes first through what was run in this repository (or directory, outside one), and then through the rest; `Ctrl+R` begins in
+this repository and `Tab` widens it. `history_scope = "all"` in `[style]` makes both go through everything, as before.
+
+### Recipes at hand
+
+`Alt+R` lists the recipes you keep (`recipe add NAME command`); `Enter` puts one on the line, and `Tab` goes from one `{{hole}}` to
+the next. The key is `recipes` in `[keys]`.
+
 ### An environment variable on the line
 
 `Alt+V` opens the list of variables with what they hold; type to find one and `Enter` puts `$NAME`
@@ -906,7 +930,8 @@ and the name says what it is:
 * `.sh`: a script with the commands;
 * `.md`: each command and its output, step by step;
 * `.cast`: a recording that `asciinema play` shows, with the commands typed and their output (made
-  from what brash remembers: the timing is not the exact one).
+  from what brash remembers: the timing is not the exact one). Each command has a marker, to jump from
+  one to the next, and a pause after it to read what came out (longer for a longer output).
 
 It never writes over a file that is there. Secrets are [hidden](#hidden-secrets).
 
@@ -914,6 +939,7 @@ It never writes over a file that is there. Secrets are [hidden](#hidden-secrets)
 
 Each works from the [block](#command-blocks) keys, or as a command on the last one that ran:
 
+* `brash-diff list` numbers the earlier runs of the last command and `brash-diff N` compares with the Nth of them.
 * `brash-diff`: what changed in the output since the run before of the same command (`-` gone,
   `+` new);
 * `brash-share`: a picture of the command and its output, with its colors, written as
@@ -951,7 +977,7 @@ from the newest (`find 2/7:`).
 | `Tab`, `Shift+Tab` | the first match of the command after (before): from command to command. The bar says how many commands have it (`find 2/7 in 3 commands:`) |
 | `Esc`, `Ctrl+G` | back to the line |
 
-Small letters match capitals too; a capital in what you write asks for the case as it is. It needs
+Small letters match capitals too; a capital in what you write asks for the case as it is. Begin with `re:` for a regular expression (`re:error \d+`). It needs
 `fixed_bar`, and looks in what brash remembers (the last `scrollback_lines` lines): not inside
 folded blocks, and a match cut in two by the end of a row of the screen is not marked.
 

@@ -443,6 +443,7 @@ pub fn input_line(app: &App, with_preview: bool) -> Text<'static> {
         };
 
     let cursor = cursor.min(chars.len());
+    let line_of_cursor = chars[..cursor].iter().filter(|&&c| c == '\n').count();
     // on a line break the cursor is a blank at the end of its line
     let on_break = chars.get(cursor) == Some(&'\n');
     let at_cursor = chars.get(cursor).copied().filter(|_| !on_break).unwrap_or(' ');
@@ -480,13 +481,13 @@ pub fn input_line(app: &App, with_preview: bool) -> Text<'static> {
         let faint = faint_style();
         spans.push(Span::styled(first.to_string(), faint.add_modifier(Modifier::REVERSED)));
         spans.push(Span::styled(rest[1..].iter().collect::<String>(), faint));
-        return in_lines(spans);
+        return in_lines(spans, line_of_cursor);
     }
     let under = styles.get(cursor).copied().unwrap_or(typed);
     spans.push(if app.exiting {
         Span::styled(at_cursor.to_string(), under) // the bar stays on screen: no cursor block
     } else {
-        Span::styled(at_cursor.to_string(), under.add_modifier(Modifier::REVERSED))
+        Span::styled(at_cursor.to_string(), cursor_style(under, app.cursor_level()))
     });
     if on_break {
         spans.push(Span::raw("\n"));
@@ -494,14 +495,36 @@ pub fn input_line(app: &App, with_preview: bool) -> Text<'static> {
     if cursor + 1 < chars.len() {
         push_runs(&mut spans, &chars[cursor + 1..], &styles[cursor + 1..]);
     }
-    in_lines(spans)
+    in_lines(spans, line_of_cursor)
+}
+
+/// The cell of the cursor: its shape (`cursor_style`), and how lit it is while it blinks or breathes.
+pub(crate) fn cursor_style(under: Style, level: Option<f32>) -> Style {
+    use crate::look::CursorStyle;
+    let accent = crate::theme::colors().accent;
+    let look = crate::look::get();
+    // the color it has now: the accent, or a part of the way from the background to it
+    let color = match (level, crate::look::rgb_of(accent)) {
+        (Some(l), Some(rgb)) if look.cursor_blink == crate::look::Blink::Breathing => crate::look::mix(crate::look::terminal_background(), rgb, l),
+        _ => accent,
+    };
+    let off = level.is_some_and(|l| l == 0.0) && look.cursor_blink == crate::look::Blink::Blinking;
+    match look.cursor {
+        CursorStyle::Block if off => under,
+        CursorStyle::Block if level.is_some() && look.cursor_blink == crate::look::Blink::Breathing => under.fg(color).add_modifier(Modifier::REVERSED),
+        CursorStyle::Block => under.add_modifier(Modifier::REVERSED),
+        CursorStyle::Underline if off => under,
+        CursorStyle::Underline => under.fg(color).add_modifier(Modifier::UNDERLINED | Modifier::BOLD),
+        CursorStyle::Soft if off => under,
+        CursorStyle::Soft => under.fg(color).add_modifier(Modifier::BOLD),
+    }
 }
 
 /// What marks the lines after the first of a command.
 pub const MORE: &str = "> ";
 
 /// `spans` as lines, cut where they have line breaks.
-fn in_lines(spans: Vec<Span<'static>>) -> Text<'static> {
+fn in_lines(spans: Vec<Span<'static>>, current: usize) -> Text<'static> {
     if !spans.iter().any(|s| s.content.contains('\n')) {
         return Text::from(Line::from(spans));
     }
@@ -509,7 +532,9 @@ fn in_lines(spans: Vec<Span<'static>>) -> Text<'static> {
     for span in spans {
         for (i, part) in span.content.split('\n').enumerate() {
             if i > 0 {
-                lines.push(vec![Span::styled(MORE, Style::default().dim())]);
+                // the line the cursor is in has its mark lit
+                let mark = if lines.len() == current { Span::styled("▎ ", Style::default().fg(crate::theme::colors().accent).add_modifier(Modifier::BOLD)) } else { Span::styled(MORE, Style::default().dim()) };
+                lines.push(vec![mark]);
             }
             if let (false, Some(line)) = (part.is_empty(), lines.last_mut()) {
                 line.push(Span::styled(part.to_string(), span.style));
@@ -699,17 +724,18 @@ fn paint_gradient(frame: &mut Frame, area: Rect, line_top: bool, line_bottom: bo
 
 /// The bar's upper line fills up as the running command advances.
 fn draw_progress(frame: &mut Frame, app: &App, area: Rect) {
-    let Some(p) = app.progress.filter(|_| app.is_running()) else { return };
+    let Some(p) = app.progress_shown() else { return };
     if !app.config.mode.lines().0 || area.height < 2 {
         return;
     }
-    // the line goes from the accent color to the color of success as it fills up
+    // the line goes from the accent color to the color of success as it fills up; the front is a half cell
     let th = crate::theme::colors();
-    let filled = (u32::from(area.width) * u32::from(p) / 100) as u16;
-    for x in area.x..area.x + filled {
-        let t = f32::from(x - area.x) / f32::from(area.width.max(1));
+    let halves = (f32::from(area.width) * 2.0 * p.clamp(0.0, 100.0) / 100.0) as u16;
+    for i in 0..halves.div_ceil(2) {
+        let x = area.x + i;
+        let t = f32::from(i) / f32::from(area.width.max(1));
         let cell = &mut frame.buffer_mut()[(x, area.y)];
-        cell.set_symbol("━");
+        cell.set_symbol(if i * 2 + 1 == halves { "╸" } else { "━" });
         cell.set_fg(crate::look::mix(th.accent, th.success, t));
     }
 }
@@ -856,18 +882,27 @@ fn draw_command_right(frame: &mut Frame, app: &App, area: Rect, line_top: bool, 
         let badge = if waiting > 0 { format!(" +{waiting}") } else { String::new() };
         let icon = toast_icon(&text, nerd);
         let reserved = 5 + icon.chars().count() + badge.chars().count() + if nerd { 2 } else { 0 };
-        let fits: String = text.chars().take(room.width.saturating_sub(reserved as u16) as usize).collect();
+        let cap = room.width.saturating_sub(reserved as u16) as usize;
+        let total = text.chars().count();
+        // too long for the room: after a moment it moves along, so that all of it can be read
+        let fits: String = if total > cap && cap > 2 && app.config.animations {
+            let offset = (app.toast_age().unwrap_or(0).saturating_sub(900) / 90) as usize;
+            let offset = offset.min(total - cap + 1);
+            if offset == 0 { text.chars().take(cap).collect() } else { format!("…{}", text.chars().skip(offset).take(cap - 1).collect::<String>()) }
+        } else {
+            text.chars().take(cap).collect()
+        };
         let label = format!(" {icon} {fits}{badge} ");
         let len = Line::from(label.clone()).width() as u16;
         let warn = crate::theme::colors().warn;
-        let faded_from = rgb_of(warn);
+        let faded_from = crate::look::rgb_of(warn);
         let mut style = Style::default().fg(warn).add_modifier(Modifier::REVERSED | Modifier::BOLD);
         // the last moments: the color goes into the terminal's background a little at a time (with
         // colors that are not RGB there is no in-between: it goes faint)
         let mut cap_color = warn;
         if let Some(level) = app.toast_level() {
             if let Some(from) = faded_from {
-                let base = terminal_background();
+                let base = crate::look::terminal_background();
                 let bg = crate::look::mix(base, from, level);
                 cap_color = bg;
                 style = Style::default().bg(bg).fg(crate::look::mix(bg, base, (level * 2.0).min(1.0))).add_modifier(Modifier::BOLD);
@@ -898,34 +933,6 @@ fn draw_command_right(frame: &mut Frame, app: &App, area: Rect, line_top: bool, 
         }
     }
     draw_prompts(frame, app, room, &[(prompt, 2, y)]);
-}
-
-/// The RGB of a color, to fade it: a basic color is taken as the usual one of terminals.
-fn rgb_of(c: ratatui::style::Color) -> Option<ratatui::style::Color> {
-    use ratatui::style::Color::*;
-    let (r, g, b) = match c {
-        Rgb(r, g, b) => (r, g, b),
-        Red => (205, 49, 49),
-        Green => (13, 188, 121),
-        Yellow => (229, 229, 16),
-        Blue => (36, 114, 200),
-        Magenta => (188, 63, 188),
-        Cyan => (17, 168, 205),
-        LightRed => (241, 76, 76),
-        LightGreen => (35, 209, 139),
-        LightYellow => (245, 245, 67),
-        LightBlue => (59, 142, 234),
-        LightMagenta => (214, 112, 214),
-        LightCyan => (41, 184, 219),
-        _ => return None,
-    };
-    Some(Rgb(r, g, b))
-}
-
-/// The terminal's background, as far as it can be told (COLORFGBG says if it is light); a fade goes towards it.
-fn terminal_background() -> ratatui::style::Color {
-    let light = std::env::var("COLORFGBG").ok().and_then(|v| v.rsplit(';').next().map(str::to_string)).is_some_and(|b| b == "7" || b == "15");
-    if light { ratatui::style::Color::Rgb(250, 250, 250) } else { ratatui::style::Color::Rgb(24, 24, 28) }
 }
 
 /// The icon of a message: it worked, it did not, or it only says something.

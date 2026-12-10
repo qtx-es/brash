@@ -1140,7 +1140,13 @@ fn the_bar_fills_up_with_the_progress_of_the_command() {
     std::thread::sleep(Duration::from_millis(700));
     s.clear();
     s.send(b"printf '\\rwork 45%%'; sleep 2; echo\r");
-    assert!(s.wait_for("━━━━━━━━", Duration::from_secs(10)), "{:?}", s.text());
+    // (the line grows a few cells at a time: what is written is the sum of them)
+    let filled = |s: &Session| s.text().matches('━').count() >= 8;
+    let start = Instant::now();
+    while !filled(&s) && start.elapsed() < Duration::from_secs(10) {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(filled(&s), "{:?}", s.text());
 }
 
 #[test]
@@ -1949,7 +1955,7 @@ fn random_bytes_do_not_break_it() {
 fn what_another_window_ran_is_in_the_history() {
     let file = std::env::temp_dir().join(format!("brash-live-{}", std::process::id()));
     std::fs::write(&file, "echo first-one\n").unwrap();
-    let s = Session::start("live", &format!("[system]\nhistory_file = \"{}\"\n", file.display()), &[], &[]);
+    let s = Session::start("live", &format!("[system]\nhistory_file = \"{}\"\n[style]\nhistory_scope = \"all\"\n", file.display()), &[], &[]);
     wait_ready(&s);
     std::thread::sleep(Duration::from_millis(1500));
     // another window runs something: it ends up in the same file

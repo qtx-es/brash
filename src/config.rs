@@ -257,6 +257,10 @@ pub struct Config {
     /// `[style] completion_anywhere`: if no name begins with the word, `Tab` offers those that
     /// have it inside.
     pub completion_anywhere: bool,
+    /// `[style] history_expand`: `!!`, `!$`, `!git`, `^a^b` are expanded (shown on the line before they run).
+    pub history_expand: bool,
+    /// `[style] history_scope`: `auto` (`↑` and `Ctrl+R` begin with what was run in this repository or directory) or `all`.
+    pub history_local: bool,
     /// `[style] completion_from`: who `Tab` asks for the arguments of programs.
     pub completion_from: crate::external::Source,
     /// `[style] tmux_title` (default 1): inside tmux, name the window after the running program.
@@ -379,6 +383,8 @@ impl Default for Config {
             notify_command: None,
             completion_accept: None,
             completion_anywhere: false,
+            history_expand: true,
+            history_local: true,
             completion_from: Default::default(),
             tmux_title: true,
             tmux_mark: "◆".to_string(),
@@ -824,7 +830,7 @@ pub fn parse_full(text: &str) -> (Config, Vec<String>) {
                         cfg.startup_cmd = Some(value.trim().to_string());
                     }
                 }
-                "banner" | "show_banner" | "mode" | "cycle" | "shift_tab_mode" | "command_preview" | "history_panel" | "highlight" | "suggest" | "progress" | "choosers" | "choosers_skip" | "paste_check" | "minimap" | "border" | "gradient" | "icons" | "zebra" | "log_colors" | "block_bar" | "block_time" | "fade" | "breathe" | "run_timer" | "indent_guides" | "syntax_colors" | "block_gap" | "fast_output" | "link_menu" | "chooser_preview" | "history_live" | "project_file" | "danger_confirm" | "mark_copyable" | "run_summary" | "animations" | "ask_bar" | "completion_accept" | "completion_anywhere" | "completion_from" | "tmux_title" | "tmux_mark" | "theme" | "logo_fx" | "logo_fx_ms" | "bottom_margin" | "command_history" => {
+                "banner" | "show_banner" | "mode" | "cycle" | "shift_tab_mode" | "command_preview" | "history_panel" | "highlight" | "suggest" | "progress" | "choosers" | "choosers_skip" | "paste_check" | "minimap" | "border" | "gradient" | "icons" | "zebra" | "log_colors" | "block_bar" | "block_time" | "fade" | "breathe" | "run_timer" | "indent_guides" | "syntax_colors" | "block_gap" | "cursor_style" | "cursor_blink" | "long_run_mark" | "fast_output" | "link_menu" | "chooser_preview" | "history_live" | "project_file" | "danger_confirm" | "mark_copyable" | "run_summary" | "animations" | "ask_bar" | "completion_accept" | "completion_anywhere" | "history_expand" | "history_scope" | "completion_from" | "tmux_title" | "tmux_mark" | "theme" | "logo_fx" | "logo_fx_ms" | "bottom_margin" | "command_history" => {
                     warn(format!("\"{}\" belongs in [style], not in [system]", key))
                 }
                 _ => warn(format!("unknown key \"{}\" in [system] (the keys are shell, fixed_bar, select_hint, auto_upgrade, update_notice, selection, scrollback_lines, history_file, history_size, persistent_shell, hide_secrets, notify, notify_after, notify_when, notify_command, editor and cmd)", key)),
@@ -905,6 +911,18 @@ pub fn parse_full(text: &str) -> (Config, Vec<String>) {
                 Some(g) => cfg.look.gap = g,
                 None => warn(format!("block_gap must be blank or rule, not \"{}\"", value)),
             },
+            "cursor_style" => match crate::look::parse_cursor(&value) {
+                Some(c) => cfg.look.cursor = c,
+                None => warn(format!("cursor_style must be block, underline or soft, not \"{}\"", value)),
+            },
+            "cursor_blink" => match crate::look::parse_blink(&value) {
+                Some(b) => cfg.look.cursor_blink = b,
+                None => warn(format!("cursor_blink must be 0, blink or breathe, not \"{}\"", value)),
+            },
+            "long_run_mark" => match value.trim().parse::<u32>() {
+                Ok(n) => cfg.look.long_run = n,
+                Err(_) => warn(format!("long_run_mark must be a number of seconds (0: never), not \"{}\"", value)),
+            },
             "fade" => match parse_bool_opt(&value) {
                 Some(b) => cfg.look.fade = b,
                 None => warn(format!("fade must be 0 or 1, not \"{}\"", value)),
@@ -975,6 +993,15 @@ pub fn parse_full(text: &str) -> (Config, Vec<String>) {
                 None => warn(format!("tmux_title must be 0 or 1, not \"{}\"", value)),
             },
             "tmux_mark" => cfg.tmux_mark = value.clone(),
+            "history_scope" => match value.trim().to_ascii_lowercase().as_str() {
+                "auto" | "project" | "local" => cfg.history_local = true,
+                "all" | "everywhere" => cfg.history_local = false,
+                _ => warn(format!("history_scope must be auto or all, not \"{}\"", value)),
+            },
+            "history_expand" => match parse_bool_opt(&value) {
+                Some(b) => cfg.history_expand = b,
+                None => warn(format!("history_expand must be 0 or 1, not \"{}\"", value)),
+            },
             "completion_anywhere" => match parse_bool_opt(&value) {
                 Some(b) => cfg.completion_anywhere = b,
                 None => warn(format!("completion_anywhere must be 0 or 1, not \"{}\"", value)),

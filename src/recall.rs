@@ -194,6 +194,19 @@ impl Panel {
         self.selected = 0;
     }
 
+    /// Begin in this repository (inside one) if something that matches was run there; else everywhere.
+    pub fn begin_local(&mut self) {
+        if self.repo.is_none() {
+            return;
+        }
+        self.scope = Scope::Repo;
+        self.search();
+        if self.matches.is_empty() {
+            self.scope = Scope::All;
+            self.search();
+        }
+    }
+
     /// Everywhere, this repository (inside one), this directory, and round again.
     pub fn next_scope(&mut self) {
         self.scope = match self.scope {

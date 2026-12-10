@@ -160,6 +160,7 @@ impl App {
 
     // Returns true if the app should exit.
     pub fn handle_key(&mut self, key: KeyEvent) -> bool {
+        self.typed_at = std::time::Instant::now();
         if self.is_running() {
             // `Esc` ends brash-watch and brash-every even while a run is going: it is for them, not for
             // what runs (a full-screen program keeps every key)
@@ -656,6 +657,22 @@ impl App {
             self.input_cursor = self.input_chars.len();
             self.new_line();
             return false;
+        }
+        // `!!`, `!$`, `^a^b`...: what they become is put on the line, and the next `Enter` runs it
+        if self.config.history_expand {
+            match crate::bang::expand(&line, &self.cmd_history) {
+                crate::bang::Expanded::Same => {}
+                crate::bang::Expanded::Line(text) => {
+                    self.input_chars = text.chars().collect();
+                    self.input_cursor = self.input_chars.len();
+                    self.show_toast("expanded · Enter runs it");
+                    return false;
+                }
+                crate::bang::Expanded::Missing(what) => {
+                    self.show_toast(format!("{what}: not in the history"));
+                    return false;
+                }
+            }
         }
         // what was pasted and is dangerous is not run by the first `Enter`
         if self.config.paste_check && self.paste_pending && !self.paste_warned && !line.trim().is_empty() && !crate::paste::risks(&line).is_empty() {

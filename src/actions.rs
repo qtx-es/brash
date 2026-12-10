@@ -39,6 +39,39 @@ impl App {
     }
 
     /// What changed in the output of block `i` since the run before of the same command.
+    /// The earlier runs of the command of block `i` (the nearest first).
+    fn earlier_runs(&self, i: usize) -> Vec<usize> {
+        let Some(command) = self.blocks.get(i).map(|b| &b.command) else { return Vec::new() };
+        (0..i).rev().filter(|&k| self.blocks.get(k).is_some_and(|b| &b.command == command)).collect()
+    }
+
+    /// `brash-diff list`: the earlier runs of the last command, numbered, to compare with `brash-diff N`.
+    pub(crate) fn diff_list(&self, i: usize) -> Result<Vec<String>, String> {
+        let runs = self.earlier_runs(i);
+        if runs.is_empty() {
+            return Err("it ran only once here: run it again to compare".to_string());
+        }
+        let command = &self.blocks.get(i).ok_or("there is no command to compare")?.command;
+        let mut out = vec![format!("{} earlier run{} of {command}: brash-diff N compares the last one with it", runs.len(), if runs.len() == 1 { "" } else { "s" })];
+        for (n, &k) in runs.iter().enumerate() {
+            let b = self.blocks.get(k).ok_or("that run is no longer remembered")?;
+            let lines = self.blocks.output(k, &self.history).map_or(0, |o| o.lines().count());
+            out.push(format!("  {}  {}  {} · {} line{}", n + 1, if b.ok { "✓" } else { "✗" }, crate::progress::time(b.ms as u64), lines, if lines == 1 { "" } else { "s" }));
+        }
+        Ok(out)
+    }
+
+    /// What changed since the run `back` before this one (1: the one before), of block `i`.
+    pub(crate) fn diff_block_with(&self, i: usize, back: usize) -> Result<Vec<String>, String> {
+        let command = &self.blocks.get(i).ok_or("there is no command to compare")?.command;
+        let runs = self.earlier_runs(i);
+        let before = runs.get(back.saturating_sub(1)).copied();
+        let before = before.ok_or_else(|| if runs.is_empty() { format!("\"{command}\" ran only once here: run it again to compare") } else { format!("it ran {} time{} before: brash-diff list", runs.len(), if runs.len() == 1 { "" } else { "s" }) })?;
+        let text = |k| self.blocks.output(k, &self.history).unwrap_or_default();
+        let changes = crate::diff::report(&text(before), &text(i));
+        Ok(if changes.is_empty() { vec!["the same output both times".to_string()] } else { changes })
+    }
+
     pub(crate) fn diff_block(&self, i: usize) -> Result<Vec<String>, String> {
         let command = &self.blocks.get(i).ok_or("there is no command to compare")?.command;
         let before = (0..i).rev().find(|&k| self.blocks.get(k).is_some_and(|b| &b.command == command));
@@ -343,6 +376,9 @@ impl App {
     pub fn tick_ask(&mut self) {
         /// how long it has to be quiet
         const QUIET: std::time::Duration = std::time::Duration::from_millis(350);
+        if self.relay.active {
+            self.hint_hidden_answer();
+        }
         if !self.config.ask_bar || !self.is_running() || self.relay.active || self.typing_next.is_some() {
             (self.waiting, self.ask_keys) = (None, 0);
             return;
@@ -358,6 +394,22 @@ impl App {
         }
         let (canonical, echo) = self.pty_handle.as_ref().and_then(|h| h.modes()).unwrap_or((true, true));
         self.waiting = crate::ask::detect(&line, echo, canonical);
+    }
+
+    /// A program that has the screen (`ssh`, `ssh-add`, `sudo`...) asks for a passphrase or a password:
+    /// there is no bar to say that it is hidden, so it is said after the question, on the same line.
+    fn hint_hidden_answer(&mut self) {
+        if !self.config.ask_bar || self.relay_hinted || self.relay.in_alt || self.relay.used_alt || self.relay_tail.is_empty() || self.last_output.elapsed() < std::time::Duration::from_millis(350) {
+            return;
+        }
+        let Some((true, false)) = self.pty_handle.as_ref().and_then(|h| h.modes()) else { return };
+        let text: String = crate::ui::ansi_line(&String::from_utf8_lossy(&self.relay_tail)).spans.iter().map(|s| s.content.as_ref()).collect();
+        let lower = text.to_lowercase();
+        if !(lower.contains("passphrase") || lower.contains("password") || lower.contains("contraseña")) || !text.trim_end().ends_with(':') {
+            return;
+        }
+        self.relay_hinted = true;
+        self.notice.extend_from_slice("\x1b[2m🔒 hidden · ⏎ send\x1b[0m ".as_bytes());
     }
 
     /// What has been typed after the question (dots, if it is not shown).
@@ -399,8 +451,48 @@ impl App {
                 self.dismiss_completions();
                 self.open_jobs();
             }
+            A::Recipes => {
+                self.dismiss_completions();
+                let all = crate::recipes::path().map(|p| crate::recipes::load(&p)).unwrap_or_default();
+                if all.is_empty() {
+                    self.show_toast("no recipes yet: recipe add NAME command with {{holes}}");
+                } else {
+                    self.chooser_saved = Some((self.input_chars.clone(), self.input_cursor));
+                    self.palette = Some(crate::palette::Palette::recipes(&all));
+                }
+            }
+            A::Sudo => {
+                self.dismiss_completions();
+                self.toggle_sudo();
+            }
         }
         true
+    }
+
+    /// `Alt+S`: `sudo ` before what is written, or taken off if it is there; on an empty line, the last command
+    /// with `sudo` (you see it before it runs).
+    fn toggle_sudo(&mut self) {
+        let line: String = self.input_chars.iter().collect();
+        let text = if line.trim().is_empty() {
+            match self.cmd_history.iter().rev().find(|c| !c.trim().is_empty()) {
+                Some(last) if last.trim_start().starts_with("sudo ") => last.clone(),
+                Some(last) => format!("sudo {}", last.trim_start()),
+                None => {
+                    self.show_toast("no command to run with sudo yet");
+                    return;
+                }
+            }
+        } else if let Some(rest) = line.strip_prefix("sudo ") {
+            rest.trim_start().to_string()
+        } else {
+            format!("sudo {line}")
+        };
+        let end = text.chars().count();
+        // (the cursor stays where it was in the text, which moves with the word that is added or taken off)
+        let moved = end as isize - line.chars().count() as isize;
+        let cursor = if line.trim().is_empty() { end } else { (self.input_cursor as isize + moved).clamp(0, end as isize) as usize };
+        self.input_chars = text.chars().collect();
+        self.input_cursor = cursor;
     }
 
     /// Go to the directory before this one (or the one after, if you came back).
@@ -472,7 +564,11 @@ impl App {
         let (name, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
         let rest = rest.trim();
         let said: Result<Vec<String>, String> = match name {
-            "brash-diff" => self.last_block().ok_or_else(|| "there is no command to compare".to_string()).and_then(|i| self.diff_block(i)),
+            "brash-diff" => self.last_block().ok_or_else(|| "there is no command to compare".to_string()).and_then(|i| match rest {
+                "" => self.diff_block(i),
+                "list" => self.diff_list(i),
+                n => n.parse::<usize>().ok().filter(|n| *n > 0).map(|n| self.diff_block_with(i, n)).unwrap_or_else(|| Err("brash-diff [list | N]".to_string())),
+            }),
             "brash-share" => match (rest, self.last_block()) {
                 (_, None) => Err("there is no command to share".to_string()),
                 ("" | "svg", Some(i)) => self.picture_of_block(i).map(|(p, hidden)| vec![format!("written: {p}{}", hidden_note(hidden))]),
