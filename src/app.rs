@@ -1878,7 +1878,11 @@ impl App {
         let Ok(line) = shell.command(exec, &cwd, full_terminal) else { return false };
         let Some(mut handle) = shell.idle.take() else { return false };
         handle.resize(self.term_cols, self.term_rows);
-        handle.write_input(&line);
+        // a shell that is still reading its startup files is not typed to: it gets the command when it says it is ready
+        match self.session.as_mut().filter(|s| !s.ready) {
+            Some(shell) => shell.queued = Some(line),
+            None => handle.write_input(&line),
+        }
         self.begin_run(handle, command.to_string(), prev_last, old_git);
         if full_terminal {
             // the program has the screen from the start, as if it had asked for it
@@ -1923,7 +1927,15 @@ impl App {
             warm_command_cache();
         }
         crate::session::set_jobs(done.jobs);
-        if !started || !self.is_running() {
+        if !started {
+            // the first mark: the startup files are done, and a command that was waiting is typed now
+            let queued = self.session.as_mut().and_then(|s| s.queued.take());
+            if let (Some(line), Some(handle)) = (queued, self.pty_handle.as_mut()) {
+                handle.write_input(&line);
+            }
+            return;
+        }
+        if !self.is_running() {
             return;
         }
         if done.cwd != self.cwd && std::path::Path::new(&done.cwd).is_dir() {

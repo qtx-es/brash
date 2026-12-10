@@ -97,6 +97,10 @@ pub struct Shell {
     env: Option<HashMap<String, String>>,
     /// lines it runs before the next command
     pending: Vec<String>,
+    /// what is to be typed to it as soon as it is ready: a command asked for while its startup files
+    /// were still running (typed then, a program of those files may read it, or the terminal
+    /// may drop part of it: the command would arrive garbled)
+    pub queued: Option<Vec<u8>>,
 }
 
 impl Drop for Shell {
@@ -337,6 +341,7 @@ impl Shell {
             carry: Vec::new(),
             env: None,
             pending: Vec::new(),
+            queued: None,
         };
         let dir = shell.dir.to_string_lossy();
         match kind {

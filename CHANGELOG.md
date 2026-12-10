@@ -3,6 +3,9 @@
 `brash-update` prints the entries of the versions after yours before it offers to update.
 The headings are the version numbers (`## 0.1.5`); keep them that way.
 
+## 0.1.33
+- The first command no longer arrives garbled (or lost) when the startup files of the persistent shell take time or read the terminal: it is typed once the shell says it is ready.
+
 ## 0.1.32
 - The message in the bar fades out gradually (its color goes into the terminal's background over 1.2 s), and its rounded ends fade with it.
 - `brash-themes` groups the themes: for dark backgrounds, for light backgrounds, and the terminal's own and yours.
