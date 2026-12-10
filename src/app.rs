@@ -49,6 +49,8 @@ pub struct Relay {
     pub used_alt: bool,
     pub app_cursor: bool,
     pub out: Vec<u8>,
+    /// what is written before the program begins (the line that says a shell of another user opens)
+    pub header: Vec<u8>,
 }
 
 const ALT_ENTER: [&[u8]; 3] = [b"\x1b[?1049h", b"\x1b[?1047h", b"\x1b[?47h"];
@@ -106,6 +108,36 @@ struct Toast {
     from: Instant,
     until: Instant,
 }
+
+/// A locked screen that is asking for the password: what has been typed (it is wiped when it is not needed), when something
+/// last arrived, and a check that is on its way.
+struct LockPrompt {
+    typed: Vec<char>,
+    last_input: Instant,
+    wrong_until: Option<Instant>,
+    checking: Option<std::sync::mpsc::Receiver<bool>>,
+}
+
+impl LockPrompt {
+    fn wipe(&mut self) {
+        self.typed.iter_mut().for_each(|c| *c = '\0');
+        self.typed.clear();
+    }
+}
+
+impl Drop for LockPrompt {
+    fn drop(&mut self) {
+        self.wipe();
+    }
+}
+
+/// How long the locked screen waits for the next key before going back to its effect.
+const LOCK_PATIENCE: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// How long each effect of the idle screen has the turn, when there are several.
+const IDLE_TURN_MS: u64 = 25_000;
+/// How long the idle effect takes to go when something is touched.
+const IDLE_OUT: std::time::Duration = std::time::Duration::from_millis(400);
 
 pub struct App {
     pub cwd: String,
@@ -302,10 +334,18 @@ pub struct App {
     flash_until: Option<Instant>,
     /// when the screen was last touched (a key, the mouse): the idle effect waits for this
     pub last_activity: Instant,
+    /// since when the idle effect shows, since when it fades out, and if only Enter ends it
+    idle_since: Option<Instant>,
+    idle_out: Option<Instant>,
+    pub idle_locked: bool,
+    /// the password being asked of the locked screen
+    lock: Option<LockPrompt>,
     /// `brash-timer`: when each one rings, and what it says
     pub timers: Vec<(Instant, String)>,
     /// the bar shakes until then (a command failed), and began at
     glitch_at: Option<Instant>,
+    /// the command that failed, on one line: the glitch is drawn where it was shown
+    pub glitch_cmd: String,
     /// a light runs along the bar since then (the directory changed)
     sweep_at: Option<Instant>,
     /// the next line of output is one of the striped ones (`zebra`)
@@ -619,8 +659,13 @@ impl App {
             env_at_start: std::env::vars().collect(),
             flash_until: None,
             last_activity: Instant::now(),
+            idle_since: None,
+            idle_out: None,
+            idle_locked: false,
+            lock: None,
             timers: Vec::new(),
             glitch_at: None,
+            glitch_cmd: String::new(),
             sweep_at: None,
             stripe: false,
             in_diff: false,
@@ -828,20 +873,165 @@ impl App {
     }
 
     /// The lines of the bar are lit (a long command just ended).
-    /// The frame of the rain over the empty screen (`idle_fx`), if it is falling now.
-    pub fn idle_frame(&self) -> Option<u32> {
+    /// May something fill the empty screen now: it is wanted, and nothing else has it.
+    fn idle_possible(&self) -> bool {
         let look = crate::look::get();
-        if look.idle_fx == crate::look::IdleFx::Off || !self.config.animations || !self.config.fixed_bar || self.relay.active || self.exiting || self.is_running() {
+        !look.idle_fx.is_off()
+            && self.config.animations
+            && self.config.fixed_bar
+            && !self.relay.active
+            && !self.exiting
+            && !self.is_running()
+            && self.recall.is_none()
+            && self.completions.is_empty()
+            && self.palette.is_none()
+            && self.explain.is_none()
+    }
+
+    /// Begin the effect of the idle screen when nothing was touched for `idle_after` seconds, and end it (it fades) when
+    /// something is, unless it is locked.
+    pub fn tick_idle(&mut self) {
+        let look = crate::look::get();
+        let now = Instant::now();
+        let Some(since) = self.idle_since else {
+            if self.idle_possible() && self.last_activity.elapsed().as_secs() >= u64::from(look.idle_after) {
+                (self.idle_since, self.idle_out, self.idle_locked) = (Some(now), None, look.idle_lock);
+            }
+            return;
+        };
+        if !self.idle_possible() {
+            (self.idle_since, self.idle_out, self.idle_locked, self.lock) = (None, None, false, None);
+        } else if self.idle_locked {
+            self.tick_lock();
+        } else if self.idle_out.is_none() && !self.idle_locked && self.last_activity > since {
+            self.idle_out = Some(now);
+        } else if self.idle_out.is_some_and(|t| t.elapsed() >= IDLE_OUT) {
+            (self.idle_since, self.idle_out) = (None, None);
+        }
+    }
+
+    /// A key or the mouse on the locked screen: it asks for the password (or, where it cannot be checked, Enter takes
+    /// the lock away).
+    pub fn lock_input(&mut self, event: &crossterm::event::Event) {
+        use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
+        let key = match event {
+            Event::Key(k) if k.kind == KeyEventKind::Release => return,
+            Event::Key(k) => Some(*k),
+            _ => None,
+        };
+        if !crate::lock::available() {
+            if key.is_some_and(|k| k.code == KeyCode::Enter) {
+                self.unlock_idle();
+            }
+            return;
+        }
+        let now = Instant::now();
+        let prompt = self.lock.get_or_insert_with(|| LockPrompt { typed: Vec::new(), last_input: now, wrong_until: None, checking: None });
+        prompt.last_input = now;
+        // (while the password is being checked, or the answer is on the screen, what comes is not taken)
+        if prompt.checking.is_some() || prompt.wrong_until.is_some() {
+            return;
+        }
+        let Some(k) = key else { return };
+        match k.code {
+            KeyCode::Enter if !prompt.typed.is_empty() => {
+                let password: String = prompt.typed.iter().collect();
+                prompt.wipe();
+                let (tx, rx) = std::sync::mpsc::channel();
+                prompt.checking = Some(rx);
+                std::thread::spawn(move || {
+                    let mut password = password;
+                    let ok = crate::lock::user().is_some_and(|u| crate::lock::check(&u, &password));
+                    // (what was typed is not left in memory longer than it is needed)
+                    unsafe { password.as_bytes_mut().fill(0) };
+                    let _ = tx.send(ok);
+                });
+            }
+            KeyCode::Backspace => {
+                prompt.typed.pop();
+            }
+            KeyCode::Esc => self.lock = None,
+            KeyCode::Char('u') if k.modifiers.contains(KeyModifiers::CONTROL) => prompt.wipe(),
+            KeyCode::Char(c) if !k.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) => prompt.typed.push(c),
+            _ => {}
+        }
+    }
+
+    /// The locked screen: the answer to the password, and the end of the patience (two seconds without input).
+    fn tick_lock(&mut self) {
+        let now = Instant::now();
+        let Some(prompt) = self.lock.as_mut() else { return };
+        if let Some(rx) = &prompt.checking {
+            match rx.try_recv() {
+                Ok(true) => {
+                    self.lock = None;
+                    self.unlock_idle();
+                }
+                Ok(false) | Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    prompt.checking = None;
+                    prompt.wrong_until = Some(now + std::time::Duration::from_millis(1500));
+                    prompt.last_input = now;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            }
+        } else if prompt.wrong_until.is_some_and(|t| t <= now) {
+            prompt.wrong_until = None;
+            prompt.last_input = now;
+        } else if prompt.wrong_until.is_none() && prompt.last_input.elapsed() >= LOCK_PATIENCE {
+            // nobody is there: back to the effect (what was typed is forgotten)
+            self.lock = None;
+        }
+    }
+
+    /// What the locked screen says in its box, if it has one: the password as dots, or how it went.
+    fn lock_text(&self) -> Option<(String, bool)> {
+        let p = self.lock.as_ref()?;
+        Some(if p.checking.is_some() {
+            ("checking…".to_string(), false)
+        } else if p.wrong_until.is_some() {
+            ("wrong password".to_string(), true)
+        } else {
+            ("•".repeat(p.typed.len().min(24)), false)
+        })
+    }
+
+    /// Enter, or the right password, on a locked screen: the effect goes away.
+    pub fn unlock_idle(&mut self) {
+        self.lock = None;
+        self.idle_locked = false;
+        self.last_activity = Instant::now();
+        self.idle_out.get_or_insert_with(Instant::now);
+    }
+
+    /// The idle effect as it is now, if there is one: what, which frame and how visible.
+    pub fn idle_view(&self) -> Option<crate::fx::IdleView> {
+        let since = self.idle_since?;
+        let look = crate::look::get();
+        let kinds = look.idle_fx.kinds();
+        if kinds.is_empty() {
             return None;
         }
-        let idle = self.last_activity.elapsed();
-        (idle.as_secs() >= u64::from(look.idle_after)).then_some((idle.as_millis() / 80) as u32)
+        let ms = since.elapsed().as_millis() as u64;
+        let turn = ms / IDLE_TURN_MS;
+        let kind = kinds[(turn % kinds.len() as u64) as usize];
+        // in at the start, out at the end, and a dip when it is another one's turn
+        let mut level = (ms as f32 / 800.0).min(1.0);
+        if kinds.len() > 1 {
+            let into = (ms % IDLE_TURN_MS) as f32;
+            level = level.min((into.min(IDLE_TURN_MS as f32 - into) / 500.0).min(1.0));
+        }
+        if let Some(out) = self.idle_out {
+            level = level.min(1.0 - out.elapsed().as_millis() as f32 / IDLE_OUT.as_millis() as f32);
+        }
+        // (in steps: the screen is painted again when it changes)
+        let level = (level.clamp(0.0, 1.0) * 16.0).round() / 16.0;
+        Some(crate::fx::IdleView { kind, frame: (ms / 80) as u32, level, colors: crate::fx::palette(look.idle_color), density: look.idle_density, locked: self.idle_locked, asks: crate::lock::available(), prompt: self.lock_text() })
     }
 
     /// How much the bar shakes (1.0 down to 0.0) and the frame of it, after a failure (`error_glitch`).
     pub fn glitch_state(&self) -> Option<(f32, u32)> {
         let ms = self.glitch_at?.elapsed().as_millis();
-        (ms < 420).then(|| (1.0 - ms as f32 / 420.0, (ms / 45) as u32))
+        (ms < 500).then(|| (1.0 - ms as f32 / 500.0, (ms / 45) as u32))
     }
 
     /// How far the light has got along the bar (0.0 to 1.0), when the directory just changed (`cd_sweep`).
@@ -1374,6 +1564,7 @@ impl App {
         }
         if self.config.animations && exit_code != 0 && crate::look::get().glitch {
             self.glitch_at = Some(Instant::now());
+            self.glitch_cmd = crate::multiline::one_line(&self.running_command);
         }
         let ended = LastRun { code: exit_code as i32, ms: duration_ms };
         let ctx = PromptCtx {
@@ -1398,7 +1589,18 @@ impl App {
         }
         // a long one says when it ended and how long it took, so that it is found when you come back to it
         let long = crate::look::get().long_run;
-        if long > 0 && duration_ms >= u128::from(long) * 1000 {
+        let nested = crate::executor::nested_shell(&self.running_command);
+        if nested.is_some() {
+            let th = crate::theme::colors();
+            let me = crate::lock::user().unwrap_or_default();
+            let text = format!(" back as {me} · {} inside ", crate::progress::time(duration_ms as u64));
+            let fill = usize::from(self.term_cols).min(72).saturating_sub(text.chars().count() + 3);
+            line.push(ratatui::text::Line::from(vec![
+                ratatui::text::Span::styled("───", ratatui::style::Style::default().fg(th.border)),
+                ratatui::text::Span::styled(text, ratatui::style::Style::default().fg(th.accent)),
+                ratatui::text::Span::styled("─".repeat(fill), ratatui::style::Style::default().fg(th.border)),
+            ]));
+        } else if long > 0 && duration_ms >= u128::from(long) * 1000 {
             let th = crate::theme::colors();
             let color = if ended.code == 0 { th.success } else { th.error };
             let text = format!(" ended {} · took {} ", crate::prompt::strftime("%H:%M"), crate::progress::time(duration_ms as u64));
@@ -1802,6 +2004,8 @@ impl App {
         let prev_last = self.last;
 
         if !trimmed.contains('\n') && self.own_command(&trimmed) {
+            // (brash's own commands have no end to wait for: they are in the history panel from now)
+            self.note_run(0, 0);
             return;
         }
 
@@ -2097,8 +2301,24 @@ impl App {
             self.relay.in_alt = false;
             self.relay.used_alt = false;
             self.relay.app_cursor = false;
+            if let Some(user) = crate::executor::nested_shell(command) {
+                self.relay.header = self.nested_rule(&format!(" {user}@{} · exit to return ", crate::prompt::hostname()), &user).into_bytes();
+            }
         }
         true
+    }
+
+    /// A line that says something about a shell of another user: `───  text ───` in the color of the theme (the one of the
+    /// error for root), as the bytes to write to the terminal.
+    fn nested_rule(&self, text: &str, user: &str) -> String {
+        let th = crate::theme::colors();
+        let ansi = |c: ratatui::style::Color| match crate::look::rgb_of(c) {
+            Some(ratatui::style::Color::Rgb(r, g, b)) => format!("\x1b[38;2;{r};{g};{b}m"),
+            _ => String::new(),
+        };
+        let tone = if user == "root" { th.error } else { th.accent };
+        let fill = usize::from(self.term_cols).min(72).saturating_sub(text.chars().count() + 3);
+        format!("{}───\x1b[1m{}{text}\x1b[0m{}{}\x1b[0m\r\n", ansi(th.border), ansi(tone), ansi(th.border), "─".repeat(fill))
     }
 
     pub fn on_shell_output(&mut self, data: Vec<u8>) {

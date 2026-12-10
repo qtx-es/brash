@@ -61,8 +61,9 @@ fn with_options(group: &'static str, key: &'static str, section: &'static str, q
     Row { group, key, section, quote, title, about, options, at, was: at, default, reset: false }
 }
 
-fn gradient_text(g: Option<crate::look::Ends>) -> String {
-    match g {
+fn gradient_text(look: &crate::look::Look) -> String {
+    match look.gradient {
+        None if look.gradient_theme => "theme".to_string(),
         None => "0".to_string(),
         Some(((r1, g1, b1), (r2, g2, b2))) => format!("#{r1:02x}{g1:02x}{b1:02x}, #{r2:02x}{g2:02x}{b2:02x}"),
     }
@@ -110,6 +111,7 @@ fn command_text(c: &str) -> String {
 /// The groups, in the order they are shown.
 const PROFILE: &str = "Profile";
 const LOOK: &str = "Look";
+const EFFECTS: &str = "Effects";
 const LOGO: &str = "Logo";
 const TYPING: &str = "While you type";
 const RUNNING: &str = "While it runs";
@@ -195,6 +197,17 @@ fn rows(config: &Config) -> Vec<Row> {
         crate::look::Blink::Blinking => "blink",
         crate::look::Blink::Breathing => "breathe",
     };
+    let idle_fx = look.idle_fx.text();
+    let idle_color = match look.idle_color {
+        crate::look::IdleColor::Theme => "theme".to_string(),
+        crate::look::IdleColor::Green => "green".to_string(),
+        crate::look::IdleColor::Rgb(r, g, b) => format!("#{r:02x}{g:02x}{b:02x}"),
+    };
+    let idle_density = match look.idle_density {
+        crate::look::Density::Low => "low",
+        crate::look::Density::Medium => "medium",
+        crate::look::Density::High => "high",
+    };
     let zebra = match look.zebra {
         None => "0",
         Some(ratatui::style::Color::Indexed(254)) => "light",
@@ -232,7 +245,7 @@ fn rows(config: &Config) -> Vec<Row> {
         row(LOOK, "icons", "style", true, "Icons", "Icons before files in the Tab lists, and before each kind of command in the history. Nerd needs a Nerd Font in your terminal: if you see squares or blanks in the example, it has none, and emoji is the one to choose.", "none", &[("none", "off"), ("nerd", "Nerd Font"), ("emoji", "emoji")], icons),
         with_options(LOOK, "theme", "style", true, "Theme", "The colors of the bar, the prompt and the lists. Move through them and the example takes them at once (brash-themes shows each on your own bar).", "default", themes, &theme),
         row(LOOK, "border", "style", true, "Border", "The lines of the boxes (the tour, the lists, panels) and of the bar.", "plain", &[("plain", "plain"), ("rounded", "rounded"), ("double", "double"), ("thick", "thick")], border),
-        row(LOOK, "gradient", "style", true, "Gradient", "The lines of the bar go from one color to another.", "0", &[("0", "off"), ("#ff5f87, #5f87ff", "pink → blue"), ("#f5a97f, #c6a0f6", "peach → violet"), ("#7dcfff, #bb9af7", "cyan → purple"), ("#a6e3a1, #89b4fa", "green → blue"), ("#f9e2af, #f38ba8", "yellow → rose")], &gradient_text(look.gradient)),
+        row(LOOK, "gradient", "style", true, "Gradient", "The lines of the bar go from one color to another: by default those of the theme (its accent to its path color), or two you choose.", "theme", &[("theme", "from the theme"), ("0", "off"), ("#ff5f87, #5f87ff", "pink → blue"), ("#f5a97f, #c6a0f6", "peach → violet"), ("#7dcfff, #bb9af7", "cyan → purple"), ("#a6e3a1, #89b4fa", "green → blue"), ("#f9e2af, #f38ba8", "yellow → rose")], &gradient_text(&look)),
         row(LOOK, "block_gap", "style", true, "Between commands", "What goes before each command: an empty line, or a fine line.", "blank", &[("blank", "empty line"), ("rule", "fine line")], if look.gap == crate::look::Gap::Rule { "rule" } else { "blank" }),
         row(LOOK, "block_time", "style", false, "Time of each command", "The time of day it ended, faint, at the end of the line that says how it went.", "0", ON_OFF, b(look.block_time)),
         row(LOOK, "cursor_style", "style", true, "Cursor", "How the cursor of the line looks: a block, an underline, or the letter in the accent color.", "block", &[("block", "block"), ("underline", "underline"), ("soft", "soft color")], cursor_style),
@@ -242,6 +255,13 @@ fn rows(config: &Config) -> Vec<Row> {
         row(LOOK, "log_colors", "style", false, "Colors in logs", "ERROR, WARN, INFO and DEBUG in logs have their color.", "1", ON_OFF, b(look.log_colors)),
         row(LOOK, "indent_guides", "style", false, "Indentation guides", "Faint vertical guides in the indentation of the output (JSON, trees). A copy of the output has them too.", "0", ON_OFF, b(look.indent_guides)),
         row(LOOK, "zebra", "style", true, "Zebra stripes", "A faint background on every other line of output. It paints cells, so it does not suit a transparent terminal.", "0", &[("0", "off"), ("dark", "for dark"), ("light", "for light")], zebra),
+        row(EFFECTS, "idle_fx", "style", true, "Screen when idle", "After a while without touching anything something fills the empty part of the screen. Any key ends it. Several can be written in brash.conf (idle_fx = \"matrix, hex\") and they take turns. It needs fixed_bar and animations.", "0", &[("0", "off"), ("matrix", "matrix rain"), ("binary", "zeros and ones"), ("hex", "hexadecimal"), ("all", "all, in turn")], &idle_fx),
+        row(EFFECTS, "idle_after", "style", false, "It begins after", "Seconds without touching anything before the screen when idle begins.", "120", &[("30", "30 s"), ("60", "1 min"), ("120", "2 min"), ("300", "5 min"), ("600", "10 min")], &look.idle_after.to_string()),
+        row(EFFECTS, "idle_color", "style", true, "Color of it", "The accent and colors of the theme, or the green of the films.", "theme", &[("theme", "from the theme"), ("green", "green")], &idle_color),
+        row(EFFECTS, "idle_density", "style", true, "How much of it", "How many columns or rows have something: few, some or many.", "medium", &[("low", "little"), ("medium", "some"), ("high", "a lot")], idle_density),
+        row(EFFECTS, "idle_lock", "style", false, "Lock", "The screen stays locked until you type the password of your user (a key or the mouse asks for it; five seconds without input and the effect comes back). It is checked as your system does, in /etc/shadow.", "0", ON_OFF, b(look.idle_lock)),
+        row(EFFECTS, "error_glitch", "style", false, "Glitch on failure", "The command that failed glitches on the bar, where it was shown, for half a second.", "0", ON_OFF, b(look.glitch)),
+        row(EFFECTS, "cd_sweep", "style", false, "Light on cd", "A light runs along the top line of the bar when the directory changes.", "0", ON_OFF, b(look.sweep)),
         row(BAR, "mode", "style", true, "Bar", "How much of the bar is drawn: all of it, the top line and the row above, or only the lines you type.", "full", &[("full", "full"), ("simple", "simple"), ("minimal", "minimal")], mode),
         row(LOGO, "show_banner", "style", false, "Logo at the start", "The logo that is printed when brash starts.", "1", ON_OFF, b(config.show_banner)),
         with_options(LOGO, "logo_fx", "style", true, "Effect of the logo", "How the logo comes in (brash --list-logo-fx tells each). Animations off leaves it still.", "none", fx_options, &fx),
@@ -282,6 +302,25 @@ fn rows(config: &Config) -> Vec<Row> {
         key("history_up", "History up by prefix", "↑ through the commands that begin like what is written (up: the arrow alone).", "alt+up", &[("up", "↑ alone"), ("ctrl+alt+up", "Ctrl+Alt+↑")]),
         key("history_down", "History down by prefix", "↓ through the commands that begin like what is written.", "alt+down", &[("down", "↓ alone"), ("ctrl+alt+down", "Ctrl+Alt+↓")]),
     ]
+}
+
+/// What `Tab` offers after `brash-config`: the settings it can begin at (with their title), the groups, and the other things
+/// it does.
+pub fn completions() -> Vec<(String, String)> {
+    let rows = rows(&Config::default());
+    let mut found: Vec<(String, String)> = Vec::new();
+    for r in &rows {
+        if !found.iter().any(|f| f.0 == r.group.to_lowercase()) {
+            found.push((r.group.to_lowercase(), "group of settings".to_string()));
+        }
+    }
+    found.extend(rows.iter().map(|r| (r.key.to_string(), r.title.to_string())));
+    found.extend([
+        ("export".to_string(), "keep your settings with a name".to_string()),
+        ("import".to_string(), "use settings kept with export".to_string()),
+        ("doctor".to_string(), "look for problems in brash.conf".to_string()),
+    ]);
+    found
 }
 
 /// A change that is asked for.
@@ -390,7 +429,11 @@ impl Screen {
             match r.key {
                 "icons" => look.icons = crate::look::parse_icons(v).unwrap_or(look.icons),
                 "border" => look.border = crate::look::parse_border(v).unwrap_or(look.border),
-                "gradient" => look.gradient = if v == "0" { None } else { crate::look::parse_gradient(v) },
+                "gradient" => (look.gradient, look.gradient_theme) = match v {
+                    "0" => (None, false),
+                    "theme" => (None, true),
+                    custom => (crate::look::parse_gradient(custom), false),
+                },
                 "block_gap" => look.gap = crate::look::parse_gap(v).unwrap_or(look.gap),
                 "block_time" => look.block_time = v == "1",
                 "breathe" => look.breathe = v == "1",
@@ -403,6 +446,13 @@ impl Screen {
                 "indent_guides" => look.indent_guides = v == "1",
                 "zebra" => look.zebra = crate::look::parse_zebra(v).unwrap_or(look.zebra),
                 "long_run_mark" => look.long_run = v.parse().unwrap_or(look.long_run),
+                "idle_fx" => look.idle_fx = crate::look::parse_idle(v).unwrap_or(look.idle_fx),
+                "idle_color" => look.idle_color = crate::look::parse_idle_color(v).unwrap_or(look.idle_color),
+                "idle_density" => look.idle_density = crate::look::parse_density(v).unwrap_or(look.idle_density),
+                "idle_lock" => look.idle_lock = v == "1",
+                "idle_after" => look.idle_after = v.parse().unwrap_or(look.idle_after),
+                "error_glitch" => look.glitch = v == "1",
+                "cd_sweep" => look.sweep = v == "1",
                 _ => {}
             }
         }
@@ -810,7 +860,7 @@ impl Screen {
             "block_gap" => {
                 lines.push(Line::from(vec![prompt(), Span::raw("make")]));
                 lines.push(ok("  ✓  3.2s"));
-                lines.push(crate::ui::gap_line());
+                lines.push(crate::ui::gap_line_in(usize::from(at.width).saturating_sub(2)));
                 lines.push(Line::from(vec![prompt(), Span::raw("make test")]));
                 lines.push(ok("  ✓  12s"));
             }
@@ -957,6 +1007,74 @@ impl Screen {
                 };
                 lines.push(Line::from(vec![prompt(), Span::raw("git sta"), Span::styled("t", crate::ui::cursor_style(Style::default(), level)), Span::raw("us")]));
                 lines.push(said(true, "(it moves after half a second without typing)", ""));
+            }
+            "idle_fx" | "idle_after" | "idle_color" | "idle_density" | "idle_lock" => {
+                // a small piece of the screen, with the effect over its empty part
+                let (w, h) = (at.width.min(46), at.height.saturating_sub(2).clamp(4, 10));
+                let mut small = Buffer::empty(Rect::new(0, 0, w, h));
+                small.set_string(0, 0, "❯ cargo build", Style::default().fg(th.accent));
+                small.set_string(0, 1, "   Compiling brash v0.1", Style::default());
+                let kinds = look.idle_fx.kinds();
+                if !kinds.is_empty() {
+                    // (in turn, if there are several: every few seconds)
+                    let kind = kinds[((t / 4000) as usize) % kinds.len()];
+                    let view = crate::fx::IdleView { kind, frame: (t / 80) as u32, level: 1.0, colors: crate::fx::palette(look.idle_color), density: look.idle_density, locked: look.idle_lock, asks: crate::lock::available(), prompt: (look.idle_lock && t % 6000 > 3000).then(|| ("••••".to_string(), false)) };
+                    crate::fx::idle(&mut small, h, &view);
+                }
+                for y in 0..h {
+                    let spans: Vec<Span<'static>> = (0..w).map(|x| {
+                        let c = &small[(x, y)];
+                        Span::styled(c.symbol().to_string(), Style::default().fg(c.fg).bg(c.bg).add_modifier(c.modifier))
+                    }).collect();
+                    lines.push(Line::from(spans));
+                }
+                lines.push(Line::from(Span::styled(
+                    if kinds.is_empty() {
+                        "(nothing fills the screen)".to_string()
+                    } else {
+                        format!("after {} s without touching anything{}", look.idle_after, if look.idle_lock { " · then it asks for your password" } else { "" })
+                    },
+                    faint,
+                )));
+            }
+            "error_glitch" => {
+                // a bar that fails, and shakes now and then
+                let w = at.width.min(44);
+                let phase = t % 2400;
+                let level = if on && phase < 420 { 1.0 - phase as f32 / 420.0 } else { 0.0 };
+                let mut small = Buffer::empty(Rect::new(0, 0, w, 3));
+                small.set_string(0, 0, "─".repeat(w as usize), Style::default().fg(th.border));
+                small.set_string(0, 1, "❯ make test        ✗ exit 2", Style::default().fg(th.error));
+                small.set_string(0, 2, "─".repeat(w as usize), Style::default().fg(th.border));
+                if level > 0.0 {
+                    crate::fx::glitch(&mut small, Rect::new(0, 0, w, 3), level, (phase / 45) as u32, th.error);
+                }
+                for y in 0..3 {
+                    let spans: Vec<Span<'static>> = (0..w).map(|x| {
+                        let c = &small[(x, y)];
+                        Span::styled(c.symbol().to_string(), Style::default().fg(c.fg))
+                    }).collect();
+                    lines.push(Line::from(spans));
+                }
+                lines.push(Line::from(Span::styled(if on { "(it shakes when a command fails)" } else { "(the bar stays still)" }, faint)));
+            }
+            "cd_sweep" => {
+                let w = at.width.min(44);
+                let phase = t % 2400;
+                let mut small = Buffer::empty(Rect::new(0, 0, w, 2));
+                small.set_string(0, 0, "─".repeat(w as usize), Style::default().fg(th.border));
+                small.set_string(0, 1, "❯ cd ../other", Style::default());
+                if on && phase < 450 {
+                    crate::fx::sweep(&mut small, Rect::new(0, 0, w, 2), 0, phase as f32 / 450.0, th.accent);
+                }
+                for y in 0..2 {
+                    let spans: Vec<Span<'static>> = (0..w).map(|x| {
+                        let c = &small[(x, y)];
+                        Span::styled(c.symbol().to_string(), Style::default().fg(c.fg))
+                    }).collect();
+                    lines.push(Line::from(spans));
+                }
+                lines.push(Line::from(Span::styled(if on { "(a light runs along the line at each cd)" } else { "(nothing happens)" }, faint)));
             }
             "block_bar" => {
                 let stripe = |c| Span::styled("▌ ", Style::default().fg(c));

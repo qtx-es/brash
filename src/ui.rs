@@ -313,10 +313,14 @@ pub fn header_lines(fmt: &Option<String>, ctx: &crate::prompt::PromptCtx) -> Vec
 
 /// The line before each command: empty, or a fine rule (`block_gap`) in the gradient if there is one.
 pub(crate) fn gap_line() -> Line<'static> {
+    gap_line_in(crossterm::terminal::size().map_or(80, |(c, _)| c as usize))
+}
+
+/// The same, for a place `cols` wide (the example of `brash-config` is narrower than the terminal).
+pub(crate) fn gap_line_in(cols: usize) -> Line<'static> {
     if crate::look::get().gap != crate::look::Gap::Rule {
         return Line::from("");
     }
-    let cols = crossterm::terminal::size().map_or(80, |(c, _)| c as usize);
     let n = cols.saturating_sub(2).clamp(8, 72);
     let spans: Vec<Span<'static>> = (0..n)
         .map(|i| {
@@ -704,7 +708,7 @@ pub fn render(frame: &mut Frame, app: &App) {
 
 /// The lines of the bar in the colors of the gradient (`gradient` in `[style]`), if there is one.
 fn paint_gradient(frame: &mut Frame, area: Rect, line_top: bool, line_bottom: bool) {
-    if crate::look::get().gradient.is_none() || area.width < 2 {
+    if crate::look::gradient_ends().is_none() || area.width < 2 {
         return;
     }
     let rows = [(line_top, area.y), (line_bottom && area.height > 1, area.y + area.height.saturating_sub(1))];
@@ -818,8 +822,18 @@ fn render_bar(frame: &mut Frame, app: &App, area: Rect) {
         let y = if app.config.mode.lines().0 { area.y } else { area.y + area.height.saturating_sub(1) };
         crate::fx::sweep(frame.buffer_mut(), area, y, t, th.accent);
     }
-    if let Some((level, seed)) = app.glitch_state() {
-        crate::fx::glitch(frame.buffer_mut(), area, level, seed, th.error);
+    // after a failure the command shakes where it was shown (after the prompt and the spinner), as long as it was
+    if let Some((level, seed)) = app.glitch_state().filter(|_| app.input_chars.is_empty() && !app.is_running()) {
+        let (top, _) = app.config.mode.lines();
+        let y = area.y + u16::from(top);
+        let x = area.x + (prompt_width(app) as u16 + 2).min(area.width);
+        let len = (app.glitch_cmd.chars().count() as u16).min(area.right().saturating_sub(x));
+        if len > 0 && y < area.bottom() {
+            let rect = Rect::new(x, y, len, 1);
+            let ghost: String = app.glitch_cmd.chars().take(len as usize).collect();
+            frame.buffer_mut().set_string(x, y, ghost, Style::default().fg(th.error));
+            crate::fx::glitch(frame.buffer_mut(), rect, level, seed, th.error);
+        }
     }
 }
 

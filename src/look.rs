@@ -23,6 +23,8 @@ pub struct Look {
     pub border: BorderType,
     /// the two ends of the gradient of the lines and the logo
     pub gradient: Option<Ends>,
+    /// no `gradient` of its own was given: the lines take it from the theme (accent to path)
+    pub gradient_theme: bool,
     pub icons: Icons,
     /// the background of every other line of output (`None`: no stripes)
     pub zebra: Option<Color>,
@@ -49,24 +51,123 @@ pub struct Look {
     pub idle_fx: IdleFx,
     /// seconds without touching anything before it begins
     pub idle_after: u32,
+    /// the color of those effects
+    pub idle_color: IdleColor,
+    pub idle_density: Density,
+    /// the idle screen stays until Enter (not a security measure)
+    pub idle_lock: bool,
     /// a command that fails shakes the bar for a moment
     pub glitch: bool,
     /// a light runs along the bar when the directory changes
     pub sweep: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum IdleFx {
-    Off,
-    /// green characters that fall over the blank cells
+/// What can fill the screen when nothing is touched.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IdleKind {
+    /// green (or themed) characters that fall
     Matrix,
+    /// the same, with zeros and ones
+    Binary,
+    /// rows of hexadecimal bytes that are typed and erased
+    Hex,
 }
 
+/// (kind, its name, what it is)
+pub const IDLE_KINDS: [(IdleKind, &str, &str); 3] = [
+    (IdleKind::Matrix, "matrix", "characters that fall over the empty screen"),
+    (IdleKind::Binary, "binary", "the same, with zeros and ones"),
+    (IdleKind::Hex, "hex", "rows of hexadecimal bytes, typed and erased"),
+];
+
+/// The effects chosen (none: off). With several they take turns.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct IdleFx(pub u8);
+
+impl IdleFx {
+    pub const OFF: IdleFx = IdleFx(0);
+
+    pub fn is_off(self) -> bool {
+        self.0 == 0
+    }
+
+    /// The effects, in the order they take turns.
+    pub fn kinds(self) -> Vec<IdleKind> {
+        IDLE_KINDS.iter().enumerate().filter(|(i, _)| self.0 & (1 << i) != 0).map(|(_, (k, _, _))| *k).collect()
+    }
+
+    /// As it is written in the configuration: `0`, `matrix`, `matrix,pipes`.
+    pub fn text(self) -> String {
+        if self.is_off() {
+            return "0".to_string();
+        }
+        if self.0 == (1 << IDLE_KINDS.len()) - 1 {
+            return "all".to_string();
+        }
+        IDLE_KINDS.iter().enumerate().filter(|(i, _)| self.0 & (1 << i) != 0).map(|(_, (_, n, _))| *n).collect::<Vec<_>>().join(",")
+    }
+}
+
+/// `matrix`, `matrix, pipes`, `all`, `0`.
 pub fn parse_idle(s: &str) -> Option<IdleFx> {
+    let mut bits = 0u8;
+    for word in s.split(|c: char| c == ',' || c.is_whitespace()).filter(|w| !w.is_empty()) {
+        match word.to_ascii_lowercase().as_str() {
+            "0" | "off" | "none" => {}
+            "all" => bits = (1 << IDLE_KINDS.len()) - 1,
+            "rain" => bits |= 1,
+            name => bits |= 1 << IDLE_KINDS.iter().position(|(_, n, _)| *n == name)?,
+        }
+    }
+    Some(IdleFx(bits))
+}
+
+/// The color of the effects of the idle screen.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum IdleColor {
+    /// the accent of the theme
+    Theme,
+    /// the green of the films
+    Green,
+    Rgb(u8, u8, u8),
+}
+
+pub fn parse_idle_color(s: &str) -> Option<IdleColor> {
     match s.trim().to_ascii_lowercase().as_str() {
-        "0" | "off" | "none" | "" => Some(IdleFx::Off),
-        "matrix" | "rain" => Some(IdleFx::Matrix),
+        "" | "theme" | "auto" => Some(IdleColor::Theme),
+        "green" | "matrix" => Some(IdleColor::Green),
+        other => {
+            let h = crate::theme::spec_rgb(crate::theme::parse_color(other)?);
+            Some(IdleColor::Rgb((h >> 16) as u8, (h >> 8) as u8, h as u8))
+        }
+    }
+}
+
+/// How many columns (or rows) of the idle screen have something.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Density {
+    Low,
+    Medium,
+    High,
+}
+
+pub fn parse_density(s: &str) -> Option<Density> {
+    match s.trim().to_ascii_lowercase().as_str() {
+        "low" | "few" | "1" => Some(Density::Low),
+        "" | "medium" | "mid" | "2" => Some(Density::Medium),
+        "high" | "many" | "3" => Some(Density::High),
         _ => None,
+    }
+}
+
+impl Density {
+    /// One in how many.
+    pub fn one_in(self) -> u32 {
+        match self {
+            Density::Low => 6,
+            Density::Medium => 3,
+            Density::High => 2,
+        }
     }
 }
 
@@ -113,6 +214,7 @@ pub enum Gap {
 const DEFAULT: Look = Look {
     border: BorderType::Plain,
     gradient: None,
+    gradient_theme: true,
     icons: Icons::None,
     zebra: None,
     log_colors: true,
@@ -127,8 +229,11 @@ const DEFAULT: Look = Look {
     cursor: CursorStyle::Block,
     cursor_blink: Blink::Still,
     long_run: 120,
-    idle_fx: IdleFx::Off,
+    idle_fx: IdleFx::OFF,
     idle_after: 120,
+    idle_color: IdleColor::Theme,
+    idle_density: Density::Medium,
+    idle_lock: false,
     glitch: false,
     sweep: false,
 };
@@ -408,9 +513,26 @@ pub fn mix(a: Color, b: Color, t: f32) -> Color {
     }
 }
 
+/// The two ends of the gradient of the lines: the one you chose, or (by default) the theme's accent going to its path color.
+/// `None` when it is off, or when the theme has no colors that can be mixed (a 256-color terminal).
+pub fn gradient_ends() -> Option<Ends> {
+    let look = get();
+    if look.gradient.is_some() || !look.gradient_theme {
+        return look.gradient;
+    }
+    let th = crate::theme::colors();
+    let rgb = |c: Color| match rgb_of(c)? {
+        Color::Rgb(r, g, b) => Some((r, g, b)),
+        _ => None,
+    };
+    let (a, b) = (rgb(th.accent)?, rgb(th.path)?);
+    // (two colors that are the same make no gradient)
+    (a != b).then_some((a, b))
+}
+
 /// The gradient's color for column `i` of `n`, if there is a gradient.
 pub fn along(i: usize, n: usize) -> Option<Color> {
-    let (a, b) = get().gradient?;
+    let (a, b) = gradient_ends()?;
     Some(lerp(a, b, if n <= 1 { 0.0 } else { i as f32 / (n - 1) as f32 }))
 }
 

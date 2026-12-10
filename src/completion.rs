@@ -250,6 +250,19 @@ pub fn complete_for_tab(chars: &[char], cursor: usize, cwd: &str, anywhere: bool
                 return (found.into_iter().map(|c| c.0).collect(), notes);
             }
         }
+        // the settings of `brash-config`
+        let before: Vec<&str> = line.split_whitespace().collect();
+        let second = before.len() == 1 && line.ends_with(' ') || before.len() == 2 && !line.ends_with(' ');
+        if before.first() == Some(&"brash-config") && second {
+            let found: Vec<(String, String)> = crate::settings::completions().into_iter().filter(|c| c.0.starts_with(&word)).collect();
+            if !found.is_empty() {
+                let notes = found.iter().cloned().collect();
+                return (found.into_iter().map(|c| c.0).collect(), notes);
+            }
+        }
+        if before.first() == Some(&"brash-config") && before.get(1) == Some(&"doctor") && (before.len() == 2 && line.ends_with(' ') || before.len() == 3 && !line.ends_with(' ')) && "fix".starts_with(&word) {
+            return (vec!["fix".to_string()], [("fix".to_string(), "repair what it can".to_string())].into());
+        }
         let found = crate::external::ask(from, &line, &word, cwd);
         if !found.is_empty() {
             let notes = found.iter().filter(|c| !c.note.is_empty()).map(|c| (c.word.clone(), c.note.clone())).collect();
@@ -450,6 +463,20 @@ fn complete_file_path(word: &str, cwd: &str, executable_only: bool, anywhere: bo
 #[cfg(test)]
 mod anywhere_tests {
     use super::*;
+
+    #[test]
+    fn brash_config_offers_its_settings_and_ways() {
+        let chars: Vec<char> = "brash-config idle_".chars().collect();
+        let (found, notes) = complete_for_tab(&chars, chars.len(), "/", false, crate::external::Source::None);
+        assert!(found.contains(&"idle_fx".to_string()) && found.contains(&"idle_lock".to_string()), "{found:?}");
+        assert!(notes.contains_key("idle_fx"));
+        let chars: Vec<char> = "brash-config ".chars().collect();
+        let (found, _) = complete_for_tab(&chars, chars.len(), "/", false, crate::external::Source::None);
+        assert!(["export", "import", "doctor", "effects"].iter().all(|w| found.contains(&w.to_string())), "{found:?}");
+        let chars: Vec<char> = "brash-config doctor f".chars().collect();
+        assert_eq!(complete_for_tab(&chars, chars.len(), "/", false, crate::external::Source::None).0, vec!["fix"]);
+    }
+
 
     #[test]
     fn the_middle_of_a_name_only_when_nothing_begins_like_that() {

@@ -183,7 +183,10 @@ __brash_mark() {{
     {{ jobs -l -r; jobs -l -s; }} >| {jobs_file} 2>/dev/null
     printf '\033]6973;{word};%s;%s;%s\007' "$__brash_ec" "$(jobs -p | command wc -l)" "$PWD"
 }}
-PROMPT_COMMAND='__brash_ec=$?; for __brash_p in "${{__brash_user_pc[@]}}"; do __brash_ret "$__brash_ec"; eval "$__brash_p"; done >/dev/null; PS0= PS1= PS2=; __brash_mark'
+PROMPT_COMMAND='__brash_ec=$?; for __brash_p in "${{__brash_user_pc[@]}}"; do __brash_ret "$__brash_ec"; eval "$__brash_p"; done >/dev/null; PS0= PS1= PS2=; export -n PS0 PS1 PS2; __brash_mark'
+# the empty prompts and these hooks are for this shell alone: a shell that a command starts (`sudo su`, which keeps the
+# environment) would inherit them and show no prompt
+export -n PS0 PS1 PS2 PROMPT_COMMAND
 "#,
         aliases = own_aliases_line(),
         names = names.join(" "),

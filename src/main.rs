@@ -56,6 +56,7 @@ mod panel;
 mod audit;
 mod bang;
 mod kinds;
+mod lock;
 mod progress;
 mod rank;
 mod prompt;
@@ -882,7 +883,11 @@ fn panel_signature(app: &App) -> Option<u64> {
     }
     if app.recall.is_none() && app.completions.is_empty() && app.palette.is_none() && app.explain.is_none() {
         // nothing open: the rain, if it is falling
-        return app.idle_frame().map(|f| u64::from(f) + 1);
+        return app.idle_view().map(|v| {
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            (v.frame, (v.level * 16.0) as u8, v.kind as u8, v.locked, &v.prompt).hash(&mut h);
+            h.finish()
+        });
     }
     let mut h = std::collections::hash_map::DefaultHasher::new();
     app.panel_level().map(|l| (l * 12.0) as u8).hash(&mut h);
@@ -1963,6 +1968,7 @@ fn run_loop(
         }
 
         if !app.relay.active && !app.relay.starting && pending_resize.is_none() {
+            app.tick_idle();
             // the floating panel first: what scrolls or moves below must not take it along
             sync_panel(terminal, app)?;
 
@@ -2071,6 +2077,11 @@ fn run_loop(
                 event::DisableBracketedPaste
             )?;
         }
+        if !app.relay.header.is_empty() {
+            let mut out = io::stdout();
+            out.write_all(&std::mem::take(&mut app.relay.header))?;
+            out.flush()?;
+        }
         if !app.relay.out.is_empty() {
             let mut out = io::stdout();
             out.write_all(&app.relay.out)?;
@@ -2150,6 +2161,11 @@ fn run_loop(
             app.last_activity = std::time::Instant::now();
             while let Some(event) = next.take() {
             let is_mouse = matches!(event, Event::Mouse(_));
+            // a locked screen takes nothing but Enter
+            if app.idle_locked && !matches!(event, Event::Resize(..) | Event::FocusGained | Event::FocusLost) {
+                app.lock_input(&event);
+                continue;
+            }
             match event {
                 Event::Mouse(m) if app.config.fixed_bar && !app.relay.active && app.selecting && matches!(m.kind, crossterm::event::MouseEventKind::Drag(crossterm::event::MouseButton::Left)) => {
                     // (a drag reports every cell the mouse crosses: only where it got to counts)

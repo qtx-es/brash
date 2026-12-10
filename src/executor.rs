@@ -793,6 +793,64 @@ pub fn needs_passthrough(command: &str) -> bool {
     }
 }
 
+/// The user whose shell `command` opens inside this terminal (`su`, `sudo su`, `sudo -i`, `sudo -u bob -s`, `login bob`), if it
+/// is that: not a command that is run as someone else (`sudo ls`, `su -c ls`).
+pub fn nested_shell(command: &str) -> Option<String> {
+    let toks: Vec<&str> = command.split_whitespace().collect();
+    let mut i = toks.iter().position(|t| !t.contains('=') || t.starts_with('='))?;
+    let mut user = "root".to_string();
+    let mut sudo = false;
+    let mut flags_shell = false;
+    if matches!(toks[i], "sudo" | "doas") {
+        sudo = true;
+        i += 1;
+        while i < toks.len() {
+            let t = toks[i];
+            if let Some(v) = t.strip_prefix("--user=") {
+                user = v.to_string();
+            } else if t == "--user" || t == "-u" {
+                i += 1;
+                if let Some(v) = toks.get(i) {
+                    user = (*v).to_string();
+                }
+            } else if t == "--login" || t == "--shell" {
+                flags_shell = true;
+            } else if t.starts_with("--") {
+            } else if let Some(short) = t.strip_prefix('-').filter(|s| !s.is_empty()) {
+                if short.chars().all(|c| matches!(c, 'i' | 's' | 'H' | 'E' | 'n' | 'k' | 'S')) {
+                    flags_shell |= short.contains(['i', 's']);
+                } else {
+                    return None;
+                }
+            } else if t.contains('=') {
+            } else {
+                break;
+            }
+            i += 1;
+        }
+        if i >= toks.len() {
+            return flags_shell.then_some(user);
+        }
+    }
+    let program = toks[i].rsplit('/').next()?;
+    let rest = &toks[i + 1..];
+    if rest.iter().any(|t| *t == "-c" || *t == "--command" || t.starts_with("--command=")) {
+        return None;
+    }
+    let operands: Vec<&&str> = rest.iter().filter(|t| !t.starts_with('-') || **t == "-").collect();
+    match program {
+        "su" => {
+            if let Some(u) = operands.iter().find(|t| ***t != "-") {
+                user = (**u).to_string();
+            }
+            Some(user)
+        }
+        "login" => Some(operands.first().map_or(user, |u| (**u).to_string())),
+        "bash" | "zsh" | "fish" | "sh" | "dash" | "ksh" if sudo && operands.is_empty() => Some(user),
+        _ => None,
+    }
+}
+
 /// The name of the program a command line runs first, without its directory: past `VAR=value`
 /// and `sudo`/`doas`. `None` if there is no program.
 pub fn program_name(command: &str) -> Option<&str> {
@@ -810,6 +868,16 @@ pub fn program_name(command: &str) -> Option<&str> {
 
 #[cfg(test)]
 mod shell_tests {
+    #[test]
+    fn a_shell_of_another_user_is_told_from_a_command_run_as_one() {
+        for (c, u) in [("su", "root"), ("su -", "root"), ("su - bob", "bob"), ("sudo su", "root"), ("sudo su -", "root"), ("sudo -i", "root"), ("sudo -s", "root"), ("sudo -u bob -i", "bob"), ("sudo -u bob bash", "bob"), ("sudo bash", "root"), ("login bob", "bob")] {
+            assert_eq!(nested_shell(c).as_deref(), Some(u), "{c}");
+        }
+        for c in ["ls", "sudo ls", "sudo vim /etc/hosts", "su -c ls", "sudo bash script.sh", "bash", "sudo -u bob make"] {
+            assert_eq!(nested_shell(c), None, "{c}");
+        }
+    }
+
     use super::*;
     use std::os::unix::fs::PermissionsExt;
 

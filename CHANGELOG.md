@@ -4,9 +4,18 @@
 The headings are the version numbers (`## 0.1.5`); keep them that way.
 
 ## 0.1.36
-- **Matrix rain** (`idle_fx = "matrix"`, after `idle_after` seconds without touching anything): green characters fall over the empty part
-  of the screen (`fixed_bar = 1`); what is written stays; a key ends it. **Glitch** (`error_glitch = 1`): a command that fails shakes
-  the bar for a moment, with noise. **Sweep** (`cd_sweep = 1`): a light runs along the bar when the directory changes.
+- **Idle screen** (`idle_fx`, after `idle_after` seconds without touching anything): `matrix`, `binary` or `hex` fill the empty part of the screen (`fixed_bar = 1`); what is written stays; it comes in and goes out
+  with a fade; a key ends it. Several, apart by commas, take turns; `idle_color` (theme or green or a color), `idle_density`
+  (low, medium, high) and `idle_lock` (it asks for your password on a key or the mouse; five seconds without input and the effect returns) go with it. **Glitch** (`error_glitch = 1`): the command that failed glitches where it was
+  on the bar, with its own length, for half a second. **Sweep** (`cd_sweep = 1`): a light runs along the bar when the directory changes.
+- `gradient` is `"theme"` by default: the lines of the bar go from the accent of the theme to its path color (`gradient = "off"`
+  for plain lines, or two colors of your own as before).
+- `brash-config` has a group *Effects* with `idle_fx`, `idle_after`, `idle_color`, `idle_density`, `idle_lock`, `error_glitch` and `cd_sweep` (all off by default), each with
+  an example that moves, and the gradient has the option "from the theme".
+- A shell of another user (`su`, `sudo su`, `sudo -i`, `login`) opens under a line that says who and how to leave, and closes
+  with one that says how long you were in it. `sudo su` no longer looks frozen (the empty prompts of the persistent shell were
+  inherited by the new shell). The commands of brash itself are in the history panel (`Ctrl+R`). `Tab` completes the settings
+  after `brash-config`.
 - Eight themes: `matrix`, `hacker-green`, `amber-crt`, `cyberpunk-2077`, `tron`, `blade-runner`, `outrun` and `vaporwave`.
 - `\q` (load average) and `\J` (temperature) for the bar, and `\X{load}` and `\X{temp}` as graphs.
 - `cd`, `pushd`, `rmdir` and `chroot` (and the aliases of them) are offered directories only after them.

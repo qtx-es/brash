@@ -387,8 +387,8 @@ pub fn draw(app: &App, buf: &mut Buffer) -> Option<u16> {
     // nothing open and nothing touched for a while: the rain falls over the blank cells
     if covered.is_none() {
         let rows = buf.area.height.saturating_sub(block_help_rows(app, buf.area.width, buf.area.height));
-        return app.idle_frame().map(|frame| {
-            crate::fx::rain(buf, rows, frame);
+        return app.idle_view().map(|view| {
+            crate::fx::idle(buf, rows, &view);
             0
         });
     }

@@ -64,8 +64,18 @@ fn draw(values: &VecDeque<f64>, width: usize, top: Option<f64>, floor: f64) -> S
     out
 }
 
-/// The graph of `what`, `width` columns wide. Empty until there is a first sample.
-pub fn graph(what: &str, width: usize, cwd: &str) -> String {
+/// What a graph of `what` is measured against: the top it is fixed to (if any), and the least the top can be.
+fn scale(what: &str) -> (Option<f64>, f64) {
+    match what {
+        "cpu" | "mem" | "temp" => (Some(100.0), 0.0),
+        "load" => (None, crate::sysinfo::cpu_count().max(1) as f64),
+        "net" | "down" | "up" => (None, 10.0 * 1024.0),
+        _ => (None, 1.0),
+    }
+}
+
+/// Take a new value of `what` if the last one is a second old, and give what there is.
+fn sampled(what: &str, cwd: &str) -> Option<VecDeque<f64>> {
     let mut guard = SAMPLES.lock().unwrap_or_else(|e| e.into_inner());
     let samples = guard.get_or_insert_with(HashMap::new);
     let due = samples.get(what).is_none_or(|(_, at)| at.elapsed() >= Duration::from_secs(1));
@@ -79,14 +89,14 @@ pub fn graph(what: &str, width: usize, cwd: &str) -> String {
             *at = Instant::now();
         }
     }
-    let Some((values, _)) = samples.get(what) else { return String::new() };
-    let (top, floor) = match what {
-        "cpu" | "mem" | "temp" => (Some(100.0), 0.0),
-        "load" => (None, crate::sysinfo::cpu_count().max(1) as f64),
-        "net" | "down" | "up" => (None, 10.0 * 1024.0),
-        _ => (None, 1.0),
-    };
-    draw(values, width, top, floor)
+    samples.get(what).map(|(values, _)| values.clone())
+}
+
+/// The graph of `what`, `width` columns wide. Empty until there is a first sample.
+pub fn graph(what: &str, width: usize, cwd: &str) -> String {
+    let Some(values) = sampled(what, cwd) else { return String::new() };
+    let (top, floor) = scale(what);
+    draw(&values, width, top, floor)
 }
 
 #[cfg(test)]

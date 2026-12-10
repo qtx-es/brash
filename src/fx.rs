@@ -302,74 +302,256 @@ fn hash(a: u32, b: u32, c: u32) -> u32 {
     h ^ (h >> 15)
 }
 
-const RAIN: &[char] = &[
+const KATAKANA: &[char] = &[
     'ｱ', 'ｲ', 'ｳ', 'ｴ', 'ｵ', 'ｶ', 'ｷ', 'ｸ', 'ｹ', 'ｺ', 'ｻ', 'ｼ', 'ｽ', 'ｾ', 'ｿ', 'ﾀ', 'ﾁ', 'ﾂ', 'ﾃ', 'ﾄ', 'ﾅ', 'ﾆ', 'ﾇ', 'ﾈ', 'ﾉ', 'ﾊ', 'ﾋ', 'ﾌ', 'ﾍ', 'ﾎ', 'ﾏ', 'ﾐ', 'ﾑ', 'ﾒ', 'ﾓ', 'ﾔ', 'ﾕ', 'ﾖ', 'ﾗ', 'ﾘ', 'ﾙ', 'ﾚ', 'ﾛ', 'ﾜ', 'ﾝ', '0', '1', '2', '3', '4', '5', '7', '8', '9', ':', '.', '=', '*', '+', '-', '<', '>', '|',
 ];
 
-/// Green characters that fall over the empty part of the first `rows` rows of `buf` (right of what is written on
-/// each row): the text stays as it is. `frame` advances about every 80 ms.
-pub fn rain(buf: &mut Buffer, rows: u16, frame: u32) {
-    use ratatui::style::Color;
+pub type Rgb = (u8, u8, u8);
+
+/// The colors of the idle effects: the main one first. `Theme` takes those of the theme (accent, path, branch...).
+pub fn palette(color: crate::look::IdleColor) -> Vec<Rgb> {
+    use crate::look::IdleColor;
+    let green = vec![(0, 255, 65), (0, 200, 90), (140, 255, 170)];
+    let of = |c: ratatui::style::Color| match crate::look::rgb_of(c) {
+        Some(ratatui::style::Color::Rgb(r, g, b)) => Some((r, g, b)),
+        _ => None,
+    };
+    match color {
+        IdleColor::Green => green,
+        IdleColor::Rgb(r, g, b) => vec![(r, g, b), (r / 2, g / 2, b / 2), (r / 2 + 127, g / 2 + 127, b / 2 + 127)],
+        IdleColor::Theme => {
+            let th = crate::theme::colors();
+            let found: Vec<Rgb> = [th.accent, th.path, th.branch, th.success, th.warn].into_iter().filter_map(of).collect();
+            if found.is_empty() { green } else { found }
+        }
+    }
+}
+
+/// What an idle effect needs to draw one frame.
+pub struct IdleView {
+    pub kind: crate::look::IdleKind,
+    /// about every 80 ms
+    pub frame: u32,
+    /// 0.0 (not seen) to 1.0 (all of it): the effect comes in and goes out
+    pub level: f32,
+    /// the main color first, then the others that go with it
+    pub colors: Vec<Rgb>,
+    pub density: crate::look::Density,
+    pub locked: bool,
+    /// the lock can ask for a password (otherwise Enter takes it away)
+    pub asks: bool,
+    /// the box of the password, when something was touched
+    /// what the box says (the password as dots, or how it went) and if it is an error
+    pub prompt: Option<(String, bool)>,
+}
+
+/// `c` with its light turned to `k` (0.0: dark, 1.0: as it is).
+fn shade(c: Rgb, k: f32) -> ratatui::style::Color {
+    let m = |v: u8| (f32::from(v) * k.clamp(0.0, 1.0)) as u8;
+    ratatui::style::Color::Rgb(m(c.0), m(c.1), m(c.2))
+}
+
+/// `c` toward white.
+fn lighter(c: Rgb, t: f32) -> ratatui::style::Color {
+    let m = |v: u8| (f32::from(v) + (255.0 - f32::from(v)) * t) as u8;
+    ratatui::style::Color::Rgb(m(c.0), m(c.1), m(c.2))
+}
+
+/// The idle effect over the first `rows` rows of `buf`: it is drawn apart, faded by `level`, and put only where the row
+/// has nothing more to say (right of what is written on it): the text stays as it is.
+pub fn idle(buf: &mut Buffer, rows: u16, v: &IdleView) {
+    use crate::look::IdleKind;
     let width = buf.area.width;
-    // it falls only where the row has nothing more to say: after the last written cell
+    if rows == 0 || width == 0 || v.colors.is_empty() {
+        return;
+    }
+    let area = Rect::new(0, 0, width, rows);
+    let mut scratch = Buffer::empty(area);
+    match v.kind {
+        IdleKind::Matrix => rain(&mut scratch, rows, v, KATAKANA),
+        IdleKind::Binary => rain(&mut scratch, rows, v, &['0', '1']),
+        IdleKind::Hex => hex(&mut scratch, rows, v),
+    }
+    crate::look::fade_cells(&mut scratch, area, v.level);
     let edge: Vec<u16> = (0..rows).map(|y| (0..width).rev().find(|&x| buf[(x, y)].symbol() != " ").map_or(0, |x| x + 1)).collect();
-    for x in 0..width {
+    for y in 0..rows {
+        for x in edge[y as usize]..width {
+            let from = &scratch[(x, y)];
+            if from.symbol() != " " {
+                let to = &mut buf[(x, y)];
+                to.set_symbol(from.symbol());
+                to.set_fg(from.fg);
+                to.set_bg(from.bg);
+                to.modifier = from.modifier;
+            }
+        }
+    }
+    if let (true, Some((text, bad))) = (v.locked, &v.prompt) {
+        lock_box(buf, rows, v, text, *bad);
+    } else if v.locked && rows > 1 {
+        let hint = if v.asks { " locked · press a key " } else { " locked · Enter " };
+        let x0 = width.saturating_sub(hint.chars().count() as u16 + 1);
+        if (x0..width).all(|x| buf[(x, rows - 1)].symbol() == " ") {
+            buf.set_string(x0, rows - 1, hint, ratatui::style::Style::default().fg(lighter(v.colors[0], 0.3)).add_modifier(ratatui::style::Modifier::REVERSED | ratatui::style::Modifier::DIM));
+        }
+    }
+}
+
+/// The box of the password, in the middle of the screen: a frame, a title (with a lock if there are icons) and the dots.
+fn lock_box(buf: &mut Buffer, rows: u16, v: &IdleView, text: &str, bad: bool) {
+    use ratatui::style::{Color, Modifier, Style};
+    let width = buf.area.width;
+    let icon = match crate::look::get().icons {
+        crate::look::Icons::Nerd => "\u{f023} ",
+        crate::look::Icons::Emoji => "🔒 ",
+        crate::look::Icons::None => "",
+    };
+    let (w, h) = (34u16.min(width), 5u16);
+    if w < 20 || rows < h {
+        let line = format!(" {text} ");
+        buf.set_string(width.saturating_sub(line.chars().count() as u16) / 2, rows / 2, line, Style::default().add_modifier(Modifier::REVERSED));
+        return;
+    }
+    let (x0, y0) = ((width - w) / 2, (rows - h) / 2);
+    let accent = if bad { Color::Rgb(255, 85, 85) } else { lighter(v.colors[0], 0.25) };
+    let frame = Style::default().fg(accent);
+    let inner = (w - 2) as usize;
+    let blank = " ".repeat(inner);
+    let title = format!(" {icon}Locked ");
+    let tl = title.chars().count();
+    let top = format!("╭{title}{}╮", "─".repeat(inner.saturating_sub(tl)));
+    buf.set_string(x0, y0, top, frame);
+    for dy in 1..h - 1 {
+        buf.set_string(x0, y0 + dy, format!("│{blank}│"), frame);
+    }
+    buf.set_string(x0, y0 + h - 1, format!("╰{}╯", "─".repeat(inner)), frame);
+    let hint = if bad { "try again" } else { "password, then Enter" };
+    buf.set_string(x0 + 2, y0 + 1, hint, Style::default().fg(shade((200, 200, 200), 0.55)));
+    let cursor = if bad || text == "checking…" || v.frame % 10 >= 5 { "" } else { "▏" };
+    let (shown, style) = if bad || text == "checking…" {
+        (text.to_string(), Style::default().fg(accent).add_modifier(Modifier::BOLD))
+    } else {
+        (format!("❯ {text}{cursor}"), Style::default().fg(lighter(v.colors[0], 0.6)))
+    };
+    let shown: String = shown.chars().take(inner - 2).collect();
+    buf.set_string(x0 + 2, y0 + 3, shown, style);
+}
+
+/// Characters that fall: one column in `density` has a drop, with a tail.
+fn rain(buf: &mut Buffer, rows: u16, v: &IdleView, glyphs: &[char]) {
+    let main = v.colors[0];
+    for x in 0..buf.area.width {
         let h = hash(x as u32, 7, 0);
-        // about one column in three has a drop
-        if !h.is_multiple_of(3) {
+        if !h.is_multiple_of(v.density.one_in()) {
             continue;
         }
         let tail = 5 + (h >> 4) % 11;
         let speed = 1 + (h >> 9) % 3;
         let cycle = rows as u32 + tail * 2;
-        let head = (frame * speed / 2 + (h >> 13)) % cycle;
+        let head = (v.frame * speed / 2 + (h >> 13)) % cycle;
         for d in 0..=tail {
             let Some(y) = head.checked_sub(d) else { break };
             if y >= rows as u32 {
                 continue;
             }
-            let cell = &mut buf[(x, y as u16)];
-            if x < edge[y as usize] || cell.symbol() != " " {
-                continue;
-            }
             // the head changes at each frame, the rest more slowly
-            let g = hash(x as u32, y, if d == 0 { frame } else { frame / 6 });
-            let ch = RAIN[g as usize % RAIN.len()];
-            let color = if d == 0 {
-                Color::Rgb(205, 255, 215)
-            } else {
-                let k = 1.0 - d as f32 / (tail + 1) as f32;
-                Color::Rgb(0, (40.0 + 215.0 * k * k) as u8, (12.0 + 40.0 * k) as u8)
-            };
-            cell.set_char(ch);
-            cell.set_fg(color);
+            let g = hash(x as u32, y, if d == 0 { v.frame } else { v.frame / 6 });
+            let k = 1.0 - d as f32 / (tail + 1) as f32;
+            let cell = &mut buf[(x, y as u16)];
+            cell.set_char(glyphs[g as usize % glyphs.len()]);
+            cell.set_fg(if d == 0 { lighter(main, 0.8) } else { shade(main, 0.18 + 0.82 * k * k) });
         }
     }
 }
 
-/// Noise over the bar after a failure: `level` goes from 1.0 to 0.0, `seed` changes at every frame.
+/// Rows of hexadecimal bytes, typed from the left and erased, each row at its own time.
+fn hex(buf: &mut Buffer, rows: u16, v: &IdleView) {
+    let main = v.colors[0];
+    const CYCLE: u32 = 120;
+    let width = buf.area.width as u32;
+    for y in 0..rows {
+        let offset = hash(y as u32, 3, 0) % CYCLE;
+        let at = (v.frame + offset) % CYCLE;
+        let epoch = (v.frame + offset) / CYCLE;
+        // some rows rest this time
+        if !hash(y as u32, epoch, 9).is_multiple_of(v.density.one_in()) {
+            continue;
+        }
+        // typed in 60 frames, kept for 30 and erased in 30
+        let (typed_to, erased_to) = if at < 60 { (at * width / 60, 0) } else if at < 90 { (width, 0) } else { (width, (at - 90) * width / 30) };
+        for x in erased_to..typed_to.min(width) {
+            // pairs of digits apart by a space
+            if x % 3 == 2 {
+                continue;
+            }
+            let h = hash(x, y as u32, epoch);
+            let digit = std::char::from_digit(h % 16, 16).unwrap_or('0');
+            let newest = typed_to.saturating_sub(x) < 3 && at < 60;
+            let cell = &mut buf[(x as u16, y)];
+            cell.set_char(digit);
+            cell.set_fg(if newest { lighter(main, 0.8) } else { shade(main, 0.35 + 0.4 * ((h >> 8) % 4) as f32 / 3.0) });
+        }
+    }
+}
+
+/// A short digital glitch over the bar after a failure: `level` goes from 1.0 to 0.0, `seed` changes at every frame. The
+/// text stays readable: pieces of rows slide sideways, the colors split in cyan and magenta (as a screen that lost its
+/// sync), and a few small blocks of noise flash. The first frames are tinted with the color of the error.
 pub fn glitch(buf: &mut Buffer, area: Rect, level: f32, seed: u32, error: ratatui::style::Color) {
     use ratatui::style::Color;
-    const NOISE: &[char] = &['▓', '▒', '░', '█', '▌', '▐', '╳', '╱', '╲', '#', '%', '&', '@', '▚', '▞'];
-    let hues = [error, Color::Rgb(0, 255, 255), Color::Rgb(255, 0, 255)];
+    let (cyan, magenta) = (Color::Rgb(0, 230, 255), Color::Rgb(255, 40, 200));
+    let err = crate::look::rgb_of(error).unwrap_or(Color::Rgb(255, 60, 60));
+    let tint = |c: Color, color: Color, k: f32| crate::look::mix(crate::look::rgb_of(c).unwrap_or(color), color, k);
     for y in area.top()..area.bottom() {
-        // the rows of the bar can shift sideways, as a broken screen does
-        let shift = hash(y as u32, seed, 3) % 100 < (level * 40.0) as u32;
-        let by = if shift { 1 + hash(y as u32, seed, 4) % 3 } else { 0 };
-        for x in area.left()..area.right() {
-            let h = hash(x as u32, y as u32 + seed * 31, seed);
-            let line = matches!(buf[(x, y)].symbol(), "─" | "━" | "═" | "╌" | "│" | "┄" | "╭" | "╮" | "╰" | "╯");
-            let chance = if line { 55.0 } else { 14.0 } * level;
-            if h % 100 < chance as u32 {
+        let h = hash(y as u32, seed, 3);
+        // a piece of the row slides to one side
+        if h % 100 < (level * 55.0) as u32 {
+            let width = area.width as u32;
+            let from = area.left() + (hash(y as u32, seed, 4) % width) as u16;
+            let len = (6 + hash(y as u32, seed, 5) % (width / 2 + 1)) as u16;
+            let to = (from + len).min(area.right());
+            let by = 1 + (hash(y as u32, seed, 6) % (1 + (level * 4.0) as u32)) as u16;
+            let left = hash(y as u32, seed, 7).is_multiple_of(2);
+            let row: Vec<ratatui::buffer::Cell> = (from..to).map(|x| buf[(x, y)].clone()).collect();
+            for (i, cell) in row.into_iter().enumerate() {
+                let x = if left { from + i as u16 - by.min(from + i as u16 - area.left()) } else { from + i as u16 + by };
+                if x < area.right() && x >= area.left() {
+                    let mut moved = cell;
+                    let color = if left { cyan } else { magenta };
+                    moved.set_fg(tint(moved.fg, color, 0.7));
+                    buf[(x, y)] = moved;
+                }
+            }
+        }
+        // the colors of the text split a little
+        if hash(y as u32, seed, 8) % 100 < (level * 70.0) as u32 {
+            let split = if hash(y as u32, seed, 9).is_multiple_of(2) { cyan } else { magenta };
+            let from = area.left() + (hash(y as u32, seed, 10) % area.width as u32) as u16;
+            for x in from..area.right().min(from + 14) {
                 let cell = &mut buf[(x, y)];
-                cell.set_char(NOISE[(h >> 8) as usize % NOISE.len()]);
-                cell.set_fg(hues[(h >> 16) as usize % 3]);
-            } else if by > 0 && x + (by as u16) < area.right() {
-                let moved = buf[(x + by as u16, y)].clone();
-                if moved.symbol() != " " && h.is_multiple_of(3) {
-                    let cell = &mut buf[(x, y)];
-                    cell.set_symbol(moved.symbol());
-                    cell.set_fg(hues[1 + (h >> 20) as usize % 2]);
+                if cell.symbol() != " " {
+                    let fg = tint(cell.fg, split, 0.55);
+                    cell.set_fg(fg);
+                }
+            }
+        }
+        // a few small blocks of noise
+        let blocks = hash(y as u32, seed, 11) % 100 < (level * 30.0) as u32;
+        if blocks {
+            let x0 = area.left() + (hash(y as u32, seed, 12) % area.width as u32) as u16;
+            for x in x0..area.right().min(x0 + 1 + (hash(y as u32, seed, 13) % 4) as u16) {
+                let cell = &mut buf[(x, y)];
+                cell.set_char(['▒', '░', '▚', '▞'][hash(x as u32, y as u32, seed) as usize % 4]);
+                cell.set_fg([err, cyan, magenta][hash(x as u32, seed, 14) as usize % 3]);
+            }
+        }
+        // the first frames: everything flashes in the color of the error
+        if level > 0.75 {
+            for x in area.left()..area.right() {
+                let cell = &mut buf[(x, y)];
+                if cell.symbol() != " " {
+                    let fg = tint(cell.fg, err, (level - 0.75) * 2.0);
+                    cell.set_fg(fg);
                 }
             }
         }
@@ -402,26 +584,72 @@ pub fn sweep(buf: &mut Buffer, area: Rect, y: u16, t: f32, color: ratatui::style
 mod effect_tests {
     use super::*;
 
-    #[test]
-    fn the_rain_only_falls_on_blank_cells() {
-        let mut buf = Buffer::empty(Rect::new(0, 0, 40, 10));
-        buf.set_string(0, 0, "x".repeat(40), ratatui::style::Style::default());
-        for frame in 0..60 {
-            rain(&mut buf, 10, frame);
-        }
-        // row 0 is all text: nothing was written over it
-        assert!((0..40).all(|x| buf[(x, 0)].symbol() == "x"));
-        // and something fell on the rest
-        assert!((0..40).flat_map(|x| (1..10).map(move |y| (x, y))).any(|p| buf[p].symbol() != " "));
+    fn view(kind: crate::look::IdleKind, frame: u32) -> IdleView {
+        IdleView { kind, frame, level: 1.0, colors: vec![(0, 255, 65), (255, 0, 128), (0, 200, 255)], density: crate::look::Density::High, locked: false, asks: true, prompt: None }
     }
 
     #[test]
-    fn the_noise_goes_away_with_the_level() {
-        let mut buf = Buffer::empty(Rect::new(0, 0, 30, 3));
-        buf.set_string(0, 0, "─".repeat(30), ratatui::style::Style::default());
-        glitch(&mut buf, Rect::new(0, 0, 30, 3), 0.0, 5, ratatui::style::Color::Red);
-        assert!((0..30).all(|x| buf[(x, 0)].symbol() == "─"));
-        glitch(&mut buf, Rect::new(0, 0, 30, 3), 1.0, 5, ratatui::style::Color::Red);
-        assert!((0..30).any(|x| buf[(x, 0)].symbol() != "─"));
+    fn every_effect_leaves_the_text_alone_and_draws_in_the_empty_part() {
+        use crate::look::IDLE_KINDS;
+        for (kind, name, _) in IDLE_KINDS {
+            let mut buf = Buffer::empty(Rect::new(0, 0, 60, 14));
+            buf.set_string(0, 0, "x".repeat(60), ratatui::style::Style::default());
+            buf.set_string(0, 5, "text here", ratatui::style::Style::default());
+            for frame in (0..400).step_by(7) {
+                idle(&mut buf, 14, &view(kind, frame));
+            }
+            // row 0 is all text: nothing was written over it; the text of row 5 is where it was
+            assert!((0..60).all(|x| buf[(x, 0)].symbol() == "x"), "{name} wrote over the text");
+            assert_eq!((0..9).map(|x| buf[(x, 5)].symbol().to_string()).collect::<String>(), "text here", "{name}");
+            // and something was drawn on the rest
+            assert!((0..60).flat_map(|x| (1..14).map(move |y| (x, y))).any(|p| buf[p].symbol() != " "), "{name} drew nothing");
+        }
+    }
+
+    #[test]
+    fn a_tiny_screen_is_not_an_error() {
+        let mut small = Buffer::empty(Rect::new(0, 0, 5, 2));
+        for kind in crate::look::IDLE_KINDS.map(|k| k.0) {
+            for frame in 0..300 {
+                idle(&mut small, 2, &view(kind, frame));
+            }
+        }
+    }
+
+    #[test]
+    fn the_effects_are_named_and_combined() {
+        use crate::look::{parse_idle, IdleKind};
+        assert_eq!(parse_idle("0"), Some(crate::look::IdleFx::OFF));
+        assert_eq!(parse_idle("matrix, hex").map(|f| f.kinds()), Some(vec![IdleKind::Matrix, IdleKind::Hex]));
+        assert_eq!(parse_idle("hex,matrix").map(|f| f.text()), Some("matrix,hex".to_string()));
+        assert_eq!(parse_idle("all").map(|f| f.kinds().len()), Some(3));
+        assert_eq!(parse_idle("pipes"), None);
+        assert_eq!(parse_idle("matrix,nothing"), None);
+    }
+
+    #[test]
+    fn the_glitch_goes_away_with_the_level_and_leaves_the_text_readable() {
+        let area = Rect::new(0, 0, 40, 3);
+        let text = "error: the build failed here";
+        let fresh = || {
+            let mut buf = Buffer::empty(area);
+            buf.set_string(0, 1, text, ratatui::style::Style::default().fg(ratatui::style::Color::Rgb(200, 200, 200)));
+            buf
+        };
+        let mut calm = fresh();
+        glitch(&mut calm, area, 0.0, 5, ratatui::style::Color::Red);
+        assert_eq!(calm, fresh());
+        let mut changed = false;
+        for seed in 0..20 {
+            let mut buf = fresh();
+            glitch(&mut buf, area, 1.0, seed, ratatui::style::Color::Red);
+            changed |= buf != fresh();
+        }
+        assert!(changed);
+        // at the end of it, still most of the letters where they were
+        let mut buf = fresh();
+        glitch(&mut buf, area, 0.3, 3, ratatui::style::Color::Red);
+        let kept = (0..text.len() as u16).filter(|&x| buf[(x, 1)].symbol() == fresh()[(x, 1)].symbol()).count();
+        assert!(kept * 10 >= text.len() * 5, "{kept}");
     }
 }

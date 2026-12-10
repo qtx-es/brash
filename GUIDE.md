@@ -834,13 +834,28 @@ brings the last command with `sudo` in front, to read it before pressing `Enter`
 you see what will run as root. (After a command that failed for lack of permission, brash already offers it in faint
 text: `→` takes it.) The key is `sudo` in `[keys]`.
 
-### Effects: rain, glitch and sweep
+### Effects: the idle screen, glitch and sweep
 
-Three optional effects, off by default (`animations = 0` turns them all off):
+Optional effects, all off by default (`animations = 0` turns them all off). `brash-config` has them in its own group,
+*Effects*, with an example of each that moves. In `brash.conf`, in `[style]`:
 
-* `idle_fx = "matrix"`: after `idle_after` seconds (120) without touching anything, green characters fall over the empty part of
-  the screen (with `fixed_bar = 1`). What is written stays where it is; any key ends it.
-* `error_glitch = 1`: a command that fails shakes the bar for less than half a second, with noise in the colors of the error.
+* `idle_fx`: after `idle_after` seconds (120) without touching anything, something fills the empty part of the screen (with
+  `fixed_bar = 1`). What is written stays where it is, the effect comes in and goes out with a fade, and any key ends it. It is
+  one of these, or several apart by commas (`idle_fx = "matrix, hex"`), which take turns every 25 seconds; `all` is every one:
+
+  | `idle_fx` | what it is |
+  |---|---|
+  | `matrix` | characters that fall, with a tail |
+  | `binary` | the same, with zeros and ones |
+  | `hex` | rows of hexadecimal bytes that are typed and erased |
+
+* `idle_color`: `theme` (the default: the accent and the other colors of the theme), `green` (the green of the films) or one color,
+  `"#00ff41"`. `idle_density`: `low`, `medium` (the default) or `high`: how many columns or rows have something.
+* `idle_lock = 1` (off by default): the screen is locked. A key or the mouse asks for the password of your user, in a box in the middle of the screen (with a lock if `icons` is on; the password as dots);
+  Enter checks it, as your system does (`unix_chkpwd`, the helper of PAM). If nothing arrives for 5 seconds the effect comes back
+  and what was typed is forgotten; a wrong password says so and waits. Esc goes back to the effect. Where `unix_chkpwd` does not
+  exist, Enter alone unlocks. It locks brash's screen, not the session: Ctrl+C from outside or another terminal still work.
+* `error_glitch = 1`: the command that failed glitches on the bar where it was typed, with its own length, for half a second: pieces of it slide, the colors split in cyan and magenta and it flashes in the color of the error.
 * `cd_sweep = 1`: a light runs along the top line of the bar when the directory changes.
 
 Eight themes go with them: `matrix`, `hacker-green`, `amber-crt`, `cyberpunk-2077`, `tron`, `blade-runner`, `outrun` and `vaporwave`.
@@ -2237,8 +2252,10 @@ command. `brash-stats` tells how you use the shell; `brash-doctor` what your ter
 
 ## Looks: borders, gradient, stripes, icons
 
-`border` (`rounded`, `double`, `thick`), `gradient = "#ff5f87, #5f87ff"`, `block_bar`, `block_time`, `zebra`, `icons`,
-`log_colors` and `fade` in `[style]` change how things look; `brash.conf` has each of them with its default.
+`border` (`rounded`, `double`, `thick`), `gradient`, `block_bar`, `block_time`, `zebra`, `icons`,
+`log_colors` and `fade` in `[style]` change how things look;
+`gradient` is `"theme"` by default: the lines of the bar go from the accent of the theme to its path color, so each theme has its own
+(`gradient = "off"` leaves them plain, and `gradient = "#ff5f87, #5f87ff"` takes two colors of your own); `brash.conf` has each of them with its default.
 Scrolled back in a long output, a mark at the right edge shows each error and warning, and a click goes to it.
 `breathe`, `run_timer`, `syntax_colors`, `indent_guides` and `block_gap` do the rest: the bar's lines glow and count the time
 while a command runs, diffs and JSON keys have color, the indentation of the output has faint guides (only drawn: a copy

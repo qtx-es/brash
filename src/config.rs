@@ -846,7 +846,7 @@ pub fn parse_full(text: &str) -> (Config, Vec<String>) {
                         cfg.startup_cmd = Some(value.trim().to_string());
                     }
                 }
-                "banner" | "show_banner" | "mode" | "cycle" | "shift_tab_mode" | "command_preview" | "history_panel" | "highlight" | "suggest" | "progress" | "choosers" | "choosers_skip" | "paste_check" | "minimap" | "border" | "gradient" | "icons" | "zebra" | "log_colors" | "block_bar" | "block_time" | "fade" | "breathe" | "run_timer" | "indent_guides" | "syntax_colors" | "block_gap" | "cursor_style" | "cursor_blink" | "long_run_mark" | "idle_fx" | "idle_after" | "error_glitch" | "cd_sweep" | "audit_log" | "fast_output" | "link_menu" | "chooser_preview" | "history_live" | "project_file" | "danger_confirm" | "mark_copyable" | "run_summary" | "animations" | "ask_bar" | "completion_accept" | "completion_anywhere" | "history_expand" | "history_scope" | "completion_from" | "tmux_title" | "tmux_mark" | "theme" | "logo_fx" | "logo_fx_ms" | "bottom_margin" | "command_history" => {
+                "banner" | "show_banner" | "mode" | "cycle" | "shift_tab_mode" | "command_preview" | "history_panel" | "highlight" | "suggest" | "progress" | "choosers" | "choosers_skip" | "paste_check" | "minimap" | "border" | "gradient" | "icons" | "zebra" | "log_colors" | "block_bar" | "block_time" | "fade" | "breathe" | "run_timer" | "indent_guides" | "syntax_colors" | "block_gap" | "cursor_style" | "cursor_blink" | "long_run_mark" | "idle_fx" | "idle_after" | "idle_color" | "idle_density" | "idle_lock" | "error_glitch" | "cd_sweep" | "audit_log" | "fast_output" | "link_menu" | "chooser_preview" | "history_live" | "project_file" | "danger_confirm" | "mark_copyable" | "run_summary" | "animations" | "ask_bar" | "completion_accept" | "completion_anywhere" | "history_expand" | "history_scope" | "completion_from" | "tmux_title" | "tmux_mark" | "theme" | "logo_fx" | "logo_fx_ms" | "bottom_margin" | "command_history" => {
                     warn(format!("\"{}\" belongs in [style], not in [system]", key))
                 }
                 _ => warn(format!("unknown key \"{}\" in [system] (the keys are shell, fixed_bar, select_hint, auto_upgrade, update_notice, selection, scrollback_lines, history_file, history_size, persistent_shell, hide_secrets, notify, notify_after, notify_when, notify_command, editor and cmd)", key)),
@@ -881,10 +881,11 @@ pub fn parse_full(text: &str) -> (Config, Vec<String>) {
                 None => warn(format!("border must be plain, rounded, double or thick, not \"{}\"", value)),
             },
             "gradient" => match value.trim() {
-                "" | "0" | "none" | "off" => cfg.look.gradient = None,
+                "" | "theme" | "auto" => (cfg.look.gradient, cfg.look.gradient_theme) = (None, true),
+                "0" | "none" | "off" => (cfg.look.gradient, cfg.look.gradient_theme) = (None, false),
                 v => match crate::look::parse_gradient(v) {
-                    Some(g) => cfg.look.gradient = Some(g),
-                    None => warn(format!("gradient is two colors apart by a comma, like \"#ff5f87, #5f87ff\", not \"{}\"", value)),
+                    Some(g) => (cfg.look.gradient, cfg.look.gradient_theme) = (Some(g), false),
+                    None => warn(format!("gradient is theme (the default), off, or two colors apart by a comma, like \"#ff5f87, #5f87ff\", not \"{}\"", value)),
                 },
             },
             "icons" => match crate::look::parse_icons(&value) {
@@ -937,7 +938,19 @@ pub fn parse_full(text: &str) -> (Config, Vec<String>) {
             },
             "idle_fx" => match crate::look::parse_idle(&value) {
                 Some(f) => cfg.look.idle_fx = f,
-                None => warn(format!("idle_fx must be 0 or matrix, not \"{}\"", value)),
+                None => warn(format!("idle_fx must be 0, all, or some of {} (apart by commas), not \"{}\"", crate::look::IDLE_KINDS.map(|k| k.1).join(", "), value)),
+            },
+            "idle_color" => match crate::look::parse_idle_color(&value) {
+                Some(c) => cfg.look.idle_color = c,
+                None => warn(format!("idle_color must be theme, green or a color like \"#00ff41\", not \"{}\"", value)),
+            },
+            "idle_density" => match crate::look::parse_density(&value) {
+                Some(d) => cfg.look.idle_density = d,
+                None => warn(format!("idle_density must be low, medium or high, not \"{}\"", value)),
+            },
+            "idle_lock" => match parse_bool_opt(&value) {
+                Some(b) => cfg.look.idle_lock = b,
+                None => warn(format!("idle_lock must be 0 or 1, not \"{}\"", value)),
             },
             "idle_after" => match value.trim().parse::<u32>() {
                 Ok(n) if n >= 5 => cfg.look.idle_after = n,
