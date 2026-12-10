@@ -834,6 +834,19 @@ brings the last command with `sudo` in front, to read it before pressing `Enter`
 you see what will run as root. (After a command that failed for lack of permission, brash already offers it in faint
 text: `→` takes it.) The key is `sudo` in `[keys]`.
 
+### What a program is for
+
+After a program, `Tab` puts first the files it is for (`evince`: PDFs, DjVu and the like; `mpv` and `vlc`: video and audio; `unzip`:
+archives; `python`: `.py`; `gcc`: C and C++ sources...), then the directories, and then the rest. A text editor or a pager (`vim`,
+`nano`, `less`, `grep`, `cat`...) puts images, PDFs, archives and binaries last. It also works after `sudo`, `env`, `time` and a
+`VAR=value`, and an alias is what it runs (`alias e=emacs`: `e` is for text). About 400 programs are known. `[opens]` in `brash.conf` adds yours or changes one, with the extensions that go first and,
+with a `!`, those that go last:
+
+```
+[opens]
+evince = "pdf djvu !png"
+```
+
 ### Expanding `!!` and company
 
 `!!` (the last command), `!$` (its last word), `!^` (the first argument), `!*` (all of them), `!-2` (two commands ago), `!git` (the last

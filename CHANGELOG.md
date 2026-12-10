@@ -3,6 +3,11 @@
 `brash-update` prints the entries of the versions after yours before it offers to update.
 The headings are the version numbers (`## 0.1.5`); keep them that way.
 
+## 0.1.35
+- `Tab` after a program offers first the files it is for, then the directories, then the rest: `evince` the PDFs, `mpv` videos and
+  audio, `unzip` zips, `python` the `.py`, `gcc` the sources; a text editor (`vim`, `less`, `grep`...) leaves images, archives and
+  binaries last, and in them the directories come before the files. An alias counts as what it runs (`alias e=emacs`), and what a program is for goes ahead of what you used with it. About 400 programs are known; `[opens]` in `brash.conf` adds yours or changes one (`evince = "pdf djvu !png"`).
+
 ## 0.1.34
 - `Alt+S` puts `sudo ` before the line (or takes it off); on an empty line, before the last command, to read it before it runs.
 - `!!`, `!$`, `!^`, `!*`, `!-2`, `!git` and `^old^new` are written out on the line when you press `Enter`, and a second `Enter`

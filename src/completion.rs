@@ -205,6 +205,14 @@ pub fn complete_with(chars: &[char], cursor: usize, cwd: &str, anywhere: bool) -
     if found.is_empty() && anywhere {
         found = search(true);
     }
+    // a program has the files it is for first (`evince`: the PDFs), then the directories, then the rest
+    if !is_first {
+        let before: String = chars[..start].iter().collect();
+        let words: Vec<&str> = before.split_whitespace().collect();
+        if let Some(kind) = crate::kinds::kind_of(&words) {
+            crate::kinds::sort(&mut found, &kind, &|_| false);
+        }
+    }
     // each candidate replaces the word as typed: quoted the way it was begun, or with backslashes
     found
         .into_iter()
@@ -237,7 +245,13 @@ pub fn complete_for_tab(chars: &[char], cursor: usize, cwd: &str, anywhere: bool
         let found = crate::external::ask(from, &line, &word, cwd);
         if !found.is_empty() {
             let notes = found.iter().filter(|c| !c.note.is_empty()).map(|c| (c.word.clone(), c.note.clone())).collect();
-            return (found.into_iter().map(|c| c.word).collect(), notes);
+            let mut words: Vec<String> = found.into_iter().map(|c| c.word).collect();
+            // the files that the program is for first (what the program offers is not always in that order)
+            let before: Vec<&str> = line.split_whitespace().collect();
+            if let Some(kind) = crate::kinds::kind_of(&before) {
+                crate::kinds::sort(&mut words, &kind, &|w| Path::new(cwd).join(w).is_dir());
+            }
+            return (words, notes);
         }
     }
     (complete_with(chars, cursor, cwd, anywhere), Default::default())

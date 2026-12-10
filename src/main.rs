@@ -54,6 +54,7 @@ mod multiline;
 mod net;
 mod panel;
 mod bang;
+mod kinds;
 mod progress;
 mod rank;
 mod prompt;

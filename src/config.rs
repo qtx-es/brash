@@ -243,6 +243,8 @@ pub struct Config {
     pub paste_check: bool,
     /// `[keys]`: the keys of brash's own actions.
     pub keymap: crate::keymap::Keymap,
+    /// `[opens]`: what each program is for (`evince = "pdf djvu"`), for the order of `Tab`.
+    pub opens: Vec<(String, crate::kinds::Kind)>,
     /// `[system] notify`: how a long command that ends is told (`Off`: it is not).
     pub notify: crate::notify::How,
     /// `[system] notify_after`: seconds that make a command long (0: none is).
@@ -377,6 +379,7 @@ impl Default for Config {
             danger_confirm: true,
             paste_check: true,
             keymap: Default::default(),
+            opens: Vec::new(),
             notify: crate::notify::How::Bell,
             notify_after: 30,
             notify_always: false,
@@ -658,7 +661,7 @@ pub fn parse_full(text: &str) -> (Config, Vec<String>) {
                 continue;
             }
             section = line[1..line.len() - 1].trim().to_lowercase();
-            known = matches!(section.as_str(), "style" | "system" | "segments" | "colors" | "git" | "prompt" | "keys");
+            known = matches!(section.as_str(), "style" | "system" | "segments" | "colors" | "git" | "prompt" | "keys" | "opens");
             if let Some(name) = section.strip_prefix("bar.") {
                 known = !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '_');
                 if !known {
@@ -670,7 +673,7 @@ pub fn parse_full(text: &str) -> (Config, Vec<String>) {
                 continue;
             }
             if !known {
-                warn(format!("unknown section [{}] (the sections are [style], [system], [keys], [segments], [bar.NAME], [colors], [git] and [prompt])", section));
+                warn(format!("unknown section [{}] (the sections are [style], [system], [keys], [opens], [segments], [bar.NAME], [colors], [git] and [prompt])", section));
             }
             continue;
         }
@@ -708,6 +711,16 @@ pub fn parse_full(text: &str) -> (Config, Vec<String>) {
         if section == "keys" {
             if let Err(e) = cfg.keymap.set(&key, &value) {
                 warn(e);
+            }
+            continue;
+        }
+
+        if section == "opens" {
+            if key.is_empty() || key.contains(char::is_whitespace) {
+                warn(format!("\"{key}\" is not the name of a program"));
+            } else {
+                cfg.opens.retain(|(p, _)| *p != key);
+                cfg.opens.push((key, crate::kinds::parse(&value)));
             }
             continue;
         }

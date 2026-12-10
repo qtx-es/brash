@@ -399,6 +399,11 @@ pub fn alias_names() -> Vec<String> {
     names
 }
 
+/// What the alias `name` says (brash's own first, then the shell's, once read).
+pub fn alias_command(name: &str) -> Option<String> {
+    crate::aliases::all().into_iter().find(|(n, _)| n == name).map(|(_, c)| c).or_else(|| ALIASES.get().and_then(|defs| alias_body(defs, name)))
+}
+
 /// Is there an alias `name`? (False while they are still being read.)
 pub fn is_alias(name: &str) -> bool {
     ALIASES.get().is_some_and(|defs| alias_body(defs, name).is_some()) || crate::aliases::all().iter().any(|(n, _)| n == name)

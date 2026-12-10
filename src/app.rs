@@ -466,6 +466,7 @@ impl App {
         crate::segments::init(&cfg.segments, cfg.segment_ttl, &cfg.segment_copy);
         crate::segments::set_danger(&cfg.segment_danger);
         crate::look::set(cfg.look);
+        crate::kinds::set_user(cfg.opens.clone());
         crate::executor::warm_aliases();
         if cfg.auto_upgrade && crate::upgrade::self_updates() {
             crate::upgrade::start_auto();
@@ -1142,6 +1143,11 @@ impl App {
         };
         let command = self.input_chars[..start].iter().all(|c| c.is_whitespace());
         crate::rank::order(&mut found, command, &self.cmd_history, &self.completion_runs, &self.cwd);
+        // what the program is for goes ahead of what you used (the order by use stays inside each group)
+        if !command {
+            let before: String = self.input_chars[..start].iter().collect();
+            crate::kinds::arrange(&mut found, before.rsplit('\n').next().unwrap_or(""), &self.cwd);
+        }
         found
     }
 
