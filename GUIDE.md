@@ -54,7 +54,7 @@ brash runs on Linux (including WSL) and macOS, on x86-64 and ARM.
 ### Install the latest release
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/s-brue/brash/main/install.sh | sh
+curl -fsSL https://brash.qtx.es/install.sh | sh
 ```
 
 The script:
@@ -77,15 +77,15 @@ Options (add them after `sh -s --`):
 
 ```sh
 # a specific version
-curl -fsSL https://raw.githubusercontent.com/s-brue/brash/main/install.sh | sh -s -- --version v0.2.0
+curl -fsSL https://brash.qtx.es/install.sh | sh -s -- --version v0.2.0
 # another directory for the binary
-curl -fsSL https://raw.githubusercontent.com/s-brue/brash/main/install.sh | sh -s -- --dir /opt/bin
+curl -fsSL https://brash.qtx.es/install.sh | sh -s -- --dir /opt/bin
 # do not create brash.conf
-curl -fsSL https://raw.githubusercontent.com/s-brue/brash/main/install.sh | sh -s -- --no-config
+curl -fsSL https://brash.qtx.es/install.sh | sh -s -- --no-config
 # start brash from every shell found, without asking (handy for scripts and provisioning)
-curl -fsSL https://raw.githubusercontent.com/s-brue/brash/main/install.sh | sh -s -- --autostart
+curl -fsSL https://brash.qtx.es/install.sh | sh -s -- --autostart
 # never offer to touch the startup files
-curl -fsSL https://raw.githubusercontent.com/s-brue/brash/main/install.sh | sh -s -- --no-autostart
+curl -fsSL https://brash.qtx.es/install.sh | sh -s -- --no-autostart
 ```
 
 The installer **checks the download against its `.sha256`** (published with every release) and
@@ -144,7 +144,7 @@ depend on them.
 ### Uninstall
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/s-brue/brash/main/uninstall.sh | sh
+curl -fsSL https://brash.qtx.es/uninstall.sh | sh
 ```
 
 This removes the binary and the lines the installer added to your shells' startup files, and
@@ -153,7 +153,7 @@ delete those too (`~/.config/brash` with `brash.conf` and your themes, and
 `~/.brash_history`):
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/s-brue/brash/main/uninstall.sh | sh -s -- --purge
+curl -fsSL https://brash.qtx.es/uninstall.sh | sh -s -- --purge
 ```
 
 ### Is brash a shell? Can it be my login shell?
@@ -2143,7 +2143,7 @@ under the logo. Fix those lines, or start from a fresh `brash --dump-config`.
 You need Rust 1.88 or newer ([rustup.rs](https://rustup.rs)); CI builds with exactly 1.88 to keep that true.
 
 ```sh
-git clone https://github.com/s-brue/brash
+git clone https://github.com/qtx-es/brash
 cd brash
 cargo build --release          # target/release/brash
 cargo test                     # the unit tests

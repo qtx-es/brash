@@ -12,7 +12,7 @@ import html, os, re, subprocess, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.join(HERE, "..")
-REPO = "https://github.com/s-brue/brash"
+REPO = "https://github.com/qtx-es/brash"
 
 
 def inline(text):

@@ -120,7 +120,7 @@ fn is_newer(latest: &str, current: &str) -> bool {
 }
 
 fn repo() -> String {
-    std::env::var("BRASH_REPO").ok().filter(|r| !r.is_empty()).unwrap_or_else(|| "s-brue/brash".into())
+    std::env::var("BRASH_REPO").ok().filter(|r| !r.is_empty()).unwrap_or_else(|| "qtx-es/brash".into())
 }
 
 fn have(tool: &str) -> bool {

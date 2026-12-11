@@ -1,7 +1,7 @@
 #!/bin/sh
 # Installs the latest release of brash for the current user (Linux, WSL and macOS).
 #
-#   curl -fsSL https://raw.githubusercontent.com/s-brue/brash/main/install.sh | sh
+#   curl -fsSL https://brash.qtx.es/install.sh | sh
 #
 # It downloads a single static binary, checks its checksum, puts it in ~/.local/bin and, if you
 # have none yet, creates ~/.config/brash/brash.conf with every option commented out.
@@ -22,7 +22,7 @@
 
 set -eu
 
-REPO="${BRASH_REPO:-s-brue/brash}"
+REPO="${BRASH_REPO:-qtx-es/brash}"
 DIR="${BRASH_INSTALL_DIR:-$HOME/.local/bin}"
 VERSION="${BRASH_VERSION:-latest}"
 WANT_CONFIG=1

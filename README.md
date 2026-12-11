@@ -7,11 +7,11 @@ the terminal. Output flows above it; the bar knows your directory, your git stat
 and what you are likely to type next. Your aliases and tools keep working.</p>
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/s-brue/brash/main/install.sh | sh
+curl -fsSL https://brash.qtx.es/install.sh | sh
 ```
 
 <p align="center"><sub>Linux, WSL and macOS · x86-64 and ARM64 · one static binary · no root · MIT</sub><br>
-<a href="#install">Install</a> · <a href="GUIDE.md">Guide</a> · <a href="https://brash.qtx.es/changelog.html">Changelog</a> · <a href="https://github.com/s-brue/brash/releases/latest">Releases</a></p>
+<a href="#install">Install</a> · <a href="GUIDE.md">Guide</a> · <a href="https://brash.qtx.es/changelog.html">Changelog</a> · <a href="https://github.com/qtx-es/brash/releases/latest">Releases</a></p>
 
 ![brash in use: the bar stays at the bottom while the output scrolls, a click copies the git branch, sudo is painted red, a typo is put right, a command of several lines, command blocks, the output as a table, Alt+O, the tour and several themes](docs/img/demo.gif)
 
@@ -238,7 +238,7 @@ bar_under_right = " \P   \F"
 ## Install
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/s-brue/brash/main/install.sh | sh
+curl -fsSL https://brash.qtx.es/install.sh | sh
 brash          # and then, inside it: brash-tour
 ```
 
@@ -250,7 +250,7 @@ each thing in motion.
 <details>
 <summary><b>Packages and binaries</b></summary>
 
-From the [latest release](https://github.com/s-brue/brash/releases/latest), for x86-64 and ARM64 (each file
+From the [latest release](https://github.com/qtx-es/brash/releases/latest), for x86-64 and ARM64 (each file
 has its `.sha256`):
 
 ```sh
@@ -277,7 +277,7 @@ cargo install brash-cli
 <summary><b>From source</b></summary>
 
 ```sh
-git clone https://github.com/s-brue/brash
+git clone https://github.com/qtx-es/brash
 cd brash && cargo build --release      # target/release/brash
 ```
 </details>
@@ -286,7 +286,7 @@ cd brash && cargo build --release      # target/release/brash
 <summary><b>Uninstall</b></summary>
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/s-brue/brash/main/uninstall.sh | sh
+curl -fsSL https://brash.qtx.es/uninstall.sh | sh
 ```
 
 It removes the binary and the lines the installer added to your shells. Your settings and history stay; add
@@ -302,5 +302,5 @@ command-line options and troubleshooting. What changed in each version is in the
 
 ---
 
-<p align="center"><sub><a href="LICENSE">MIT</a> · <a href="https://brash.qtx.es">brash.qtx.es</a> · <a href="https://crates.io/crates/brash-cli">crates.io</a> · <a href="https://github.com/s-brue/brash/issues">Issues</a><br>
+<p align="center"><sub><a href="LICENSE">MIT</a> · <a href="https://brash.qtx.es">brash.qtx.es</a> · <a href="https://crates.io/crates/brash-cli">crates.io</a> · <a href="https://github.com/qtx-es/brash/issues">Issues</a><br>
 brash has been developed with the help of AI.</sub></p>

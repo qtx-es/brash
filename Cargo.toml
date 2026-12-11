@@ -1,12 +1,12 @@
 [package]
 # "brash" is taken on crates.io: the package is brash-cli, the command is brash
 name = "brash-cli"
-version = "0.1.38"
+version = "0.1.39"
 edition = "2021"
 # the newest that a dependency asks for (checked: it builds and passes its tests on 1.88.0)
 rust-version = "1.88"
 description = "A shell wrapper with an inline command bar, themes and configurable prompts"
-repository = "https://github.com/s-brue/brash"
+repository = "https://github.com/qtx-es/brash"
 homepage = "https://brash.qtx.es"
 readme = "README.md"
 license = "MIT"

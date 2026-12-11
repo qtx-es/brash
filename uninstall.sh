@@ -1,7 +1,7 @@
 #!/bin/sh
 # Removes brash for the current user.
 #
-#   curl -fsSL https://raw.githubusercontent.com/s-brue/brash/main/uninstall.sh | sh
+#   curl -fsSL https://brash.qtx.es/uninstall.sh | sh
 #
 # By default the binary goes, and the lines the installer added to your shells' startup files; your settings and history stay, in case you come back.
 #

@@ -21,7 +21,7 @@ trap 'rm -rf "$stage"' EXIT
 mkdir -p "$cache"
 
 # the packages are made by the release workflow: a version without them yet would give broken links
-url="https://github.com/s-brue/brash/releases/download/v$version/brash_${version}_amd64.deb"
+url="https://github.com/qtx-es/brash/releases/download/v$version/brash_${version}_amd64.deb"
 if ! curl -fsIL -o /dev/null "$url"; then
     echo "v$version has no packages on GitHub yet ($url): wait for the release workflow" >&2
     exit 1

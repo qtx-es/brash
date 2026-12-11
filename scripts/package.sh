@@ -18,7 +18,7 @@ case "$target" in
     *) echo "$0: no Linux packages for $target" >&2; exit 1 ;;
 esac
 
-url=https://github.com/s-brue/brash
+url=https://github.com/qtx-es/brash
 desc="A shell wrapper with an inline command bar, themes and configurable prompts"
 maintainer="s-brue <s-brue@users.noreply.github.com>"
 

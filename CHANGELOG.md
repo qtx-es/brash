@@ -3,6 +3,12 @@
 `brash-update` prints the entries of the versions after yours before it offers to update.
 The headings are the version numbers (`## 0.1.5`); keep them that way.
 
+## 0.1.39
+- brash moves to **github.com/qtx-es/brash** (the old address, `s-brue/brash`, redirects). `brash-update` and the installer look there; with
+  an older brash that has only `wget` (no `curl`) `brash-update` cannot follow the redirect: update with
+  `curl -fsSL https://brash.qtx.es/install.sh | sh`, the short address of the installer (and `/uninstall.sh` for the uninstaller).
+- The website is at [brash.qtx.es](https://brash.qtx.es).
+
 ## 0.1.38
 - `ssh` (and any program that gets the whole terminal) no longer receives `^[[I` / `^[[O` when the window gains or loses the focus.
 
