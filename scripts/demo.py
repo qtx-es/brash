@@ -69,7 +69,8 @@ SPECIAL = re.compile(rb"\x1b\[6n|\x1b\[\?1049[hl]|\x1b\[(\d*)([ST])")
 
 
 class Session:
-    def __init__(self, conf):
+    def __init__(self, conf, live=False, caption=""):
+        """live: record from the start (the entrance of the logo), not only after brash is ready."""
         self.home, proj = shots.make_home(conf)
         self.proj = proj
         path = os.path.join(proj, "test.sh")
@@ -88,12 +89,13 @@ class Session:
             os.execve(shots.BRASH, ["brash"], env)
         self.screen = shots.pyte.Screen(COLS, ROWS)
         self.stream = shots.pyte.ByteStream(self.screen)
-        self.caption = ""
+        self.caption = caption
         self.pointer = None    # (column, row), in cells
         self.recording = False
         self.pending = b""
         self.main_screen = None
         self.anchored = False
+        self.recording = live
         self.pump(2.5)
         self.recording = True
 
@@ -474,10 +476,40 @@ def record_tour():
     s.close()
 
 
+def record_effects():
+    for fx in ("reveal", "lines", "type"):
+        s = Session(shots.ICONS + f'theme = "tokyo-night"\nshow_banner = 1\nlogo_fx = "{fx}"\nlogo_fx_ms = 1100\n',
+                    live=True, caption=f'The logo comes in: logo_fx = "{fx}"')
+        s.pump(0.6)
+        s.close()
+
+    s = Session(shots.ICONS + 'theme = "cyberpunk-2077"\nshow_banner = 0\nerror_glitch = 1\ncd_sweep = 1\n')
+    s.caption = "error_glitch: the command that failed glitches on the bar"
+    s.run("gti status", 1.4)
+    s.run("cat nothing.txt", 1.6)
+    s.caption = "cd_sweep: a light runs along the bar when the directory changes"
+    s.run("cd src", 1.4)
+    s.run("cd ..", 1.6)
+    s.close()
+
+    for theme, fx in (("matrix", "matrix"), ("cyberpunk-2077", "hex"), ("tron", "binary")):
+        s = Session(shots.ICONS + f'theme = "{theme}"\nshow_banner = 0\nidle_fx = "{fx}"\nidle_after = 5\n')
+        s.run("ls", 0.6)
+        s.caption = f'idle_fx = "{fx}": the screen when you leave it (theme {theme})'
+        s.pump(0.8)
+        s.recording = False    # the wait of idle_after, cut out
+        s.pump(3.8)
+        s.recording = True
+        s.pump(5.5)
+        s.caption = "Any key ends it; what was written is still there"
+        s.send(b" ", 1.4)
+        s.close()
+
+
 ANIMATIONS = {
     "demo": record, "bars": record_bars, "typing": record_typing, "multiline": record_multiline,
     "blocks": record_blocks, "output": record_output, "actions": record_actions, "jobs": record_jobs,
-    "tour": record_tour,
+    "tour": record_tour, "effects": record_effects,
 }
 
 

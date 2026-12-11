@@ -100,19 +100,42 @@ your own bar as you move through them, and any base16 scheme becomes a theme in 
 
 <table>
 <tr>
-<td width="50%"><img src="docs/img/theme-dracula.svg" alt="brash with the dracula theme"></td>
-<td width="50%"><img src="docs/img/theme-nord.svg" alt="brash with the nord theme"></td>
+<td width="33%" align="center"><img src="docs/img/theme-dracula.svg" alt="brash with the dracula theme"><br><sub><code>dracula</code></sub></td>
+<td width="33%" align="center"><img src="docs/img/theme-nord.svg" alt="brash with the nord theme"><br><sub><code>nord</code></sub></td>
+<td width="33%" align="center"><img src="docs/img/theme-tokyo-night.svg" alt="brash with the tokyo-night theme"><br><sub><code>tokyo-night</code></sub></td>
+</tr>
+<tr>
+<td width="33%" align="center"><img src="docs/img/theme-catppuccin-mocha.svg" alt="brash with the catppuccin-mocha theme"><br><sub><code>catppuccin-mocha</code></sub></td>
+<td width="33%" align="center"><img src="docs/img/theme-gruvbox-dark.svg" alt="brash with the gruvbox-dark theme"><br><sub><code>gruvbox-dark</code></sub></td>
+<td width="33%" align="center"><img src="docs/img/theme-rose-pine.svg" alt="brash with the rose-pine theme"><br><sub><code>rose-pine</code></sub></td>
+</tr>
+<tr>
+<td width="33%" align="center"><img src="docs/img/theme-kanagawa.svg" alt="brash with the kanagawa theme"><br><sub><code>kanagawa</code></sub></td>
+<td width="33%" align="center"><img src="docs/img/theme-synthwave-84.svg" alt="brash with the synthwave-84 theme"><br><sub><code>synthwave-84</code></sub></td>
+<td width="33%" align="center"><img src="docs/img/theme-cyberpunk-2077.svg" alt="brash with the cyberpunk-2077 theme"><br><sub><code>cyberpunk-2077</code></sub></td>
+</tr>
+<tr>
+<td width="33%" align="center"><img src="docs/img/theme-outrun.svg" alt="brash with the outrun theme"><br><sub><code>outrun</code></sub></td>
+<td width="33%" align="center"><img src="docs/img/theme-matrix.svg" alt="brash with the matrix theme"><br><sub><code>matrix</code></sub></td>
+<td width="33%" align="center"><img src="docs/img/theme-solarized-light.svg" alt="brash with the solarized-light theme"><br><sub><code>solarized-light</code></sub></td>
 </tr>
 </table>
 
-<sub>dracula · nord · tokyo-night · catppuccin · gruvbox · solarized · rose-pine · kanagawa · everforest · ayu · one · github · monokai · night-owl · synthwave-84 · matrix · tron · outrun · vaporwave · …</sub>
+<sub>And 31 more: catppuccin (4) · solarized · gruvbox-light · everforest · ayu · one · github · monokai · night-owl · material · zenburn · amber-crt · tron · blade-runner · vaporwave · …</sub>
 
-## One file, every option commented
+## Animations
 
-Everything lives in `~/.config/brash/brash.conf`, with examples: uncomment what you want, or run
-`brash-config` and change it with a preview. If something is wrong, brash starts anyway and tells you the line.
+The logo comes in sliding, typed or line by line. A command that fails glitches on the bar, a light runs along it
+when you change directory, and the screen you leave alone fills with falling characters. All off unless you turn
+them on (`logo_fx`, `idle_fx`, `error_glitch`, `cd_sweep`), and `animations = 0` stops every one.
 
-![A mistake in brash.conf: brash starts anyway and says the line](docs/img/config-error.svg)
+![The animations of brash: the logo coming in three ways, a failed command glitching, a light along the bar on cd, and the idle screen with matrix, hex and binary](docs/img/effects.gif)
+
+## Super configurable, and good-looking
+
+Everything lives in one file, `~/.config/brash/brash.conf`, with every option commented and an example: uncomment
+what you want, or run `brash-config` and change it with a preview. Prompts with bash syntax plus dozens more tokens,
+your own segments, bars and themes, and keys you can change in `[keys]`.
 
 ```sh
 brash --themes                   # choose a theme, seeing it on your bar

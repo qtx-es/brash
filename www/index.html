@@ -53,6 +53,7 @@
       <a href="#features">Features</a>
       <a href="#bars">Bars</a>
       <a href="#themes">Themes</a>
+      <a href="#animations">Animations</a>
       <a href="#install">Install</a>
       <a href="changelog.html">Changelog</a>
       <a href="https://github.com/s-brue/brash/blob/main/GUIDE.md">Guide</a>
@@ -225,34 +226,61 @@
     <div class="themes" role="tablist" aria-label="Theme preview">
       <button type="button" role="tab" aria-selected="true" data-theme="img/theme-dracula.svg">dracula</button>
       <button type="button" role="tab" aria-selected="false" data-theme="img/theme-nord.svg">nord</button>
+      <button type="button" role="tab" aria-selected="false" data-theme="img/theme-tokyo-night.svg">tokyo-night</button>
+      <button type="button" role="tab" aria-selected="false" data-theme="img/theme-catppuccin-mocha.svg">catppuccin-mocha</button>
+      <button type="button" role="tab" aria-selected="false" data-theme="img/theme-gruvbox-dark.svg">gruvbox-dark</button>
+      <button type="button" role="tab" aria-selected="false" data-theme="img/theme-rose-pine.svg">rose-pine</button>
+      <button type="button" role="tab" aria-selected="false" data-theme="img/theme-kanagawa.svg">kanagawa</button>
+      <button type="button" role="tab" aria-selected="false" data-theme="img/theme-synthwave-84.svg">synthwave-84</button>
+      <button type="button" role="tab" aria-selected="false" data-theme="img/theme-cyberpunk-2077.svg">cyberpunk-2077</button>
+      <button type="button" role="tab" aria-selected="false" data-theme="img/theme-outrun.svg">outrun</button>
+      <button type="button" role="tab" aria-selected="false" data-theme="img/theme-matrix.svg">matrix</button>
       <button type="button" role="tab" aria-selected="false" data-theme="img/theme-solarized-light.svg">solarized-light</button>
     </div>
     <figure class="term theme-shot"><div class="term-bar" aria-hidden="true"><i></i><i></i><i></i></div>
       <img id="theme-img" loading="lazy" src="img/theme-dracula.svg" width="928" height="345" alt="brash with the dracula theme"></figure>
-    <p class="theme-list">dracula · nord · tokyo-night · catppuccin (4) · gruvbox · solarized · rose-pine · kanagawa · everforest · ayu · one · github · monokai · night-owl · synthwave-84 · matrix · amber-crt · tron · outrun · vaporwave · …</p>
+    <p class="theme-list">And 31 more: catppuccin (4) · solarized · gruvbox-light · everforest · ayu · one · github · monokai · night-owl · material · zenburn · amber-crt · tron · blade-runner · vaporwave · …</p>
   </div>
 </section>
 
-<section class="section alt">
+<section id="animations" class="section alt">
   <div class="wrap two">
     <div>
-      <p class="kicker">Configure</p>
-      <h2>One file, every option commented.</h2>
-      <p class="sub left">Everything lives in <code>~/.config/brash/brash.conf</code>, with examples: uncomment what you want.
-        Or run <code>brash-config</code> and change it with a preview. If something is wrong, brash starts anyway and tells you the line.</p>
+      <p class="kicker">Animations</p>
+      <h2>It moves, if you want it to.</h2>
+      <p class="sub left">The logo comes in sliding, typed or line by line. A command that fails glitches on the bar, a light runs along it
+        when you change directory, and the screen you leave alone fills with falling characters. All off unless you turn them on,
+        and <code>animations = 0</code> stops every one.</p>
       <ul class="ticks">
-        <li>Prompts with bash syntax (<code>\u</code>, <code>\h</code>, <code>\w</code>) plus dozens more tokens</li>
-        <li>Your own segments: the output of any command, cached, in the bar</li>
-        <li>Keys you can change in <code>[keys]</code>, aliases per host</li>
-        <li>Idle effects, fades and a lock, all off unless you want them</li>
+        <li><code>logo_fx</code>: <code>scroll</code>, <code>reveal</code>, <code>lines</code>, <code>type</code>…</li>
+        <li><code>idle_fx</code>: <code>matrix</code>, <code>binary</code> or <code>hex</code>, with an optional lock</li>
+        <li><code>error_glitch</code> and <code>cd_sweep</code> on the bar</li>
+        <li>Fades for panels and messages, a cursor that blinks or breathes</li>
       </ul>
     </div>
     <figure class="term"><div class="term-bar" aria-hidden="true"><i></i><i></i><i></i></div>
-      <img loading="lazy" src="img/config-error.svg" width="928" height="345" alt="A mistake in brash.conf: brash starts anyway and says the line"></figure>
+      <picture><source srcset="img/effects.webp" type="image/webp"><img loading="lazy" src="img/effects.gif" width="838" height="508" alt="The animations of brash: the logo coming in three ways, a failed command glitching, a light along the bar on cd, and the idle screen with matrix, hex and binary"></picture></figure>
   </div>
 </section>
 
-<section id="install" class="section">
+<section class="section">
+  <div class="wrap two">
+    <div>
+      <p class="kicker">Configure</p>
+      <h2>Super configurable, and good-looking.</h2>
+      <p class="sub left">Everything lives in one file, <code>~/.config/brash/brash.conf</code>, with every option commented and an example:
+        uncomment what you want. Or run <code>brash-config</code> and change it with a preview.</p>
+    </div>
+    <ul class="ticks">
+      <li>Prompts with bash syntax (<code>\u</code>, <code>\h</code>, <code>\w</code>) plus dozens more tokens</li>
+      <li>Your own segments: the output of any command, cached, in the bar</li>
+      <li>Bars of your own, themes of your own, any base16 scheme as a theme</li>
+      <li>Keys you can change in <code>[keys]</code>, aliases per host</li>
+    </ul>
+  </div>
+</section>
+
+<section id="install" class="section alt">
   <div class="wrap">
     <p class="kicker">Install</p>
     <h2>Up and running in a minute.</h2>

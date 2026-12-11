@@ -9,11 +9,12 @@ as pictures, without the fonts of the page).
     pip install pyte fonttools
     cargo build --release && python3 scripts/screenshots.py [path/to/brash]
 
-The fonts (JetBrains Mono, and the "Symbols Only" Nerd Font) are downloaded once into
+The fonts (JetBrains Mono, the "Symbols Only" Nerd Font, and M PLUS 1 Code for the katakana of the
+matrix effect) are downloaded once into
 scripts/fonts/ (not committed). Both are under the SIL Open Font License.
 The user and host names are replaced ("user", "box") so the images show nothing personal.
 """
-import fcntl, io, os, pty, select, shutil, struct, subprocess, sys, tempfile, termios, time, urllib.request, zipfile
+import fcntl, io, os, pty, select, shutil, struct, subprocess, sys, tempfile, termios, time, unicodedata, urllib.request, zipfile
 
 import pyte
 from fontTools.pens.svgPathPen import SVGPathPen
@@ -34,6 +35,8 @@ FONT_FILES = {
     "regular": ("https://github.com/JetBrains/JetBrainsMono/releases/download/v2.304/JetBrainsMono-2.304.zip", "fonts/ttf/JetBrainsMono-Regular.ttf"),
     "bold": ("https://github.com/JetBrains/JetBrainsMono/releases/download/v2.304/JetBrainsMono-2.304.zip", "fonts/ttf/JetBrainsMono-Bold.ttf"),
     "symbols": ("https://github.com/ryanoasis/nerd-fonts/releases/latest/download/NerdFontsSymbolsOnly.zip", "SymbolsNerdFontMono-Regular.ttf"),
+    # the katakana of the matrix effect (idle_fx): a font file, not a zip
+    "cjk": ("https://github.com/google/fonts/raw/main/ofl/mplus1code/MPLUS1Code%5Bwght%5D.ttf", "MPLUS1Code.ttf"),
 }
 
 ANSI = {
@@ -48,13 +51,17 @@ SUBST = [("brue", "user"), ("dev", "box")]  # same lengths: the cells keep their
 
 
 def load_fonts():
-    """TTFont objects for regular, bold and the Nerd symbols; downloaded the first time."""
+    """TTFont objects for regular, bold, the Nerd symbols and the katakana; downloaded the first time."""
     os.makedirs(FONT_DIR, exist_ok=True)
     fonts, zips = {}, {}
     for key, (url, member) in FONT_FILES.items():
         path = os.path.join(FONT_DIR, os.path.basename(member))
         if not os.path.exists(path):
             print("downloading", url)
+            if url.endswith(".ttf"):
+                urllib.request.urlretrieve(url, path)
+                fonts[key] = TTFont(path)
+                continue
             if url not in zips:
                 zips[url] = zipfile.ZipFile(io.BytesIO(urllib.request.urlopen(url).read()))
             with open(path, "wb") as f:
@@ -74,13 +81,17 @@ class Glyphs:
 
     def find(self, ch, bold):
         order = ["bold", "regular"] if bold else ["regular"]
-        for key in order + ["symbols"]:
+        for key in order + ["symbols", "cjk"]:
             if ord(ch) in self.maps[key]:
                 return key
         return None
 
     def use(self, ch, bold):
         key = self.find(ch, bold)
+        if key is None and 0xFF61 <= ord(ch) <= 0xFF9F:
+            # half-width katakana (the matrix effect): the full-width one, squeezed to a cell below
+            ch = unicodedata.normalize("NFKC", ch)
+            key = self.find(ch, bold)
         if key is None:
             return None
         font = self.fonts[key]
@@ -96,7 +107,7 @@ class Glyphs:
             d = pen.getCommands()
             # a glyph wider than a cell (some icons) is squeezed to one
             adv = font["hmtx"][name][0] * scale
-            if adv > CHAR_W * 1.05 and key == "symbols":
+            if adv > CHAR_W * 1.05 and key in ("symbols", "cjk"):
                 f = CHAR_W / adv
                 pen = SVGPathPen(gs, ntos=lambda v: f"{v:.2f}".rstrip("0").rstrip("."))
                 gs[name].draw(TransformPen(pen, (scale * f, 0, 0, -scale, 0, 0)))
@@ -248,6 +259,7 @@ def typed(text, wait=0.5):
     return (text.encode(), wait)
 
 
+
 def preview(name, theme, palette=DARK):
     # brash --preview-theme NAME prints and exits: show what it prints
     out = subprocess.run([BRASH, "--preview-theme", theme], capture_output=True, env={**os.environ, "COLORTERM": "truecolor"}).stdout
@@ -324,6 +336,18 @@ bar_under_right = " \P   \F"
 ]
 
 
+# the themes shown in README.md and on the site (the light ones with a light terminal)
+THEMES = ["dracula", "nord", "tokyo-night", "catppuccin-mocha", "gruvbox-dark", "rose-pine",
+          "kanagawa", "synthwave-84", "cyberpunk-2077", "outrun", "matrix", "solarized-light"]
+
+
+def themes():
+    steps = [cmd("ls"), cmd("false"), typed("git sta")]
+    for theme in THEMES:
+        shot("theme-" + theme, ICONS + f'theme = "{theme}"\n', steps, rows=16,
+             palette=LIGHT if theme.endswith("-light") else DARK)
+
+
 def gallery_conf(conf):
     return conf.replace("[style]\n", "[style]\nshow_banner = 0\n")
 
@@ -356,9 +380,7 @@ if __name__ == "__main__":
     shot("history-format", NO_BANNER + 'command_history = "\\t \\W\\G \\M \\c"\ncommand_result = "  \\K in \\R"\n',
          [cmd("ls"), cmd("false")], rows=12)
     shot("config-error", "[style]\nshow_banner = 1\nbogus = 1\nlogo_fx = \"spin\"\n", [], rows=20)
-    shot("theme-dracula", ICONS + 'theme = "dracula"\n', TYPED, rows=16)
-    shot("theme-nord", ICONS + 'theme = "nord"\n', TYPED, rows=16)
-    shot("theme-solarized-light", ICONS + 'theme = "solarized-light"\n', TYPED, rows=16, palette=LIGHT)
+    themes()
     shot("preview", NO_BANNER + "command_preview = 1\n", [cmd("ls"), typed("cat R")], rows=12)
     shot("completion", NO_BANNER, [typed("ca", 0.3), (b"\t", 0.6)], rows=12)
     preview("preview-theme", "nord")
