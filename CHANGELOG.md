@@ -3,6 +3,9 @@
 `brash-update` prints the entries of the versions after yours before it offers to update.
 The headings are the version numbers (`## 0.1.5`); keep them that way.
 
+## 0.1.38
+- `ssh` (and any program that gets the whole terminal) no longer receives `^[[I` / `^[[O` when the window gains or loses the focus.
+
 ## 0.1.37
 - The theme chosen with `Enter` in `brash-themes` is used at once, without opening another brash.
 

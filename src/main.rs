@@ -2073,8 +2073,10 @@ fn run_loop(
                 cursor::MoveTo(0, top),
                 crossterm::terminal::Clear(crossterm::terminal::ClearType::FromCursorDown),
                 cursor::Show,
-                // pastes are the program's to ask for (it turns this on itself if it wants them)
-                event::DisableBracketedPaste
+                // pastes and focus reports are the program's to ask for (it turns them on itself if it wants
+                // them); otherwise `\e[I` / `\e[O` reach it as text (`ssh` shows them as `^[[I^[[O`)
+                event::DisableBracketedPaste,
+                event::DisableFocusChange
             )?;
         }
         if !app.relay.header.is_empty() {
