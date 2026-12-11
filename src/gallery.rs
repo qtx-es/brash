@@ -190,7 +190,7 @@ pub fn run(app: &mut App) -> io::Result<String> {
     Ok(match result {
         Some(name) => {
             let path = save(&name)?;
-            let mut said = format!("theme \"{name}\" written in {}: the next brash has it", path.display());
+            let mut said = format!("theme \"{name}\" written in {}: in use from now on", path.display());
             if !app.config.colors.is_empty() {
                 said.push_str("\n(the colors written in brash.conf still win over those of the theme)");
             }

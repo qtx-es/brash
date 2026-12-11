@@ -1797,8 +1797,8 @@ brash --preview-theme all
 ### Choosing one, and base16 schemes
 
 `brash --themes` lists them all and shows each on your own bar as you move: `↑` / `↓` to go
-through, write to filter, `Enter` writes `theme = "..."` in your `brash.conf` (the next brash has
-it), `Esc` leaves things as they were.
+through, write to filter, `Enter` writes `theme = "..."` in your `brash.conf` (as `brash-themes`,
+the brash it ran in takes it at once), `Esc` leaves things as they were.
 
 `brash --import-base16 FILE [NAME]` makes a theme of a
 [base16](https://github.com/tinted-theming/schemes) scheme (a `.yaml` file you download), and

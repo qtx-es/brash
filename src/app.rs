@@ -1557,6 +1557,7 @@ impl App {
             }
             return;
         }
+        self.theme_after(&self.running_command.clone());
         let duration_ms = self.running_start.elapsed().as_millis();
         // a command that took a while: the lines of the bar light up for a moment, to see it ended
         if self.config.animations && crate::look::get().fade && duration_ms >= 10_000 {
@@ -1635,7 +1636,18 @@ impl App {
     }
 
     /// A full-screen program (`vim`, `less`...) that ran in `p` has ended.
+    /// After `brash-themes` (another brash, which writes the theme in `brash.conf`): this one takes it at once.
+    fn theme_after(&mut self, command: &str) {
+        if command.trim() != "brash-themes" {
+            return;
+        }
+        let (cfg, _) = crate::config::load_full();
+        crate::theme::use_theme(cfg.theme.as_deref().unwrap_or("default"), &cfg.colors);
+        (self.config.theme, self.config.colors) = (cfg.theme, cfg.colors);
+    }
+
     pub fn on_passthrough_done(&mut self, p: PendingPassthrough, exit_code: i32, duration_ms: u128) {
+        self.theme_after(&p.command);
         self.git_branch = get_git_branch(&self.cwd);
         self.refresh_git_state();
         let block = Block {

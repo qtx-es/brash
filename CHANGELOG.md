@@ -3,6 +3,9 @@
 `brash-update` prints the entries of the versions after yours before it offers to update.
 The headings are the version numbers (`## 0.1.5`); keep them that way.
 
+## 0.1.37
+- The theme chosen with `Enter` in `brash-themes` is used at once, without opening another brash.
+
 ## 0.1.36
 - **Idle screen** (`idle_fx`, after `idle_after` seconds without touching anything): `matrix`, `binary` or `hex` fill the empty part of the screen (`fixed_bar = 1`); what is written stays; it comes in and goes out
   with a fade; a key ends it. Several, apart by commas, take turns; `idle_color` (theme or green or a color), `idle_density`
