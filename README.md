@@ -1,4 +1,4 @@
-# brash
+<h1 align="center"><a href="https://brash.qtx.es"><img src="www/logo.svg" alt="brash" width="352"></a></h1>
 
 > **Note:** brash has been developed with the help of AI.
 

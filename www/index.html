@@ -3,17 +3,45 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>brash · a shell with a command bar</title>
-<meta name="description" content="brash wraps the shell you already use and gives it a command bar anchored to the bottom of the terminal: themes, git state, history with results, command blocks, tables, completion that knows your tools. One static binary.">
+<title>brash · a shell with a command bar for bash, zsh and fish</title>
+<meta name="description" content="brash wraps the shell you already use (bash, zsh, fish) and gives it a command bar at the bottom of the terminal: git state, 43 themes, history with results, command blocks, tables and completion that knows your tools. One static binary for Linux and macOS.">
+<link rel="canonical" href="https://brash.qtx.es/">
 <meta name="theme-color" content="#0b0e14">
+<meta name="color-scheme" content="dark">
+<meta property="og:site_name" content="brash">
 <meta property="og:title" content="brash · a shell with a command bar">
 <meta property="og:description" content="Your shell, your aliases, your tools. A bar at the bottom of the terminal that knows what you are doing.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://brash.qtx.es/">
 <meta property="og:image" content="https://brash.qtx.es/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="The bar of brash at the bottom of a terminal, with git state, CPU and memory">
+<meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="preload" href="fonts/jetbrains-mono.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "brash",
+  "description": "A shell wrapper with an inline command bar, themes and configurable prompts. It wraps bash, zsh or fish, so your aliases and tools keep working.",
+  "url": "https://brash.qtx.es/",
+  "image": "https://brash.qtx.es/og.png",
+  "applicationCategory": "DeveloperApplication",
+  "applicationSubCategory": "Terminal, shell",
+  "operatingSystem": "Linux, macOS, Windows (WSL)",
+  "softwareVersion": "0.1.38",
+  "downloadUrl": "https://github.com/s-brue/brash/releases/latest",
+  "installUrl": "https://brash.qtx.es/#install",
+  "license": "https://opensource.org/licenses/MIT",
+  "isAccessibleForFree": true,
+  "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+  "sameAs": ["https://github.com/s-brue/brash", "https://crates.io/crates/brash-cli"]
+}
+</script>
 <script src="main.js" defer></script>
 </head>
 <body>
@@ -26,6 +54,7 @@
       <a href="#bars">Bars</a>
       <a href="#themes">Themes</a>
       <a href="#install">Install</a>
+      <a href="changelog.html">Changelog</a>
       <a href="https://github.com/s-brue/brash/blob/main/GUIDE.md">Guide</a>
     </nav>
     <a class="gh" href="https://github.com/s-brue/brash" aria-label="brash on GitHub"><span class="nf" aria-hidden="true">&#xF09B;</span><span class="gh-text">GitHub</span></a>
@@ -38,7 +67,7 @@
   <div class="glow" aria-hidden="true"></div>
   <div class="wrap hero-in">
     <div class="hero-copy">
-      <a class="pill" href="https://github.com/s-brue/brash/blob/main/CHANGELOG.md"><span class="dot" aria-hidden="true"></span><span class="version">v0.1.38</span> · what's new</a>
+      <a class="pill" href="changelog.html#v0.1.38"><span class="dot" aria-hidden="true"></span><span class="version">v0.1.38</span> · what's new</a>
       <img class="hero-logo" src="logo.svg" alt="brash" width="352" height="96">
       <h1>Your shell, with a <span class="accent">command bar</span>.</h1>
       <p class="lead">brash wraps the shell you already use (bash, zsh, fish…) and gives it a bar anchored to
@@ -57,7 +86,7 @@
     </div>
     <figure class="term hero-term">
       <div class="term-bar" aria-hidden="true"><i></i><i></i><i></i><span>brash</span></div>
-      <img src="img/demo.gif" width="838" height="508" alt="brash in use: the bar stays at the bottom while the output scrolls, a click copies the git branch, sudo is painted red, a typo is put right, a command of several lines, command blocks, the output as a table and several themes">
+      <picture><source srcset="img/demo.webp" type="image/webp"><img src="img/demo.gif" width="838" height="508" alt="brash in use: the bar stays at the bottom while the output scrolls, a click copies the git branch, sudo is painted red, a typo is put right, a command of several lines, command blocks, the output as a table and several themes"></picture>
     </figure>
   </div>
 </section>
@@ -112,7 +141,7 @@
           <kbd>Alt</kbd>+<kbd>H</kbd> explains the options already on the line.</p>
       </div>
       <figure class="term"><div class="term-bar" aria-hidden="true"><i></i><i></i><i></i></div>
-        <img loading="lazy" src="img/typing.gif" width="838" height="508" alt="Colors as you type, what you meant after a failure, Tab and the palette"></figure>
+        <picture><source srcset="img/typing.webp" type="image/webp"><img loading="lazy" src="img/typing.gif" width="838" height="508" alt="Colors as you type, what you meant after a failure, Tab and the palette"></picture></figure>
     </div>
     <div class="row flip">
       <div class="row-copy">
@@ -122,7 +151,7 @@
           ended and where it ran, so you can find last week's one by what it did.</p>
       </div>
       <figure class="term"><div class="term-bar" aria-hidden="true"><i></i><i></i><i></i></div>
-        <img loading="lazy" src="img/blocks.gif" width="838" height="508" alt="Choosing a block, folding and copying it, searching the output and the history panel"></figure>
+        <picture><source srcset="img/blocks.webp" type="image/webp"><img loading="lazy" src="img/blocks.gif" width="838" height="508" alt="Choosing a block, folding and copying it, searching the output and the history panel"></picture></figure>
     </div>
     <div class="row">
       <div class="row-copy">
@@ -133,7 +162,7 @@
           Markdown or a recording, with passwords and tokens hidden.</p>
       </div>
       <figure class="term"><div class="term-bar" aria-hidden="true"><i></i><i></i><i></i></div>
-        <img loading="lazy" src="img/output.gif" width="838" height="508" alt="Alt+O takes a word of the output; the output as a table, sorted and filtered"></figure>
+        <picture><source srcset="img/output.webp" type="image/webp"><img loading="lazy" src="img/output.gif" width="838" height="508" alt="Alt+O takes a word of the output; the output as a table, sorted and filtered"></picture></figure>
     </div>
     <div class="row flip">
       <div class="row-copy">
@@ -143,7 +172,7 @@
           recipes keep commands with holes to fill, and <code>z</code> jumps to the directory you meant.</p>
       </div>
       <figure class="term"><div class="term-bar" aria-hidden="true"><i></i><i></i><i></i></div>
-        <img loading="lazy" src="img/actions.gif" width="838" height="508" alt="brash-diff, brash-watch, recipes and z"></figure>
+        <picture><source srcset="img/actions.webp" type="image/webp"><img loading="lazy" src="img/actions.gif" width="838" height="508" alt="brash-diff, brash-watch, recipes and z"></picture></figure>
     </div>
   </div>
 </section>
@@ -156,7 +185,7 @@
       (<code>full</code>, <code>simple</code>, <code>minimal</code>, <code>empty</code>), or through bars of your own.</p>
     <div class="split">
       <figure class="term"><div class="term-bar" aria-hidden="true"><i></i><i></i><i></i></div>
-        <img loading="lazy" src="img/bars.gif" width="838" height="428" alt="Shift+Tab goes through the four modes, and then through three bars of your own: work, system and focus"></figure>
+        <picture><source srcset="img/bars.webp" type="image/webp"><img loading="lazy" src="img/bars.gif" width="838" height="428" alt="Shift+Tab goes through the four modes, and then through three bars of your own: work, system and focus"></picture></figure>
       <div class="code">
         <div class="code-head"><span>~/.config/brash/brash.conf</span><button class="copy" type="button" data-target="conf">Copy</button></div>
 <pre id="conf"><span class="c-sec">[style]</span>
@@ -285,7 +314,7 @@ cd brash &amp;&amp; cargo build --release     <span class="c-com"># target/relea
     <h2>Try it on your own prompt.</h2>
     <p class="sub">Inside brash, <code>brash-tour</code> shows each thing it does with a little demonstration.</p>
     <figure class="term tour"><div class="term-bar" aria-hidden="true"><i></i><i></i><i></i></div>
-      <img loading="lazy" src="img/tour.gif" width="838" height="508" alt="brash-tour: a page for each thing brash does, with a little demonstration"></figure>
+      <picture><source srcset="img/tour.webp" type="image/webp"><img loading="lazy" src="img/tour.gif" width="838" height="508" alt="brash-tour: a page for each thing brash does, with a little demonstration"></picture></figure>
     <div class="cta center">
       <a class="btn primary" href="#install">Install brash</a>
       <a class="btn" href="https://github.com/s-brue/brash/blob/main/GUIDE.md">Read the guide</a>
@@ -299,7 +328,7 @@ cd brash &amp;&amp; cargo build --release     <span class="c-com"># target/relea
   <div class="wrap foot-in">
     <img src="logo.svg" alt="brash" width="66" height="18">
     <p>MIT licensed · <a href="https://github.com/s-brue/brash">GitHub</a> · <a href="https://crates.io/crates/brash-cli">crates.io</a> ·
-      <a href="https://github.com/s-brue/brash/blob/main/CHANGELOG.md">Changelog</a> · <a href="https://github.com/s-brue/brash/issues">Issues</a></p>
+      <a href="changelog.html">Changelog</a> · <a href="https://github.com/s-brue/brash/issues">Issues</a></p>
     <p class="fine">brash has been developed with the help of AI. Icons from <a href="https://www.nerdfonts.com">Nerd Fonts</a>, text in <a href="https://www.jetbrains.com/lp/mono/">JetBrains Mono</a> (both under the SIL Open Font License).</p>
   </div>
 </footer>
