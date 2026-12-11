@@ -240,25 +240,35 @@
 <pre id="p-script">curl -fsSL https://raw.githubusercontent.com/s-brue/brash/main/install.sh | sh
 brash          <span class="c-com"># and then, inside it: brash-tour</span></pre>
     </div>
-    <div class="tab-panel" id="t-pkg" hidden>
-      <div class="downloads">
-        <div class="dl-group"><h3><span class="nf" aria-hidden="true">&#xF306;</span>Debian, Ubuntu<small>.deb</small></h3>
-          <a class="dl" href="https://github.com/s-brue/brash/releases/download/v0.1.38/brash_0.1.38_amd64.deb"><span class="nf" aria-hidden="true">&#xF019;</span>x86-64</a>
-          <a class="dl" href="https://github.com/s-brue/brash/releases/download/v0.1.38/brash_0.1.38_arm64.deb"><span class="nf" aria-hidden="true">&#xF019;</span>ARM64</a></div>
-        <div class="dl-group"><h3><span class="nf" aria-hidden="true">&#xF303;</span>Arch<small>.pkg.tar.zst</small></h3>
-          <a class="dl" href="https://github.com/s-brue/brash/releases/download/v0.1.38/brash-0.1.38-1-x86_64.pkg.tar.zst"><span class="nf" aria-hidden="true">&#xF019;</span>x86-64</a>
-          <a class="dl" href="https://github.com/s-brue/brash/releases/download/v0.1.38/brash-0.1.38-1-aarch64.pkg.tar.zst"><span class="nf" aria-hidden="true">&#xF019;</span>ARM64</a></div>
-        <div class="dl-group"><h3><span class="nf" aria-hidden="true">&#xF17C;</span>Linux<small>static, .tar.gz</small></h3>
-          <a class="dl" href="https://github.com/s-brue/brash/releases/download/v0.1.38/brash-x86_64-unknown-linux-musl.tar.gz"><span class="nf" aria-hidden="true">&#xF019;</span>x86-64</a>
-          <a class="dl" href="https://github.com/s-brue/brash/releases/download/v0.1.38/brash-aarch64-unknown-linux-musl.tar.gz"><span class="nf" aria-hidden="true">&#xF019;</span>ARM64</a></div>
-        <div class="dl-group"><h3><span class="nf" aria-hidden="true">&#xF179;</span>macOS<small>.tar.gz</small></h3>
-          <a class="dl" href="https://github.com/s-brue/brash/releases/download/v0.1.38/brash-aarch64-apple-darwin.tar.gz"><span class="nf" aria-hidden="true">&#xF019;</span>Apple silicon</a>
-          <a class="dl" href="https://github.com/s-brue/brash/releases/download/v0.1.38/brash-x86_64-apple-darwin.tar.gz"><span class="nf" aria-hidden="true">&#xF019;</span>Intel</a></div>
-      </div>
-      <div class="code">
-        <div class="code-head"><span>v0.1.38 · each file has its <code>.sha256</code> in the <a href="https://github.com/s-brue/brash/releases/latest">release</a></span><button class="copy" type="button" data-target="p-pkg">Copy</button></div>
-<pre id="p-pkg">sudo apt install ./brash_0.1.38_amd64.deb             <span class="c-com"># Debian, Ubuntu…</span>
-sudo pacman -U brash-0.1.38-1-x86_64.pkg.tar.zst      <span class="c-com"># Arch…</span></pre>
+    <div class="tab-panel code dl-panel" id="t-pkg" hidden>
+      <div class="code-head"><span>Release <span class="c-str">v0.1.38</span><span class="wide"> · x86-64 and ARM64</span></span><a class="dl-all" href="https://github.com/s-brue/brash/releases/latest">All files<span class="wide"> and checksums</span> <span class="nf" aria-hidden="true">&#xF08E;</span></a></div>
+      <ul class="dl-list">
+        <li class="dl-row">
+          <span class="dl-ico nf" aria-hidden="true">&#xF306;</span>
+          <span class="dl-name">Debian, Ubuntu<small>package · .deb</small></span>
+          <span class="dl-links"><a class="dl" href="https://github.com/s-brue/brash/releases/download/v0.1.38/brash_0.1.38_amd64.deb"><span class="nf" aria-hidden="true">&#xF019;</span>x86-64</a><a class="dl" href="https://github.com/s-brue/brash/releases/download/v0.1.38/brash_0.1.38_arm64.deb"><span class="nf" aria-hidden="true">&#xF019;</span>ARM64</a></span>
+        </li>
+        <li class="dl-row">
+          <span class="dl-ico nf" aria-hidden="true">&#xF303;</span>
+          <span class="dl-name">Arch Linux<small>package · .pkg.tar.zst</small></span>
+          <span class="dl-links"><a class="dl" href="https://github.com/s-brue/brash/releases/download/v0.1.38/brash-0.1.38-1-x86_64.pkg.tar.zst"><span class="nf" aria-hidden="true">&#xF019;</span>x86-64</a><a class="dl" href="https://github.com/s-brue/brash/releases/download/v0.1.38/brash-0.1.38-1-aarch64.pkg.tar.zst"><span class="nf" aria-hidden="true">&#xF019;</span>ARM64</a></span>
+        </li>
+        <li class="dl-row">
+          <span class="dl-ico nf" aria-hidden="true">&#xF17C;</span>
+          <span class="dl-name">Any Linux<small>static binary · .tar.gz</small></span>
+          <span class="dl-links"><a class="dl" href="https://github.com/s-brue/brash/releases/download/v0.1.38/brash-x86_64-unknown-linux-musl.tar.gz"><span class="nf" aria-hidden="true">&#xF019;</span>x86-64</a><a class="dl" href="https://github.com/s-brue/brash/releases/download/v0.1.38/brash-aarch64-unknown-linux-musl.tar.gz"><span class="nf" aria-hidden="true">&#xF019;</span>ARM64</a></span>
+        </li>
+        <li class="dl-row">
+          <span class="dl-ico nf" aria-hidden="true">&#xF179;</span>
+          <span class="dl-name">macOS<small>binary · .tar.gz</small></span>
+          <span class="dl-links"><a class="dl" href="https://github.com/s-brue/brash/releases/download/v0.1.38/brash-aarch64-apple-darwin.tar.gz"><span class="nf" aria-hidden="true">&#xF019;</span>Apple silicon</a><a class="dl" href="https://github.com/s-brue/brash/releases/download/v0.1.38/brash-x86_64-apple-darwin.tar.gz"><span class="nf" aria-hidden="true">&#xF019;</span>Intel</a></span>
+        </li>
+      </ul>
+      <div class="dl-cmd">
+        <button class="copy" type="button" data-target="p-pkg">Copy</button>
+<pre id="p-pkg">sudo apt install ./brash_0.1.38_amd64.deb                <span class="c-com"># Debian, Ubuntu…</span>
+sudo pacman -U brash-0.1.38-1-x86_64.pkg.tar.zst         <span class="c-com"># Arch…</span>
+tar xzf brash-*.tar.gz brash &amp;&amp; mv brash ~/.local/bin/   <span class="c-com"># a binary</span></pre>
       </div>
     </div>
     <div class="code tab-panel" id="t-cargo" hidden>
