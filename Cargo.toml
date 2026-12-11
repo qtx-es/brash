@@ -7,6 +7,7 @@ edition = "2021"
 rust-version = "1.88"
 description = "A shell wrapper with an inline command bar, themes and configurable prompts"
 repository = "https://github.com/s-brue/brash"
+homepage = "https://brash.qtx.es"
 readme = "README.md"
 license = "MIT"
 keywords = ["shell", "terminal", "prompt", "cli", "tui"]

@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>brash · a shell with a command bar</title>
+<meta name="description" content="brash wraps the shell you already use and gives it a command bar anchored to the bottom of the terminal: themes, git state, history with results, command blocks, tables, completion that knows your tools. One static binary.">
+<meta name="theme-color" content="#0b0e14">
+<meta property="og:title" content="brash · a shell with a command bar">
+<meta property="og:description" content="Your shell, your aliases, your tools. A bar at the bottom of the terminal that knows what you are doing.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://brash.qtx.es/">
+<meta property="og:image" content="https://brash.qtx.es/og.png">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/jetbrains-mono.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+<script src="main.js" defer></script>
+</head>
+<body>
+
+<header class="nav">
+  <div class="wrap nav-in">
+    <a class="brand" href="#top" aria-label="brash, home"><img src="logo.svg" alt="brash" width="88" height="24"></a>
+    <nav aria-label="Sections">
+      <a href="#features">Features</a>
+      <a href="#bars">Bars</a>
+      <a href="#themes">Themes</a>
+      <a href="#install">Install</a>
+      <a href="https://github.com/s-brue/brash/blob/main/GUIDE.md">Guide</a>
+    </nav>
+    <a class="gh" href="https://github.com/s-brue/brash" aria-label="brash on GitHub"><span class="nf" aria-hidden="true">&#xF09B;</span><span class="gh-text">GitHub</span></a>
+  </div>
+</header>
+
+<main id="top">
+
+<section class="hero">
+  <div class="glow" aria-hidden="true"></div>
+  <div class="wrap hero-in">
+    <div class="hero-copy">
+      <a class="pill" href="https://github.com/s-brue/brash/blob/main/CHANGELOG.md"><span class="dot" aria-hidden="true"></span><span class="version">v0.1.38</span> · what's new</a>
+      <img class="hero-logo" src="logo.svg" alt="brash" width="352" height="96">
+      <h1>Your shell, with a <span class="accent">command bar</span>.</h1>
+      <p class="lead">brash wraps the shell you already use (bash, zsh, fish…) and gives it a bar anchored to
+        the bottom of the terminal. Output flows above it; the bar knows your directory, your git state,
+        how the last command went, and what you are likely to type next.</p>
+      <div class="install-line" data-copy="curl -fsSL https://brash.qtx.es/install.sh | sh">
+        <span class="prompt" aria-hidden="true">$</span>
+        <code>curl -fsSL https://brash.qtx.es/install.sh | sh</code>
+        <button class="copy" type="button" aria-label="Copy the install command">Copy</button>
+      </div>
+      <p class="fine">Linux, WSL and macOS · x86-64 and ARM64 · one static binary · no root · MIT</p>
+      <div class="cta">
+        <a class="btn primary" href="#install">Get brash</a>
+        <a class="btn" href="https://github.com/s-brue/brash"><span class="nf" aria-hidden="true">&#xF09B;</span> Source on GitHub</a>
+      </div>
+    </div>
+    <figure class="term hero-term">
+      <div class="term-bar" aria-hidden="true"><i></i><i></i><i></i><span>brash</span></div>
+      <img src="img/demo.gif" width="838" height="508" alt="brash in use: the bar stays at the bottom while the output scrolls, a click copies the git branch, sudo is painted red, a typo is put right, a command of several lines, command blocks, the output as a table and several themes">
+    </figure>
+  </div>
+</section>
+
+<section class="strip" aria-label="In short">
+  <div class="wrap strip-in">
+    <div><b>43</b><span>themes built in</span></div>
+    <div><b>50+</b><span>prompt tokens</span></div>
+    <div><b>8</b><span>shells detected</span></div>
+    <div><b>1</b><span>static binary</span></div>
+    <div><b>0</b><span>dependencies</span></div>
+  </div>
+</section>
+
+<section id="features" class="section">
+  <div class="wrap">
+    <p class="kicker">Features</p>
+    <h2>Everything a terminal should have told you.</h2>
+    <p class="sub">It is still your shell: your aliases, functions, <code>source</code>, jobs and full-screen programs
+      keep working. brash adds what is around them.</p>
+    <div class="grid">
+      <article class="card"><span class="ico nf" aria-hidden="true">&#xF013;</span><h3>A bar you can shape</h3>
+        <p>Lines above and below where you type, plus optional rows: user, host, directory, git branch and state, CPU, memory, load, the time, or the output of your own commands.</p></article>
+      <article class="card"><span class="ico nf" aria-hidden="true">&#xE0A0;</span><h3>Git at a glance</h3>
+        <p>Branch, ahead/behind, staged, changed and untracked counts, stashes, the nearest tag, a rebase in progress. A click copies the branch.</p></article>
+      <article class="card"><span class="ico nf" aria-hidden="true">&#xF1DA;</span><h3>Nothing gets lost</h3>
+        <p>A history panel (<kbd>Ctrl</kbd>+<kbd>R</kbd>) with the result and directory of each command, history by project, and a search of everything that was printed.</p></article>
+      <article class="card"><span class="ico nf" aria-hidden="true">&#xF0C5;</span><h3>Command blocks</h3>
+        <p><kbd>Ctrl</kbd>+<kbd>↑</kbd> walks through what ran: copy it, fold it, pin it above the bar, compare two outputs side by side.</p></article>
+      <article class="card"><span class="ico nf" aria-hidden="true">&#xF489;</span><h3>Completion that knows your tools</h3>
+        <p><kbd>Tab</kbd> offers branches, changed files, containers, pods, units, <code>make</code> targets, <code>npm</code> scripts, ssh hosts and pull requests, with their details.</p></article>
+      <article class="card"><span class="ico nf" aria-hidden="true">&#xF0CE;</span><h3>Outputs you can work with</h3>
+        <p>Turn an output into a sortable table, a chart or a JSON tree. <code>| grep x</code> without running it again; <kbd>Alt</kbd>+<kbd>O</kbd> takes a word of it.</p></article>
+      <article class="card"><span class="ico nf" aria-hidden="true">&#xF1FC;</span><h3>Colors as you type</h3>
+        <p>Commands, paths and options are painted while you write; <code>sudo</code> turns red; a typo is put right after it fails; a dangerous paste asks twice.</p></article>
+      <article class="card"><span class="ico nf" aria-hidden="true">&#xF059;</span><h3>Questions on the bar</h3>
+        <p>When a command asks <code>[Y/n]</code> or a password, the question moves to the bar, highlighted, with what can be answered.</p></article>
+      <article class="card"><span class="ico nf" aria-hidden="true">&#xF120;</span><h3>Real programs just work</h3>
+        <p><code>vim</code>, <code>less</code>, <code>htop</code>, <code>ssh</code>, REPLs: they get the whole terminal. A persistent shell keeps variables, functions and jobs.</p></article>
+    </div>
+  </div>
+</section>
+
+<section class="section show">
+  <div class="wrap">
+    <div class="row">
+      <div class="row-copy">
+        <p class="kicker">Typing</p>
+        <h2>It reads the line with you.</h2>
+        <p>Colors as you type, what you meant after a failure, a <kbd>Tab</kbd> that completes names,
+          options and subcommands, and a palette (<kbd>Alt</kbd>+<kbd>P</kbd>) of everything brash can do.
+          <kbd>Alt</kbd>+<kbd>H</kbd> explains the options already on the line.</p>
+      </div>
+      <figure class="term"><div class="term-bar" aria-hidden="true"><i></i><i></i><i></i></div>
+        <img loading="lazy" src="img/typing.gif" width="838" height="508" alt="Colors as you type, what you meant after a failure, Tab and the palette"></figure>
+    </div>
+    <div class="row flip">
+      <div class="row-copy">
+        <p class="kicker">Blocks</p>
+        <h2>Every command is a block.</h2>
+        <p>Choose a block, fold it, copy it, search inside it. The history panel shows how each command
+          ended and where it ran, so you can find last week's one by what it did.</p>
+      </div>
+      <figure class="term"><div class="term-bar" aria-hidden="true"><i></i><i></i><i></i></div>
+        <img loading="lazy" src="img/blocks.gif" width="838" height="508" alt="Choosing a block, folding and copying it, searching the output and the history panel"></figure>
+    </div>
+    <div class="row">
+      <div class="row-copy">
+        <p class="kicker">Output</p>
+        <h2>Go on from what was printed.</h2>
+        <p>Take a word of the output with <kbd>Alt</kbd>+<kbd>O</kbd>, turn a listing into a table and sort
+          or filter it, walk through the errors with <kbd>Alt</kbd>+<kbd>E</kbd>, and save the session as a script,
+          Markdown or a recording, with passwords and tokens hidden.</p>
+      </div>
+      <figure class="term"><div class="term-bar" aria-hidden="true"><i></i><i></i><i></i></div>
+        <img loading="lazy" src="img/output.gif" width="838" height="508" alt="Alt+O takes a word of the output; the output as a table, sorted and filtered"></figure>
+    </div>
+    <div class="row flip">
+      <div class="row-copy">
+        <p class="kicker">Tools</p>
+        <h2>Small helpers, one word away.</h2>
+        <p><code>brash-diff</code> compares two runs of a command, <code>brash-watch</code> repeats one and says what changed,
+          recipes keep commands with holes to fill, and <code>z</code> jumps to the directory you meant.</p>
+      </div>
+      <figure class="term"><div class="term-bar" aria-hidden="true"><i></i><i></i><i></i></div>
+        <img loading="lazy" src="img/actions.gif" width="838" height="508" alt="brash-diff, brash-watch, recipes and z"></figure>
+    </div>
+  </div>
+</section>
+
+<section id="bars" class="section alt">
+  <div class="wrap">
+    <p class="kicker">Several bars, one key</p>
+    <h2>A bar for each thing you do.</h2>
+    <p class="sub"><kbd>Shift</kbd>+<kbd>Tab</kbd> changes the bar while you work, keeping what you have typed: through the four modes
+      (<code>full</code>, <code>simple</code>, <code>minimal</code>, <code>empty</code>), or through bars of your own.</p>
+    <div class="split">
+      <figure class="term"><div class="term-bar" aria-hidden="true"><i></i><i></i><i></i></div>
+        <img loading="lazy" src="img/bars.gif" width="838" height="428" alt="Shift+Tab goes through the four modes, and then through three bars of your own: work, system and focus"></figure>
+      <div class="code">
+        <div class="code-head"><span>~/.config/brash/brash.conf</span><button class="copy" type="button" data-target="conf">Copy</button></div>
+<pre id="conf"><span class="c-sec">[style]</span>
+<span class="c-key">theme</span>       = <span class="c-str">"tokyo-night"</span>
+<span class="c-key">mode</span>        = <span class="c-str">"work"</span>      <span class="c-com"># the first bar</span>
+<span class="c-com"># what Shift+Tab goes through</span>
+<span class="c-key">cycle</span>       = <span class="c-str">"work, system, focus"</span>
+<span class="c-key">bar_command</span> = <span class="c-str">"❯ "</span>
+
+<span class="c-sec">[bar.work]</span>
+<span class="c-key">bar_above_left</span>  = <span class="c-str">"&#xF1D3; \N  &#xF07C; \w"</span>
+<span class="c-key">bar_above_right</span> = <span class="c-str">"&#xE0A0; \g \b \S \C \U"</span>
+<span class="c-key">bar_under_left</span>  = <span class="c-str">"&#xF02B; \L"</span>
+<span class="c-key">bar_under_right</span> = <span class="c-str">"&#xF253; \R  &#xF017; \A"</span>
+
+<span class="c-sec">[bar.system]</span>
+<span class="c-key">mode</span>            = <span class="c-str">"simple"</span>
+<span class="c-key">bar_above_left</span>  = <span class="c-str">"&#xF233; \h  &#xF007; \u"</span>
+<span class="c-key">bar_above_right</span> = <span class="c-str">"&#xF0E4; \P  &#xF2DB; \F  &#xF21E; \k"</span>
+
+<span class="c-sec">[bar.focus]</span>
+<span class="c-key">mode</span>              = <span class="c-str">"empty"</span>
+<span class="c-key">bar_command</span>       = <span class="c-str">"&#xF07C; \W ❯ "</span>
+<span class="c-key">bar_command_right</span> = <span class="c-str">"&#xE0A0; \g"</span></pre>
+        <p class="code-note">The icons are plain characters of a <a href="https://www.nerdfonts.com">Nerd Font</a>: this page loads one, and so should your terminal.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="themes" class="section">
+  <div class="wrap">
+    <p class="kicker">Themes</p>
+    <h2>43 themes, and yours.</h2>
+    <p class="sub">Prompts carry no color codes: every token takes its color from the theme, so changing it changes everything at once.
+      <code>brash-themes</code> shows each one on your own bar as you move through them, and any base16 scheme becomes a theme in one command.</p>
+    <div class="themes" role="tablist" aria-label="Theme preview">
+      <button type="button" role="tab" aria-selected="true" data-theme="img/theme-dracula.svg">dracula</button>
+      <button type="button" role="tab" aria-selected="false" data-theme="img/theme-nord.svg">nord</button>
+      <button type="button" role="tab" aria-selected="false" data-theme="img/theme-solarized-light.svg">solarized-light</button>
+    </div>
+    <figure class="term theme-shot"><div class="term-bar" aria-hidden="true"><i></i><i></i><i></i></div>
+      <img id="theme-img" loading="lazy" src="img/theme-dracula.svg" width="928" height="345" alt="brash with the dracula theme"></figure>
+    <p class="theme-list">dracula · nord · tokyo-night · catppuccin (4) · gruvbox · solarized · rose-pine · kanagawa · everforest · ayu · one · github · monokai · night-owl · synthwave-84 · matrix · amber-crt · tron · outrun · vaporwave · …</p>
+  </div>
+</section>
+
+<section class="section alt">
+  <div class="wrap two">
+    <div>
+      <p class="kicker">Configure</p>
+      <h2>One file, every option commented.</h2>
+      <p class="sub left">Everything lives in <code>~/.config/brash/brash.conf</code>, with examples: uncomment what you want.
+        Or run <code>brash-config</code> and change it with a preview. If something is wrong, brash starts anyway and tells you the line.</p>
+      <ul class="ticks">
+        <li>Prompts with bash syntax (<code>\u</code>, <code>\h</code>, <code>\w</code>) plus dozens more tokens</li>
+        <li>Your own segments: the output of any command, cached, in the bar</li>
+        <li>Keys you can change in <code>[keys]</code>, aliases per host</li>
+        <li>Idle effects, fades and a lock, all off unless you want them</li>
+      </ul>
+    </div>
+    <figure class="term"><div class="term-bar" aria-hidden="true"><i></i><i></i><i></i></div>
+      <img loading="lazy" src="img/config-error.svg" width="928" height="345" alt="A mistake in brash.conf: brash starts anyway and says the line"></figure>
+  </div>
+</section>
+
+<section id="install" class="section">
+  <div class="wrap">
+    <p class="kicker">Install</p>
+    <h2>Up and running in a minute.</h2>
+    <p class="sub">The installer downloads the latest release, verifies it, puts it in <code>~/.local/bin</code> and creates a commented
+      <code>brash.conf</code>. It finds your shells and, if you say yes, makes brash start with the terminal.</p>
+    <div class="tabs" role="tablist" aria-label="Ways to install">
+      <button type="button" role="tab" aria-selected="true" data-tab="t-script">Script</button>
+      <button type="button" role="tab" aria-selected="false" data-tab="t-pkg">.deb / pacman</button>
+      <button type="button" role="tab" aria-selected="false" data-tab="t-cargo">Cargo</button>
+      <button type="button" role="tab" aria-selected="false" data-tab="t-src">Source</button>
+    </div>
+    <div class="code tab-panel" id="t-script">
+      <div class="code-head"><span>Linux, WSL, macOS</span><button class="copy" type="button" data-target="p-script">Copy</button></div>
+<pre id="p-script">curl -fsSL https://raw.githubusercontent.com/s-brue/brash/main/install.sh | sh
+brash          <span class="c-com"># and then, inside it: brash-tour</span></pre>
+    </div>
+    <div class="code tab-panel" id="t-pkg" hidden>
+      <div class="code-head"><span>From the <a href="https://github.com/s-brue/brash/releases/latest">latest release</a></span><button class="copy" type="button" data-target="p-pkg">Copy</button></div>
+<pre id="p-pkg">sudo apt install ./brash_*.deb        <span class="c-com"># Debian, Ubuntu…</span>
+sudo pacman -U brash-*.pkg.tar.zst    <span class="c-com"># Arch…</span></pre>
+    </div>
+    <div class="code tab-panel" id="t-cargo" hidden>
+      <div class="code-head"><span>Rust 1.88 or newer · the crate is brash-cli</span><button class="copy" type="button" data-target="p-cargo">Copy</button></div>
+<pre id="p-cargo">cargo install brash-cli
+brash --autostart     <span class="c-com"># optional: start with the terminal</span></pre>
+    </div>
+    <div class="code tab-panel" id="t-src" hidden>
+      <div class="code-head"><span>From the repository</span><button class="copy" type="button" data-target="p-src">Copy</button></div>
+<pre id="p-src">git clone https://github.com/s-brue/brash
+cd brash &amp;&amp; cargo build --release     <span class="c-com"># target/release/brash</span></pre>
+    </div>
+    <p class="fine center">Leaving is as easy: <code>uninstall.sh</code> removes the binary and the lines added to your shells; your settings stay unless you add <code>--purge</code>.</p>
+  </div>
+</section>
+
+<section class="section final">
+  <div class="wrap center">
+    <h2>Try it on your own prompt.</h2>
+    <p class="sub">Inside brash, <code>brash-tour</code> shows each thing it does with a little demonstration.</p>
+    <figure class="term tour"><div class="term-bar" aria-hidden="true"><i></i><i></i><i></i></div>
+      <img loading="lazy" src="img/tour.gif" width="838" height="508" alt="brash-tour: a page for each thing brash does, with a little demonstration"></figure>
+    <div class="cta center">
+      <a class="btn primary" href="#install">Install brash</a>
+      <a class="btn" href="https://github.com/s-brue/brash/blob/main/GUIDE.md">Read the guide</a>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<footer class="foot">
+  <div class="wrap foot-in">
+    <img src="logo.svg" alt="brash" width="66" height="18">
+    <p>MIT licensed · <a href="https://github.com/s-brue/brash">GitHub</a> · <a href="https://crates.io/crates/brash-cli">crates.io</a> ·
+      <a href="https://github.com/s-brue/brash/blob/main/CHANGELOG.md">Changelog</a> · <a href="https://github.com/s-brue/brash/issues">Issues</a></p>
+    <p class="fine">brash has been developed with the help of AI. Icons from <a href="https://www.nerdfonts.com">Nerd Fonts</a>, text in <a href="https://www.jetbrains.com/lp/mono/">JetBrains Mono</a> (both under the SIL Open Font License).</p>
+  </div>
+</footer>
+
+</body>
+</html>

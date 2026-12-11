@@ -39,7 +39,7 @@ also explained how to leave the wheel to the terminal).
 * The bar has a line above and below the place you type, and optional rows above and under
   it, where you can show the user, host, directory, git state, system load, the time, your
   own commands... through **prompt tokens**.
-* Everything is colored by a **theme** (34 built in, plus your own `.theme` files). Prompts
+* Everything is colored by a **theme** (43 built in, plus your own `.theme` files). Prompts
   never carry colors: each token has its own color in the theme.
 * It does not replace your shell. Commands run through the shell you choose (by default
   `$SHELL`: bash, zsh, fish...), so your aliases, tools and scripts keep working.
@@ -1757,7 +1757,7 @@ each with its line:
 ## 9. Themes and colors
 
 A **theme** gives a color to every part of brash: the lines of the bar, the diamond, `✓` and
-`✗`, the git states, and **each token** of the prompts. There are 34 built in:
+`✗`, the git states, and **each token** of the prompts. There are 43 built in:
 
 `default` · `terminal` · `monokai` · `monokai-pro` · `dracula` · `nord` · `solarized-dark` ·
 `solarized-light` · `gruvbox-dark` · `gruvbox-light` · `tokyo-night` · `one-dark` · `one-light` ·

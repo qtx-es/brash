@@ -7,6 +7,8 @@ Type in a bar anchored to the bottom of the terminal; command output flows from 
 the screen downwards and then into the real scrollback. It wraps the shell you already use,
 so your aliases and tools keep working.
 
+**Website: [brash.qtx.es](https://brash.qtx.es)**
+
 ![brash in use: the bar stays at the bottom while the output scrolls, a click copies the git branch, sudo is painted red, a typo is put right, a command of several lines, command blocks, the output as a table, Alt+O, the tour and several themes](docs/img/demo.gif)
 
 * **A bar you can shape**: a line above and below the place you type, plus optional rows
@@ -16,7 +18,7 @@ so your aliases and tools keep working.
   you type on.
 * **Several bars, one key**: `Shift+Tab` changes the bar while you work, through the modes or
   [bars of your own](#several-bars-one-key).
-* **Themes**: 34 built in (Dracula, Nord, Solarized, Gruvbox, Tokyo Night, Catppuccin...) and
+* **Themes**: 43 built in (Dracula, Nord, Solarized, Gruvbox, Tokyo Night, Catppuccin...) and
   your own `.theme` files. Prompts carry no color codes; every token has its color in the theme.
 * **Prompts with bash syntax** (`\u`, `\h`, `\w`...) plus dozens more tokens: git branch and
   state, ahead/behind, staged/changed/untracked counts, last command time and status, uptime,
