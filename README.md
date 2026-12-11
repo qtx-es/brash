@@ -1,135 +1,71 @@
-<h1 align="center"><a href="https://brash.qtx.es"><img src="www/logo.svg" alt="brash" width="352"></a></h1>
+<p align="center"><a href="https://brash.qtx.es"><img src="docs/img/readme-head.svg" alt="brash · visit brash.qtx.es" width="560"></a></p>
 
-> **Note:** brash has been developed with the help of AI.
+<h3 align="center">Your shell, with a command bar.</h3>
 
-**A shell wrapper with an inline command bar**, in the style of the Claude Code CLI.
-Type in a bar anchored to the bottom of the terminal; command output flows from the top of
-the screen downwards and then into the real scrollback. It wraps the shell you already use,
-so your aliases and tools keep working.
-
-**Website: [brash.qtx.es](https://brash.qtx.es)**
-
-![brash in use: the bar stays at the bottom while the output scrolls, a click copies the git branch, sudo is painted red, a typo is put right, a command of several lines, command blocks, the output as a table, Alt+O, the tour and several themes](docs/img/demo.gif)
-
-* **A bar you can shape**: a line above and below the place you type, plus optional rows
-  above and under it, showing the user, host, directory, git state, CPU and memory, the time,
-  or the output of your own commands.
-* **Four modes**: `full`, `simple`, `minimal` and `empty`, from everything to just the line
-  you type on.
-* **Several bars, one key**: `Shift+Tab` changes the bar while you work, through the modes or
-  [bars of your own](#several-bars-one-key).
-* **Themes**: 43 built in (Dracula, Nord, Solarized, Gruvbox, Tokyo Night, Catppuccin...) and
-  your own `.theme` files. Prompts carry no color codes; every token has its color in the theme.
-* **Prompts with bash syntax** (`\u`, `\h`, `\w`...) plus dozens more tokens: git branch and
-  state, ahead/behind, staged/changed/untracked counts, last command time and status, uptime,
-  battery, memory, CPU, public/private IP, Python environment, ssh...
-* **Readline editing**, and a `Tab` that completes names, options and subcommands.
-* **Nothing gets lost**: a history panel (`Ctrl+R`) with the result and directory of each command,
-  command blocks (`Ctrl+↑`) to copy or fold what ran, a search of the output (`Alt+/`), `Alt+O` to
-  take a word of it, and `Ctrl`+click to open a file or an address.
-* **Colors as you type**, a palette of what it can do (`Alt+P`), recipes with holes, `z` to jump
-  between directories, and the output of each command to compare, share or watch.
-* **Commands of several lines**, your editor one key away, outputs as sortable tables, charts and
-  JSON trees.
-* **Go on from what was printed**: `| grep x` without running it again, `Alt+E` through the errors,
-  a block pinned above the bar, and the session saved as a script, Markdown or a recording, with
-  passwords and tokens hidden.
-* **Less to remember**: `Alt+H` explains the options on the line, `Tab` offers branches, processes
-  and containers with their details, `Alt+Q` queues the next command, `Ctrl`+click decodes
-  timestamps and JWTs, and two outputs can be read side by side.
-* **At hand**: `Alt+←`/`Alt+→` go back and forward through your directories, `Alt+V` puts an
-  environment variable on the line, `Tab` after `ssh` offers your hosts, `brash-every` repeats a
-  command saying what changed, a long command tells you when it ends, repeated commands are offered
-  an alias, and a dangerous paste asks for a second `Enter`. The keys can be changed in `[keys]`.
-* **`Tab` lists what a program knows**: branches, changed files, stashes, pods, units, compose services,
-  `npm` scripts, `make` targets, tmux sessions, pull requests... and `Alt+J` shows the background jobs.
-* **Questions on the bar**: when a command asks `[Y/n]`, a password or anything else, the question
-  moves to the bar, highlighted, with what can be answered (`⏎ = Y`).
-* **A persistent shell** by default (bash or zsh; `persistent_shell = 0` turns it off): variables, functions (oh-my-zsh), `source` and jobs
-  (`Ctrl+Z`, `fg`, `bg`) stay.
-* **Click to copy**: a click on the git branch, tag or remote, the directory, the IP addresses
-  (and the segments you choose) copies it. `pushd` / `popd` (`+` / `-`) keep a stack of
-  directories, and an alias such as `alias cdb='cd ~/repos'` changes brash's directory too.
-* **A bar that stays still** (`fixed_bar`, on by default): the mouse wheel scrolls only the
-  output, and the bar with its rows above and under it does not move. Text dragged with the mouse is
-  selected and copied by brash itself in the terminals that take it (kitty, WezTerm, Alacritty,
-  foot, Ghostty, Windows Terminal), even over `ssh`.
-* **Real programs just work**: `vim`, `less`, `htop`, `ssh`, REPLs and full-screen apps get
-  the terminal.
-* **Where a shell is expected**: `brash -c 'cmd'`, scripts, commands on stdin and `-l` login
-  shells are handed to the shell it wraps, so `ssh host cmd` works with brash as your login shell.
-* **One static binary**, no dependencies, one commented configuration file.
-
-![Modes](docs/img/mode-simple.svg)
-
-## Install
-
-Linux, WSL and macOS (x86-64 and ARM64):
+<p align="center">brash wraps the shell you already use (bash, zsh, fish…) and gives it a bar anchored to the bottom of
+the terminal. Output flows above it; the bar knows your directory, your git state, how the last command went,
+and what you are likely to type next. Your aliases and tools keep working.</p>
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/s-brue/brash/main/install.sh | sh
 ```
 
-This downloads the latest release (a single static binary), verifies it, installs it in
-`~/.local/bin` and creates `~/.config/brash/brash.conf` with every option commented out.
-It needs no root. It also finds your shells (bash, zsh, fish, tcsh/csh, nushell, xonsh, elvish, PowerShell) and, if you say yes, adds a few
-lines to their startup files so brash starts with the terminal and leaving brash ends the
-session; it asks first, and `uninstall.sh` removes those lines.
+<p align="center"><sub>Linux, WSL and macOS · x86-64 and ARM64 · one static binary · no root · MIT</sub><br>
+<a href="#install">Install</a> · <a href="GUIDE.md">Guide</a> · <a href="https://brash.qtx.es/changelog.html">Changelog</a> · <a href="https://github.com/s-brue/brash/releases/latest">Releases</a></p>
 
-Then run:
+![brash in use: the bar stays at the bottom while the output scrolls, a click copies the git branch, sudo is painted red, a typo is put right, a command of several lines, command blocks, the output as a table, Alt+O, the tour and several themes](docs/img/demo.gif)
 
-```sh
-brash
-```
+## Features
 
-and, inside it, `brash-tour` to see what it can do. The [guide](GUIDE.md#3-using-brash) shows each
-thing in motion.
+It is still your shell: your aliases, functions, `source`, jobs and full-screen programs keep working.
+brash adds what is around them.
 
-### Packages and crates.io
+<table>
+<tr>
+<td width="33%" valign="top"><b>A bar you can shape</b><br><sub>Lines above and below where you type, plus optional rows: user, host, directory, git, CPU, memory, load, the time, or the output of your own commands.</sub></td>
+<td width="33%" valign="top"><b>Git at a glance</b><br><sub>Branch, ahead/behind, staged, changed and untracked counts, stashes, the nearest tag, a rebase in progress. A click copies the branch.</sub></td>
+<td width="33%" valign="top"><b>Nothing gets lost</b><br><sub>A history panel (<kbd>Ctrl</kbd>+<kbd>R</kbd>) with the result and directory of each command, history by project, and a search of everything printed.</sub></td>
+</tr>
+<tr>
+<td valign="top"><b>Command blocks</b><br><sub><kbd>Ctrl</kbd>+<kbd>↑</kbd> walks through what ran: copy it, fold it, pin it above the bar, compare two outputs side by side.</sub></td>
+<td valign="top"><b>Completion that knows your tools</b><br><sub><kbd>Tab</kbd> offers branches, changed files, containers, pods, units, <code>make</code> targets, <code>npm</code> scripts, ssh hosts and pull requests.</sub></td>
+<td valign="top"><b>Outputs you can work with</b><br><sub>A sortable table, a chart or a JSON tree. <code>| grep x</code> without running it again; <kbd>Alt</kbd>+<kbd>O</kbd> takes a word of it.</sub></td>
+</tr>
+<tr>
+<td valign="top"><b>Colors as you type</b><br><sub>Commands, paths and options are painted while you write; <code>sudo</code> turns red; a typo is put right after it fails; a dangerous paste asks twice.</sub></td>
+<td valign="top"><b>Questions on the bar</b><br><sub>When a command asks <code>[Y/n]</code> or a password, the question moves to the bar, highlighted, with what can be answered.</sub></td>
+<td valign="top"><b>Real programs just work</b><br><sub><code>vim</code>, <code>less</code>, <code>htop</code>, <code>ssh</code>, REPLs get the whole terminal. A persistent shell keeps variables, functions and jobs.</sub></td>
+</tr>
+</table>
 
-From the [latest release](https://github.com/s-brue/brash/releases/latest), for x86-64 and ARM64:
+<details>
+<summary><b>And the rest</b></summary>
 
-```sh
-sudo apt install ./brash_*.deb              # Debian, Ubuntu...
-sudo pacman -U brash-*.pkg.tar.zst          # Arch...
-```
+* **Four modes**: `full`, `simple`, `minimal` and `empty`, from everything to just the line you type on.
+* **Prompts with bash syntax** (`\u`, `\h`, `\w`...) plus dozens more tokens: last command time and status,
+  uptime, battery, public/private IP, Python environment, ssh...
+* **A palette** of what it can do (`Alt+P`), `Alt+H` to explain the options on the line, recipes with holes,
+  `z` to jump between directories, `Alt+Q` to queue the next command.
+* **Commands of several lines**, your editor one key away, `Alt+E` through the errors, and the session saved as
+  a script, Markdown or a recording, with passwords and tokens hidden.
+* **At hand**: `Alt+←`/`Alt+→` through your directories, `Alt+V` for an environment variable, `brash-every`
+  repeats a command saying what changed, a long command tells you when it ends, repeated commands are offered
+  an alias. The keys can be changed in `[keys]`.
+* **Click to copy** the git branch, tag or remote, the directory or the IP addresses; `Ctrl`+click opens a file
+  or an address, and decodes timestamps and JWTs.
+* **A bar that stays still** (`fixed_bar`): the wheel scrolls only the output, and text dragged with the mouse is
+  copied by brash itself in kitty, WezTerm, Alacritty, foot, Ghostty and Windows Terminal, even over `ssh`.
+* **Where a shell is expected**: `brash -c 'cmd'`, scripts, stdin and `-l` login shells go to the shell it wraps,
+  so `ssh host cmd` works with brash as your login shell.
 
-With Rust 1.88 or newer (the package is `brash-cli`, the command is `brash`):
-
-```sh
-cargo install brash-cli
-```
-
-Installed this way, brash does not update itself. To have it start with your terminal, as the
-installer offers, run `brash --autostart` (and `brash --no-autostart` to undo it).
-
-### Uninstall
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/s-brue/brash/main/uninstall.sh | sh
-```
-
-It removes the binary and the lines the installer added to your shells' startup files. Your settings and history are kept; add `-s -- --purge` after `sh` to delete them as well:
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/s-brue/brash/main/uninstall.sh | sh -s -- --purge
-```
-
-### From source
-
-```sh
-cargo build --release      # target/release/brash
-```
+</details>
 
 ## Several bars, one key
 
-Press `Shift+Tab` and the bar changes, keeping what you have typed. Out of the box it goes through
-the four modes; with a few lines you make **bars of your own**, one for each thing you do:
+<kbd>Shift</kbd>+<kbd>Tab</kbd> changes the bar while you work, keeping what you have typed: through the four
+modes, or through bars of your own, one for each thing you do.
 
 ![Shift+Tab goes through the four modes, and then through three bars of your own: work, system and focus](docs/img/bars.gif)
-
-This is the whole `brash.conf` of the second half of the animation (with a
-[Nerd Font](https://www.nerdfonts.com) in the terminal):
 
 ```ini
 [style]
@@ -155,50 +91,41 @@ bar_command       = " \W ❯ "
 bar_command_right = " \g"
 ```
 
-Each `[bar.NAME]` has a `mode` and only the prompts that differ; `cycle` says which ones
-`Shift+Tab` goes through. More in the [guide](GUIDE.md#bars-of-your-own-and-shifttab).
+<sub>The icons are plain characters of a <a href="https://www.nerdfonts.com">Nerd Font</a>: use one in your terminal. More in the <a href="GUIDE.md#bars-of-your-own-and-shifttab">guide</a>.</sub>
 
-## Configure
+## 43 themes, and yours
 
-Everything lives in one file, `~/.config/brash/brash.conf`, and every option in it is
-commented out, with examples: uncomment what you want.
+Prompts carry no color codes: every token takes its color from the theme. `brash-themes` shows each one on
+your own bar as you move through them, and any base16 scheme becomes a theme in one command.
 
-```ini
-[style]
-mode        = "full"            # full, simple, minimal, empty or one of your bars
-theme       = "dracula"
-bar_command = "❯ "
-bar_above_right = "[\g] \b \S \C \U"
-```
+<table>
+<tr>
+<td width="50%"><img src="docs/img/theme-dracula.svg" alt="brash with the dracula theme"></td>
+<td width="50%"><img src="docs/img/theme-nord.svg" alt="brash with the nord theme"></td>
+</tr>
+</table>
 
-![Themes: dracula and nord](docs/img/theme-dracula.svg)
-![](docs/img/theme-nord.svg)
+<sub>dracula · nord · tokyo-night · catppuccin · gruvbox · solarized · rose-pine · kanagawa · everforest · ayu · one · github · monokai · night-owl · synthwave-84 · matrix · tron · outrun · vaporwave · …</sub>
 
-Quick commands:
+## One file, every option commented
+
+Everything lives in `~/.config/brash/brash.conf`, with examples: uncomment what you want, or run
+`brash-config` and change it with a preview. If something is wrong, brash starts anyway and tells you the line.
+
+![A mistake in brash.conf: brash starts anyway and says the line](docs/img/config-error.svg)
 
 ```sh
-brash --list-themes              # the themes
-brash --preview-theme nord       # see one, in its colors
-brash --themes                   # choose one, seeing it on your bar
+brash --themes                   # choose a theme, seeing it on your bar
 brash --list-prompt-tokens       # every prompt token
 brash --dump-config              # the default brash.conf
 ```
 
-If something in your configuration is wrong, brash starts anyway and tells you, with the
-line number, under a logo that turns red and shakes:
+### Bars to copy
 
-![Config errors](docs/img/config-error.svg)
+Paste one into `brash.conf` (replacing the sections with the same name) and start brash again.
 
-The icons in the pictures are plain characters of [Nerd Fonts](https://www.nerdfonts.com):
-put them in any prompt and use a Nerd Font in your terminal. See [bars to copy](#bars-to-copy).
-
-## Bars to copy
-
-Copy a block into `~/.config/brash/brash.conf` (replacing the sections with the same name) and start brash again. You need a [Nerd Font](https://www.nerdfonts.com) in your terminal; without one, here and in your terminal, the icons show as empty boxes.
-
-### Developer
-
-Repository, git state, nearest tag and how long the last command took.
+<details>
+<summary><b>Developer</b>: repository, git state, nearest tag, how long the last command took</summary>
 
 ![Developer](docs/img/bar-developer.svg)
 
@@ -211,10 +138,10 @@ bar_above_right = " \g \b \S \C \U"
 bar_under_left  = " \L"
 bar_under_right = " \R   \A"
 ```
+</details>
 
-### System monitor
-
-CPU, memory, processors and uptime (CPU and memory need Linux).
+<details>
+<summary><b>System monitor</b>: CPU, memory, processors and uptime</summary>
 
 ![System monitor](docs/img/bar-system.svg)
 
@@ -227,10 +154,10 @@ bar_above_right = " \t"
 bar_under_left  = " \w"
 bar_under_right = " \P   \F   \Q   \k"
 ```
+</details>
 
-### Everything on the lines
-
-The information sits inside the bar's two lines: no extra rows.
+<details>
+<summary><b>Everything on the lines</b>: the information inside the bar's two lines</summary>
 
 ![Everything on the lines](docs/img/bar-lines.svg)
 
@@ -247,10 +174,10 @@ bar_above_right  = ""
 bar_under_left   = ""
 bar_under_right  = ""
 ```
+</details>
 
-### One line
-
-`empty` mode, with icons in the history and result lines too.
+<details>
+<summary><b>One line</b>: <code>empty</code> mode, with icons in the history and result lines</summary>
 
 ![One line](docs/img/bar-one-line.svg)
 
@@ -263,10 +190,10 @@ bar_command_right = " \A"
 command_history   = " \c"
 command_result    = "  \K   \R"
 ```
+</details>
 
-### Your own data
-
-[Custom segments](GUIDE.md#10-custom-segments) show the output of any command.
+<details>
+<summary><b>Your own data</b>: <a href="GUIDE.md#10-custom-segments">custom segments</a> with the output of any command</summary>
 
 ![Your own data](docs/img/bar-segments.svg)
 
@@ -283,14 +210,74 @@ bar_above_right = " \x{files} files   \x{todo} to do"
 bar_under_left  = " \!"
 bar_under_right = " \P   \F"
 ```
+</details>
+
+## Install
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/s-brue/brash/main/install.sh | sh
+brash          # and then, inside it: brash-tour
+```
+
+The installer downloads the latest release, verifies it, puts it in `~/.local/bin` and creates a commented
+`brash.conf`. It needs no root. It finds your shells (bash, zsh, fish, tcsh/csh, nushell, xonsh, elvish,
+PowerShell) and, if you say yes, makes brash start with the terminal. The [guide](GUIDE.md#3-using-brash) shows
+each thing in motion.
+
+<details>
+<summary><b>Packages and binaries</b></summary>
+
+From the [latest release](https://github.com/s-brue/brash/releases/latest), for x86-64 and ARM64 (each file
+has its `.sha256`):
+
+```sh
+sudo apt install ./brash_*.deb                         # Debian, Ubuntu...
+sudo pacman -U brash-*.pkg.tar.zst                     # Arch...
+tar xzf brash-*.tar.gz brash && mv brash ~/.local/bin/ # Linux (static) or macOS
+```
+
+Installed this way, brash does not update itself. `brash --autostart` makes it start with your terminal, as the
+installer offers (`brash --no-autostart` undoes it).
+</details>
+
+<details>
+<summary><b>Cargo</b></summary>
+
+With Rust 1.88 or newer (the crate is `brash-cli`, the command is `brash`):
+
+```sh
+cargo install brash-cli
+```
+</details>
+
+<details>
+<summary><b>From source</b></summary>
+
+```sh
+git clone https://github.com/s-brue/brash
+cd brash && cargo build --release      # target/release/brash
+```
+</details>
+
+<details>
+<summary><b>Uninstall</b></summary>
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/s-brue/brash/main/uninstall.sh | sh
+```
+
+It removes the binary and the lines the installer added to your shells. Your settings and history stay; add
+`-s -- --purge` after `sh` to delete them as well.
+</details>
 
 ## Documentation
 
-**[GUIDE.md](GUIDE.md)** documents everything: the bar and its modes, all the prompt
-tokens, the `command_history` / `command_result` lines, the logo and its animations, themes
-(including writing your own), custom segments, key bindings, command-line options and
-troubleshooting.
+**[GUIDE.md](GUIDE.md)** documents everything: the bar and its modes, all the prompt tokens, the history and
+result lines, the logo and its animations, themes (and writing your own), custom segments, key bindings,
+command-line options and troubleshooting. What changed in each version is in the
+[changelog](https://brash.qtx.es/changelog.html).
 
-## License
+---
 
-[MIT](LICENSE).
+<p align="center"><sub><a href="LICENSE">MIT</a> · <a href="https://brash.qtx.es">brash.qtx.es</a> · <a href="https://crates.io/crates/brash-cli">crates.io</a> · <a href="https://github.com/s-brue/brash/issues">Issues</a><br>
+brash has been developed with the help of AI.</sub></p>
