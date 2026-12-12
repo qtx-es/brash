@@ -70,8 +70,8 @@ jobs:
           out="brash-${{ matrix.target }}"
           mkdir dist
           cp "target/${{ matrix.target }}/release/brash" dist/brash
-          cp LICENSE dist/LICENSE
-          tar -czf "$out.tar.gz" -C dist brash LICENSE
+          cp LICENSE-MIT LICENSE-APACHE dist/
+          tar -czf "$out.tar.gz" -C dist brash LICENSE-MIT LICENSE-APACHE
           shasum -a 256 "$out.tar.gz" > "$out.tar.gz.sha256"
           ls -l "$out.tar.gz"
       - name: Smoke test the package

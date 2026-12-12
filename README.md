@@ -10,7 +10,7 @@ and what you are likely to type next. Your aliases and tools keep working.</p>
 curl -fsSL https://brash.qtx.es/install.sh | sh
 ```
 
-<p align="center"><sub>Linux, WSL and macOS · x86-64 and ARM64 · one static binary · no root · MIT</sub><br>
+<p align="center"><sub>Linux, WSL and macOS · x86-64 and ARM64 · one static binary · no root · MIT or Apache-2.0</sub><br>
 <a href="#install">Install</a> · <a href="GUIDE.md">Guide</a> · <a href="https://brash.qtx.es/changelog.html">Changelog</a> · <a href="https://github.com/qtx-es/brash/releases/latest">Releases</a></p>
 
 ![brash in use: the bar stays at the bottom while the output scrolls, a click copies the git branch, sudo is painted red, a typo is put right, a command of several lines, command blocks, the output as a table, Alt+O, the tour and several themes](docs/img/demo.gif)
@@ -300,7 +300,19 @@ result lines, the logo and its animations, themes (and writing your own), custom
 command-line options and troubleshooting. What changed in each version is in the
 [changelog](https://brash.qtx.es/changelog.html).
 
+## License
+
+brash is free software, licensed under either of
+
+* [Apache License, Version 2.0](LICENSE-APACHE)
+* [MIT license](LICENSE-MIT)
+
+at your option.
+
+Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in brash by you, as
+defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.
+
 ---
 
-<p align="center"><sub><a href="LICENSE">MIT</a> · <a href="https://brash.qtx.es">brash.qtx.es</a> · <a href="https://crates.io/crates/brash-cli">crates.io</a> · <a href="https://github.com/qtx-es/brash/issues">Issues</a><br>
+<p align="center"><sub><a href="#license">MIT or Apache-2.0</a> · <a href="https://brash.qtx.es">brash.qtx.es</a> · <a href="https://crates.io/crates/brash-cli">crates.io</a> · <a href="https://github.com/qtx-es/brash/issues">Issues</a><br>
 brash has been developed with the help of AI.</sub></p>

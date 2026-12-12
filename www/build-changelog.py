@@ -183,7 +183,7 @@ def page(versions, days):
 <footer class="foot">
   <div class="wrap foot-in">
     <img src="logo.svg" alt="brash" width="66" height="18">
-    <p>MIT licensed · <a href="{REPO}">GitHub</a> · <a href="https://crates.io/crates/brash-cli">crates.io</a> ·
+    <p>MIT or Apache-2.0 · <a href="{REPO}">GitHub</a> · <a href="https://crates.io/crates/brash-cli">crates.io</a> ·
       <a href="{REPO}/blob/main/CHANGELOG.md">CHANGELOG.md</a> · <a href="{REPO}/issues">Issues</a></p>
   </div>
 </footer>

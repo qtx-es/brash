@@ -26,16 +26,30 @@ T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT INT TERM
 umask 022
 
-# the files, the same in both but for where the license goes
-files() { # files DIR LICENSE-PATH
+# the files, the same in both but for where the licenses go
+files() { # files DIR
     install -Dm755 "$binary" "$1/usr/bin/brash"
     install -Dm644 "$root/brash.conf" "$1/usr/share/doc/brash/brash.conf"
-    install -Dm644 "$root/LICENSE" "$1/$2"
 }
 size() { du -sk "$1/usr" | cut -f1; }
 
 # .deb: an ar archive of the version, the control files and the files
-files "$T/deb" usr/share/doc/brash/copyright
+files "$T/deb"
+# (Debian keeps the license of a package in one file: both texts, after a line that says it is either of them)
+mkdir -p "$T/deb/usr/share/doc/brash"
+{
+    echo "brash is licensed under either of the two licenses below, at your option."
+    echo "Copyright (c) 2026 Sergio Pérez"
+    echo
+    echo "=== MIT (SPDX: MIT) ==="
+    echo
+    cat "$root/LICENSE-MIT"
+    echo
+    echo "=== Apache License 2.0 (SPDX: Apache-2.0) ==="
+    echo
+    cat "$root/LICENSE-APACHE"
+} > "$T/deb/usr/share/doc/brash/copyright"
+chmod 644 "$T/deb/usr/share/doc/brash/copyright"
 mkdir "$T/control"
 cat > "$T/control/control" <<END
 Package: brash
@@ -56,7 +70,9 @@ rm -f "$out/$deb"
 (cd "$T" && ar rc "$out/$deb" debian-binary control.tar.gz data.tar.gz)
 
 # pacman: a zstd tar of .PKGINFO, .MTREE and the files
-files "$T/pac" usr/share/licenses/brash/LICENSE
+files "$T/pac"
+install -Dm644 "$root/LICENSE-MIT" "$T/pac/usr/share/licenses/brash/LICENSE-MIT"
+install -Dm644 "$root/LICENSE-APACHE" "$T/pac/usr/share/licenses/brash/LICENSE-APACHE"
 cat > "$T/pac/.PKGINFO" <<END
 pkgname = brash
 pkgbase = brash
@@ -68,6 +84,7 @@ packager = $maintainer
 size = $(($(size "$T/pac") * 1024))
 arch = $pac_arch
 license = MIT
+license = Apache-2.0
 END
 pac="brash-$version-1-$pac_arch.pkg.tar.zst"
 (

@@ -3,6 +3,11 @@
 `brash-update` prints the entries of the versions after yours before it offers to update.
 The headings are the version numbers (`## 0.1.5`); keep them that way.
 
+## 0.1.40
+- brash is now licensed under **either the MIT license or the Apache License 2.0, at your option** (it was MIT only). Apache-2.0 adds an express
+  patent grant; the two together are the usual choice of the Rust ecosystem. `LICENSE` is now `LICENSE-MIT` and `LICENSE-APACHE`; the
+  release archives and the `.deb` and Arch packages carry both. Versions already published stay available under the MIT license.
+
 ## 0.1.39
 - brash moves to **github.com/qtx-es/brash** (the old address, `s-brue/brash`, redirects). `brash-update` and the installer look there; with
   an older brash that has only `wget` (no `curl`) `brash-update` cannot follow the redirect: update with

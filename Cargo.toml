@@ -1,7 +1,7 @@
 [package]
 # "brash" is taken on crates.io: the package is brash-cli, the command is brash
 name = "brash-cli"
-version = "0.1.39"
+version = "0.1.40"
 edition = "2021"
 # the newest that a dependency asks for (checked: it builds and passes its tests on 1.88.0)
 rust-version = "1.88"
@@ -9,11 +9,11 @@ description = "A shell wrapper with an inline command bar, themes and configurab
 repository = "https://github.com/qtx-es/brash"
 homepage = "https://brash.qtx.es"
 readme = "README.md"
-license = "MIT"
+license = "MIT OR Apache-2.0"
 keywords = ["shell", "terminal", "prompt", "cli", "tui"]
 categories = ["command-line-utilities"]
 # what goes to crates.io: no pictures, workflows or scripts
-include = ["/src/**", "/tests/**", "/logo", "/brash.conf", "/README.md", "/CHANGELOG.md", "/LICENSE"]
+include = ["/src/**", "/tests/**", "/logo", "/brash.conf", "/README.md", "/CHANGELOG.md", "/LICENSE-MIT", "/LICENSE-APACHE"]
 
 [[bin]]
 name = "brash"
