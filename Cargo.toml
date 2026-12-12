@@ -20,7 +20,7 @@ name = "brash"
 path = "src/main.rs"
 
 [dependencies]
-ratatui = { version = "0.29", features = ["unstable-rendered-line-info", "scrolling-regions"] }
+ratatui = { version = "0.30", features = ["unstable-rendered-line-info", "scrolling-regions"] }
 crossterm = "0.28"
 portable-pty = "0.9"
 dirs = "7"
