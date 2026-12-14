@@ -47,6 +47,9 @@ pub struct Relay {
     pub in_alt: bool,
     /// the program used the alternate screen (else what it printed is on the main one)
     pub used_alt: bool,
+    /// the end of what was written on the main screen: since the alternate one was left, or since
+    /// the program began if it never used it
+    main: Vec<u8>,
     pub app_cursor: bool,
     pub out: Vec<u8>,
     /// what is written before the program begins (the line that says a shell of another user opens)
@@ -55,6 +58,8 @@ pub struct Relay {
 
 const ALT_ENTER: [&[u8]; 3] = [b"\x1b[?1049h", b"\x1b[?1047h", b"\x1b[?47h"];
 const ALT_LEAVE: [&[u8]; 3] = [b"\x1b[?1049l", b"\x1b[?1047l", b"\x1b[?47l"];
+/// The most kept of what a program with the screen writes on the main one.
+const MAIN_KEPT: usize = 8 * 1024;
 
 fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
     hay.windows(needle.len()).position(|w| w == needle)
@@ -75,6 +80,14 @@ impl Relay {
             (None, Some(_)) => self.in_alt = false,
             _ => {}
         }
+        let left = ALT_LEAVE.iter().filter_map(|n| find_last(data, n).map(|i| i + n.len())).max();
+        match left {
+            _ if self.in_alt => self.main.clear(),
+            Some(end) => self.main = data[end..].to_vec(),
+            None => self.main.extend_from_slice(data),
+        }
+        let over = self.main.len().saturating_sub(MAIN_KEPT);
+        self.main.drain(..over);
         match (find_last(data, b"\x1b[?1h"), find_last(data, b"\x1b[?1l")) {
             (Some(h), Some(l)) => self.app_cursor = h > l,
             (Some(_), None) => self.app_cursor = true,
@@ -267,6 +280,9 @@ pub struct App {
     pub(crate) running_body: usize,
     /// what the last command, which failed, may have meant
     pub(crate) suggestion: Option<String>,
+    /// how to resume the last session that a program told of: among what is suggested until it is
+    /// run (then it is in the history like any command)
+    pub(crate) resume: Option<String>,
     pub watch: Option<crate::watch::Watch>,
     pub palette: Option<crate::palette::Palette>,
     /// something to open in the editor (the main loop does it)
@@ -399,6 +415,27 @@ struct PreviewState {
     busy: bool,
 }
 
+/// The lines of `bytes` as they would be left on the screen, without the blank ones around them.
+fn plain_lines(bytes: &[u8]) -> Vec<String> {
+    let mut buffer = crate::line_buffer::LineBuffer::default();
+    let mut lines: Vec<String> = Vec::new();
+    for out in buffer.process(bytes) {
+        match out {
+            Output::Line(line) => lines.push(line),
+            Output::Rewrite { back, line } => {
+                if let Some(i) = lines.len().checked_sub(back) {
+                    lines[i] = line;
+                }
+            }
+        }
+    }
+    lines.extend(buffer.flush());
+    let blank = |l: &String| ansi_line(l).spans.iter().all(|s| s.content.trim().is_empty());
+    let from = lines.iter().position(|l| !blank(l)).unwrap_or(lines.len());
+    let to = lines.iter().rposition(|l| !blank(l)).map_or(from, |i| i + 1);
+    lines[from..to].to_vec()
+}
+
 /// What to suggest after the cursor of `chars`: the rest of the only match, or the start the
 /// matches have in common, or (when they have nothing more in common) the last command of
 /// the history that began like the line, or the first match.
@@ -444,7 +481,9 @@ impl App {
         st.busy = true;
         drop(st);
         let (chars, cwd, slot) = (self.input_chars.clone(), self.cwd.clone(), self.preview.clone());
-        let history: Vec<String> = self.cmd_history.iter().rev().take(1000).rev().cloned().collect();
+        let mut history: Vec<String> = self.cmd_history.iter().rev().take(1000).rev().cloned().collect();
+        // (as if it were the newest of them)
+        history.extend(self.resume.clone());
         std::thread::spawn(move || {
             let rest = preview_rest(&chars, chars.len(), &cwd, &history);
             let mut st = slot.lock().unwrap_or_else(|e| e.into_inner());
@@ -623,6 +662,7 @@ impl App {
             jobs_warned: false,
             running_body: 0,
             suggestion: None,
+            resume: None,
             watch: None,
             palette: None,
             edit: None,
@@ -1375,6 +1415,15 @@ impl App {
             let before: String = self.input_chars[..start].iter().collect();
             crate::kinds::arrange(&mut found, before.rsplit('\n').next().unwrap_or(""), &self.cwd);
         }
+        // the session to resume, ahead of everything where its name goes
+        let before: String = self.input_chars[..start].iter().collect();
+        if let Some(id) = self.resume.as_deref().and_then(|r| r.strip_prefix(before.as_str())) {
+            // (only its last word, after the name of the program)
+            if !before.trim().is_empty() && !id.contains(' ') && id.starts_with(&word) {
+                found.retain(|c| c != id);
+                found.insert(0, id.to_string());
+            }
+        }
         found
     }
 
@@ -1513,6 +1562,7 @@ impl App {
             self.relay.starting = true;
             self.relay.in_alt = false;
             self.relay.used_alt = false;
+            self.relay.main.clear();
             self.relay.app_cursor = false;
             self.relay.scan(after);
             self.relay.out.extend_from_slice(after);
@@ -1571,6 +1621,12 @@ impl App {
             self.glitch_at = Some(Instant::now());
             self.glitch_cmd = crate::multiline::one_line(&self.running_command);
         }
+        // what a full-screen program says as it goes (how to resume its session...) is wiped with its
+        // screen when the bar comes back: it is kept as output
+        let parting = if self.relay.active { plain_lines(&std::mem::take(&mut self.relay.main)) } else { Vec::new() };
+        if self.relay.used_alt {
+            self.scrollback.extend(parting.iter().map(|l| ansi_line(l)));
+        }
         let ended = LastRun { code: exit_code as i32, ms: duration_ms };
         let ctx = PromptCtx {
             cwd: &self.running_cwd,
@@ -1617,6 +1673,7 @@ impl App {
             ]));
         }
         self.suggest(ended.code, self.running_body);
+        self.suggest_resume(&parting);
         self.offer_recipe(ended.code);
         self.note_run(ended.code, ended.ms);
         self.tell_ended(ended.code, ended.ms);
@@ -2002,6 +2059,9 @@ impl App {
         if self.suggestion.take().is_some() {
             self.toasts.clear();
         }
+        if self.resume.as_deref() == Some(trimmed.as_str()) {
+            self.resume = None;
+        }
         // running something else is the end of watching
         if self.watch.as_ref().is_some_and(|w| w.command != trimmed) {
             self.watch = None;
@@ -2151,12 +2211,15 @@ impl App {
             BuiltinResult::None => {}
         }
 
-        let full_terminal = force_passthrough || needs_passthrough(&exec);
+        // (an agent behind an alias is one too)
+        let full_terminal = force_passthrough || needs_passthrough(&exec) || crate::executor::runs_agent(&exec);
         if self.wants_session() && self.run_in_session(&trimmed, &exec, full_terminal, old_git.clone(), prev_last) {
             return;
         }
 
-        if full_terminal {
+        // (an agent is not given the terminal itself: what it says as it goes has to be read)
+        let agent = crate::executor::runs_agent(&exec);
+        if full_terminal && !agent {
             self.pending_passthrough = Some(PendingPassthrough {
                 command: trimmed,
                 exec,
@@ -2173,7 +2236,10 @@ impl App {
         let tx = self.event_tx.clone();
         match spawn_command(&exec, &self.cwd, self.term_cols, self.term_rows, tx) {
             Ok(handle) => {
-                self.begin_run(handle, trimmed, prev_last, old_git);
+                self.begin_run(handle, trimmed.clone(), prev_last, old_git);
+                if agent {
+                    self.give_screen(&trimmed);
+                }
                 if let Some(e) = cd_error {
                     self.scrollback.push(ansi_line(&e));
                 }
@@ -2320,17 +2386,22 @@ impl App {
         }
         self.begin_run(handle, command.to_string(), prev_last, old_git);
         if full_terminal {
-            // the program has the screen from the start, as if it had asked for it
-            self.relay.active = true;
-            self.relay.starting = true;
-            self.relay.in_alt = false;
-            self.relay.used_alt = false;
-            self.relay.app_cursor = false;
-            if let Some(user) = crate::executor::nested_shell(command) {
-                self.relay.header = self.nested_rule(&format!(" {user}@{} · exit to return ", crate::prompt::hostname()), &user).into_bytes();
-            }
+            self.give_screen(command);
         }
         true
+    }
+
+    /// The program has the screen from the start, as if it had asked for it.
+    fn give_screen(&mut self, command: &str) {
+        self.relay.active = true;
+        self.relay.starting = true;
+        self.relay.in_alt = false;
+        self.relay.used_alt = false;
+        self.relay.main.clear();
+        self.relay.app_cursor = false;
+        if let Some(user) = crate::executor::nested_shell(command) {
+            self.relay.header = self.nested_rule(&format!(" {user}@{} · exit to return ", crate::prompt::hostname()), &user).into_bytes();
+        }
     }
 
     /// A line that says something about a shell of another user: `───  text ───` in the color of the theme (the one of the

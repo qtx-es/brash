@@ -2003,6 +2003,57 @@ fn random_bytes_do_not_break_it() {
 }
 
 #[test]
+fn what_a_full_screen_program_says_as_it_goes_is_kept_and_offered() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = std::env::temp_dir().join(format!("brash-resume-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let prog = dir.join("agent");
+    std::fs::write(&prog, "#!/bin/sh\nprintf '\\033[?1049h'\nprintf INSIDE\nsleep 1\nprintf '\\033[?1049l\\r\\nResume this session with:\\r\\nclaude --resume ab-%s\\r\\n' 12\n").unwrap();
+    std::fs::set_permissions(&prog, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let s = Session::start("resume", "", &[], &[]);
+    wait_ready(&s);
+    s.send(format!("{}\r", prog.display()).as_bytes());
+    // said by the program, and painted again by brash from what it keeps
+    assert!(s.wait_for("resumes the session", Duration::from_secs(20)), "{:?}", s.text());
+    let t = s.text();
+    assert_eq!(t.matches("Resume this session with:").count(), 2, "{t:?}");
+    s.clear();
+    s.send(b"\x1b[C");
+    assert!(s.wait_for("claude --resume ab-12", Duration::from_secs(10)), "{:?}", s.text());
+    // still suggested after other commands, to whoever begins to type it
+    s.send(b"\x15echo other-$((1+1))\r");
+    assert!(s.wait_for("other-2", Duration::from_secs(10)), "{:?}", s.text());
+    std::thread::sleep(Duration::from_millis(500));
+    s.clear();
+    s.send(b"claude --r");
+    assert!(s.wait_for("ab-12", Duration::from_secs(10)), "{:?}", s.text());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn an_agent_behind_an_alias_is_resumed_with_the_alias() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = std::env::temp_dir().join(format!("brash-resume-alias-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    // it does not use the alternate screen: only its name says that it takes the terminal
+    let prog = dir.join("claude");
+    std::fs::write(&prog, "#!/bin/sh\nprintf 'Resume this session with:\\r\\nclaude --resume cd-%s\\r\\n' 34\n").unwrap();
+    std::fs::set_permissions(&prog, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!("{}:{}", dir.display(), std::env::var("PATH").unwrap_or_default());
+    let s = Session::start("resume-alias", "", &[], &[("PATH", &path)]);
+    wait_ready(&s);
+    // an alias that brash keeps
+    s.send(b"brash-alias cc claude --verbose\r");
+    std::thread::sleep(Duration::from_millis(800));
+    s.send(b"cc\r");
+    assert!(s.wait_for("resumes", Duration::from_secs(20)), "{:?}", s.text());
+    s.clear();
+    s.send(b"\x1b[C");
+    assert!(s.wait_for("cc --resume cd-34", Duration::from_secs(10)), "{:?}", s.text());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn what_another_window_ran_is_in_the_history() {
     let file = std::env::temp_dir().join(format!("brash-live-{}", std::process::id()));
     std::fs::write(&file, "echo first-one\n").unwrap();

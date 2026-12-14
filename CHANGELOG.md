@@ -3,6 +3,17 @@
 `brash-update` prints the entries of the versions after yours before it offers to update.
 The headings are the version numbers (`## 0.1.5`); keep them that way.
 
+## 0.1.44
+
+- A script that only passes on to an agent (`exec claude --yes "$@"`) counts as an alias: the
+  resume command offered is written with its name. The line is also recognised when it has options
+  before `--resume`.
+- What a full-screen program writes as it closes (Claude Code's `claude --resume …`, and the like) is no longer wiped when the bar comes back.
+- That command (of `claude`, `codex`, `qwen`, `agy`, `gemini`, `opencode`, `copilot` and other agents) is offered on the empty line: `→` or `Tab` takes it. The last one stays among the suggestions (as you type, and first in `Tab` where the
+  session goes) until you run it.
+- `qwen`, `agy`, `copilot` and other agents get the whole terminal, like `claude`.
+- The same through an alias (`cc` for `claude --model opus`): what is offered is `cc --resume …`, so its options are kept.
+
 ## 0.1.43
 - **Changed:** brash windows no longer share the history while they run. To have what another window ran in `↑` and `Ctrl+R`, set `history_live = 1` (or turn on "Shared history" in `brash-config`). A new brash still starts with the whole history.
 - Walking through a list with a preview (the branches of `git switch`) no longer makes the box flicker.

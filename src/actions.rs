@@ -1085,6 +1085,24 @@ impl App {
     }
 }
 
+impl App {
+    /// A program said how to resume its session as it went: that is offered on the empty line.
+    pub(crate) fn suggest_resume(&mut self, parting: &[String]) {
+        if !self.config.suggest {
+            return;
+        }
+        let text: Vec<String> = parting.iter().map(|l| crate::ui::ansi_line(l).spans.iter().map(|s| s.content.as_ref()).collect()).collect();
+        if let Some(hint) = crate::suggest::resume(&text.join("\n")) {
+            let used = self.running_command.split_whitespace().next().unwrap_or("");
+            let with_alias = crate::executor::stands_for(used).and_then(|_| crate::suggest::resume_with(&hint, used, &crate::executor::behind_alias(used)));
+            let command = with_alias.unwrap_or(hint);
+            self.resume = Some(command.clone());
+            self.suggestion = Some(command);
+            self.show_toast("→ resumes the session");
+        }
+    }
+}
+
 /// `5`, `5s`, `500ms` or `2m` as a time (at least a fifth of a second).
 fn parse_interval(text: &str) -> Option<std::time::Duration> {
     let (digits, unit) = text.split_at(text.find(|c: char| !c.is_ascii_digit() && c != '.').unwrap_or(text.len()));

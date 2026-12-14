@@ -73,6 +73,72 @@ fn not_allowed(output: &str) -> bool {
         .any(|s| output.contains(s))
 }
 
+/// How each AI agent says to resume a session: what goes before the id.
+const RESUME: &[&str] = &[
+    "claude --resume ", "codex resume ", "qwen --resume ", "agy --conversation=", "gemini --resume ", "opencode -s ", "opencode --session ", "copilot --resume=",
+    "cursor-agent --resume=", "cursor-agent --resume ", "kimi -r ", "droid --resume ", "amp threads continue ",
+];
+
+/// The command that a program printed to resume its session. It is only taken if it is one of
+/// `RESUME` with an id that ends the line: what a program prints must not put any other command
+/// on the line.
+pub fn resume(output: &str) -> Option<String> {
+    output.lines().rev().find_map(|line| {
+        // (it may come in a box, between backticks or ending a sentence)
+        let line = line.trim_end_matches(|c: char| c.is_whitespace() || "│┃|`.".contains(c));
+        RESUME.iter().find_map(|start| {
+            let (program, how) = start.split_once(' ')?;
+            let at = line.rfind(how)?;
+            let from = program_at(line[..at].strip_suffix(' ')?, program)?;
+            // an id (they have digits), or a name in quotes with nothing in it that the shell would read
+            let id = &line[at + how.len()..];
+            let fine = match id.strip_prefix('"').and_then(|rest| rest.strip_suffix('"')) {
+                Some(name) => !name.is_empty() && !name.chars().any(|c| "\"$`\\!".contains(c) || c.is_control()),
+                None => !id.starts_with('-') && id.chars().any(|c| c.is_ascii_digit()) && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'),
+            };
+            fine.then(|| line[from..].to_string())
+        })
+    })
+}
+
+/// Where `program` is named in `head`, what comes before the flag that resumes: nothing but its
+/// options may be in between (`claude --allow-dangerously-skip-permissions --resume …`).
+fn program_at(head: &str, program: &str) -> Option<usize> {
+    let apart = |c: char| c.is_whitespace() || "`:│┃|".contains(c);
+    let (from, _) = head.rmatch_indices(program).find(|(i, _)| head[..*i].chars().next_back().is_none_or(apart) && head[i + program.len()..].chars().next().is_none_or(|c| c == ' '))?;
+    // (a word without `-` is only the value of the option before it)
+    let mut option = false;
+    let fine = head[from + program.len()..].split_whitespace().all(|w| {
+        let value = option && !w.starts_with('-');
+        option = w.starts_with('-') && !w.contains('=');
+        (value || w.starts_with('-')) && w.chars().all(|c| c.is_ascii_alphanumeric() || "-_=./:,".contains(c))
+    });
+    fine.then_some(from)
+}
+
+/// The command to resume (`hint`) written with the alias that was used to start the program, so
+/// its options are not lost. `says`: what the alias stands for. `None` if it is not that program
+/// with options only, or one of them would get in the way of resuming.
+pub fn resume_with(hint: &str, alias: &str, says: &str) -> Option<String> {
+    const IN_THE_WAY: &[&str] = &["--resume", "-r", "--continue", "-c", "--conversation", "--session", "-s", "--print", "-p"];
+    let (program, how) = hint.split_once(' ')?;
+    let mut words = says.split_whitespace().skip_while(|w| w.contains('=') && !w.starts_with('-'));
+    if words.next() != Some(program) || says.contains(['|', ';', '&', '<', '>', '`', '$']) {
+        return None;
+    }
+    let options: Vec<&str> = words.collect();
+    let fine = options.first().is_none_or(|w| w.starts_with('-')) && !options.iter().any(|w| IN_THE_WAY.contains(&w.split('=').next().unwrap_or(w)));
+    // what the program printed of the alias is not written twice
+    let mut how: Vec<&str> = how.split_whitespace().collect();
+    for (i, option) in options.iter().enumerate().filter(|(_, w)| w.starts_with('-')) {
+        if let Some(at) = how.iter().position(|w| w == option) {
+            let value = options.get(i + 1).filter(|v| !v.starts_with('-') && how.get(at + 1) == Some(*v));
+            how.drain(at..at + 1 + usize::from(value.is_some()));
+        }
+    }
+    fine.then(|| format!("{alias} {}", how.join(" ")))
+}
+
 /// What to offer after `command` ended with `code` having printed `output`. `names`: the commands
 /// there are.
 pub fn after(command: &str, code: i32, output: &str, names: &[String], used: &[String]) -> Option<String> {
@@ -104,6 +170,47 @@ mod tests {
 
     fn names() -> Vec<String> {
         ["git", "gtk", "grep", "cargo", "ls", "systemctl", "pacman"].map(String::from).into()
+    }
+
+    #[test]
+    fn how_to_resume_a_session() {
+        let said = "Resume this session with:\n  claude --resume 1b2c-3d4e\n";
+        assert_eq!(resume(said), Some("claude --resume 1b2c-3d4e".into()));
+        assert_eq!(resume("To continue this session, run codex resume abc123"), Some("codex resume abc123".into()));
+        assert_eq!(resume("To continue this session, run qwen --resume 5f-9a"), Some("qwen --resume 5f-9a".into()));
+        assert_eq!(resume("Resume with -c (or command below):\nagy --conversation=77-ab\n"), Some("agy --conversation=77-ab".into()));
+        assert_eq!(resume("│ opencode -s ses_01ab    │"), Some("opencode -s ses_01ab".into()));
+        assert_eq!(resume("by running qwen --continue or qwen --resume."), None);
+        assert_eq!(resume("run claude --resume later"), None);
+        assert_eq!(resume("xclaude --resume 12"), None);
+        assert_eq!(resume("claude --resume \"fix the list\""), Some("claude --resume \"fix the list\"".into()));
+        assert_eq!(resume("claude --resume \"$(reboot)\""), None);
+        assert_eq!(resume("claude --resume x; rm -rf /"), None);
+        assert_eq!(resume("claude --resume --dangerously-skip-permissions"), None);
+        assert_eq!(resume("rm -rf /"), None);
+    }
+
+    #[test]
+    fn a_resume_line_with_options_before_the_flag() {
+        let line = "claude --allow-dangerously-skip-permissions --resume 73f8e2c6-26";
+        assert_eq!(resume(&format!("Resume this session with:\n{line}")).as_deref(), Some(line));
+        assert_eq!(resume("qwen -y --model a/b --resume 12").as_deref(), Some("qwen -y --model a/b --resume 12"));
+        assert_eq!(resume("claude can --resume 12"), None);
+        assert_eq!(resume("claude --x $(rm) --resume 12"), None);
+        assert_eq!(resume_with(line, "claude!", "claude --allow-dangerously-skip-permissions").as_deref(), Some("claude! --resume 73f8e2c6-26"));
+        assert_eq!(resume_with("claude --model opus --resume 12", "cc", "claude --model opus").as_deref(), Some("cc --resume 12"));
+        assert_eq!(resume_with("claude --verbose --resume 12", "cc", "claude").as_deref(), Some("cc --verbose --resume 12"));
+    }
+
+    #[test]
+    fn resumed_with_the_alias_that_started_it() {
+        let t = |says| resume_with("claude --resume 12", "cc", says);
+        assert_eq!(t("claude --dangerously-skip-permissions --model opus"), Some("cc --resume 12".into()));
+        assert_eq!(t("IS_SANDBOX=1 claude"), Some("cc --resume 12".into()));
+        assert_eq!(t("claude --continue"), None);
+        assert_eq!(t("claude mcp list"), None);
+        assert_eq!(t("claude; rm x"), None);
+        assert_eq!(t("qwen"), None);
     }
 
     #[test]

@@ -409,6 +409,62 @@ pub fn is_alias(name: &str) -> bool {
     ALIASES.get().is_some_and(|defs| alias_body(defs, name).is_some()) || crate::aliases::all().iter().any(|(n, _)| n == name)
 }
 
+/// The AI agents: programs that take the whole terminal and say how to resume their session.
+const AGENTS: &[&str] = &["claude", "codex", "gemini", "qwen", "agy", "copilot", "cursor-agent", "kimi", "droid", "crush", "aider", "opencode", "amp"];
+
+/// What the script `name` of `PATH` only passes on to, if that is all it does (`claude!` being
+/// `exec claude --yes "$@"`): it is taken as an alias would be.
+fn wrapper_command(name: &str) -> Option<String> {
+    let paths = std::env::var_os("PATH")?;
+    let file = std::env::split_paths(&paths).map(|dir| dir.join(name)).find(|f| f.is_file())?;
+    // (a program is not read: only something as short as a wrapper is)
+    if name.contains('/') || file.metadata().ok()?.len() > 2048 {
+        return None;
+    }
+    wrapped(&std::fs::read_to_string(file).ok()?)
+}
+
+fn wrapped(script: &str) -> Option<String> {
+    let mut lines = script.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#'));
+    let (line, None) = (lines.next()?, lines.next()) else { return None };
+    let says = line.strip_suffix("\"$@\"")?.trim();
+    let says = says.strip_prefix("exec ").unwrap_or(says).trim();
+    (!says.is_empty() && !says.contains(['|', ';', '&', '<', '>', '`', '$', '"', '\''])).then(|| says.to_string())
+}
+
+/// What `name` stands for: an alias, or else a script that wraps another program.
+pub fn stands_for(name: &str) -> Option<String> {
+    alias_command(name).or_else(|| wrapper_command(name))
+}
+
+/// `command` with its first word taken to what it stands for: aliases (fish's are functions:
+/// they are not looked into) and wrapper scripts.
+pub fn behind_alias(command: &str) -> String {
+    behind_alias_with(&stands_for, command)
+}
+
+fn behind_alias_with(says: &dyn Fn(&str) -> Option<String>, command: &str) -> String {
+    let mut line = command.trim().to_string();
+    for _ in 0..5 {
+        let (first, rest) = line.split_once(char::is_whitespace).unwrap_or((&line, ""));
+        let Some(body) = says(first) else { break };
+        // `claude='claude --x'` ends there
+        let itself = body.split_whitespace().next() == Some(first);
+        line = format!("{} {}", body.trim(), rest).trim_end().to_string();
+        if itself {
+            break;
+        }
+    }
+    line
+}
+
+/// Is `command` (with its aliases taken out) one that opens an AI agent?
+pub fn runs_agent(command: &str) -> bool {
+    let line = behind_alias(command);
+    // (`VAR=value` before the program)
+    line.split_whitespace().find(|t| !t.contains('=') || t.starts_with('-')).is_some_and(|program| AGENTS.contains(&program))
+}
+
 /// `command` with its first word replaced by what the alias says, if that is one of brash's
 /// own commands (`alias cdb='cd ~/repos'`): `cd` has to change brash's directory, which a shell
 /// that only runs the alias cannot do. Anything else is left for the shell.
@@ -704,7 +760,7 @@ fn needs_passthrough_base(command: &str) -> bool {
             r"^(su|login|newgrp|sg|passwd|chsh|chfn|visudo|sudoedit|machinectl|chroot|nsenter)\b|",
             r"^(ftp|sftp|gdb|lldb|mutt|neomutt|irssi|weechat|tig|lazygit|btm|glances|nmtui|cfdisk)\b|",
             // AI agents and other full-screen TUIs
-            r"^(claude|codex|gemini|aider|opencode|k9s|lazydocker|nvtop|iotop|iftop|nethogs|bmon|cmus|ncmpcpp|newsboat|calcurse|alsamixer|pulsemixer|gdu|broot|xplr|joshuto|zenith|vimdiff|view|rvim|ex|ed|ne|jed)\b|",
+            r"^(claude|codex|gemini|qwen|agy|copilot|cursor-agent|kimi|droid|crush|aider|opencode|amp|k9s|lazydocker|nvtop|iotop|iftop|nethogs|bmon|cmus|ncmpcpp|newsboat|calcurse|alsamixer|pulsemixer|gdu|broot|xplr|joshuto|zenith|vimdiff|view|rvim|ex|ed|ne|jed)\b|",
             // more REPLs / database clients
             r"^(redis-cli|mongosh|mongo|cqlsh|clickhouse-client|sqlcmd|duckdb|R|julia|scala|clj|lein|bc|dc|octave|gnuplot|maxima|sbcl|swipl|racket|guile|ts-node|php -a|perl -de0)\b|",
             // commands that open an editor or ask step by step
@@ -1021,8 +1077,25 @@ mod tests {
     }
 
     #[test]
+    fn a_script_that_only_passes_on_is_read_as_an_alias() {
+        let w = super::wrapped;
+        assert_eq!(w("#!/bin/bash\n# managed\nexec claude --yes \"$@\"\n").as_deref(), Some("claude --yes"));
+        assert_eq!(w("qwen -y \"$@\"").as_deref(), Some("qwen -y"));
+        assert_eq!(w("#!/bin/sh\ncd /x\nexec claude \"$@\""), None);
+        assert_eq!(w("#!/bin/sh\nexec claude --x \"$HOME\" \"$@\""), None);
+        assert_eq!(w("#!/bin/sh\necho hello"), None);
+    }
+
+    #[test]
     fn an_alias_of_a_builtin_is_expanded_for_brash() {
         use super::expand_builtin_alias_in;
+        let says = |n: &str| match n {
+            "cc" => Some("claude --dangerously-skip-permissions".to_string()),
+            "c2" => Some("cc --model opus".to_string()),
+            "claude" => Some("claude --verbose".to_string()),
+            _ => None,
+        };
+        assert_eq!(super::behind_alias_with(&says, "c2 hello"), "claude --verbose --dangerously-skip-permissions --model opus hello");
         let defs = "alias cdb='cd ~/repos'; alias ll='ls -l'; alias it='it'\\''s'; alias up='cdb ..'; alias q=\"cd 'a b'\"; ";
         assert_eq!(expand_builtin_alias_in(defs, "cdb"), "cd ~/repos");
         assert_eq!(expand_builtin_alias_in(defs, "cdb && ls"), "cd ~/repos && ls");
