@@ -43,9 +43,10 @@ pub struct Palette {
 /// The few lines that show more of the entry chosen, asked for in the background.
 pub struct Preview {
     pub kind: crate::chooser::Kind,
-    /// the value they were asked for, and what came
-    pub slot: std::sync::Arc<std::sync::Mutex<(String, Vec<String>)>>,
+    /// what came last, and the turn it was asked in
+    pub slot: std::sync::Arc<std::sync::Mutex<(u64, Vec<String>)>>,
     asked: String,
+    turn: u64,
 }
 
 impl std::fmt::Debug for Preview {
@@ -118,7 +119,7 @@ impl Palette {
 
     /// Say what to show of the one chosen, of this kind of list (`preview_argv`).
     pub fn with_preview(mut self, kind: crate::chooser::Kind) -> Palette {
-        self.preview = Some(Preview { kind, slot: Default::default(), asked: String::new() });
+        self.preview = Some(Preview { kind, slot: Default::default(), asked: String::new(), turn: 0 });
         self
     }
 
@@ -218,15 +219,17 @@ impl Palette {
         }
     }
 
-    /// What is shown of the one chosen (empty while it is not there yet).
+    /// What is shown of the one chosen: always `PREVIEW_ROWS` lines in a list that has a preview,
+    /// so the box does not move while walking through it. Until the answer for the one chosen is
+    /// there, what was shown before stays.
     pub fn preview_lines(&self) -> Vec<String> {
-        match (&self.preview, self.chosen_value()) {
-            (Some(pv), Some(v)) => {
-                let s = pv.slot.lock().unwrap_or_else(|e| e.into_inner());
-                if s.0 == v { s.1.clone() } else { Vec::new() }
-            }
-            _ => Vec::new(),
-        }
+        let Some(pv) = &self.preview else { return Vec::new() };
+        let mut lines = match self.chosen_value() {
+            Some(_) => pv.slot.lock().unwrap_or_else(|e| e.into_inner()).1.clone(),
+            None => Vec::new(),
+        };
+        lines.resize(PREVIEW_ROWS, String::new());
+        lines
     }
 
     /// Ask for the preview of what is chosen now, if it is not the one already asked.
@@ -237,17 +240,19 @@ impl Palette {
             return;
         }
         pv.asked = value.clone();
+        pv.turn += 1;
+        let turn = pv.turn;
         let Some(argv) = crate::chooser::preview_argv(&pv.kind, &value, cwd) else {
-            *pv.slot.lock().unwrap_or_else(|e| e.into_inner()) = (value, Vec::new());
+            *pv.slot.lock().unwrap_or_else(|e| e.into_inner()) = (turn, Vec::new());
             return;
         };
         let (slot, cwd) = (pv.slot.clone(), cwd.to_string());
         std::thread::spawn(move || {
-            let lines = crate::chooser::preview_run(&argv, &cwd, 6, std::time::Duration::from_millis(1500));
+            let lines = crate::chooser::preview_run(&argv, &cwd, PREVIEW_ROWS, std::time::Duration::from_millis(1500));
             let mut s = slot.lock().unwrap_or_else(|e| e.into_inner());
-            // (only if it is still the one that is wanted: a later answer is already there)
-            if s.0 != value || s.1.is_empty() {
-                *s = (value, lines);
+            // (a slow answer must not take the place of a later one)
+            if turn > s.0 {
+                *s = (turn, lines);
             }
         });
     }
@@ -260,6 +265,9 @@ impl Palette {
         self.selected = if down { (self.selected + 1).min(self.shown.len().saturating_sub(1)) } else { self.selected.saturating_sub(1) };
     }
 }
+
+/// The lines of the preview.
+const PREVIEW_ROWS: usize = 6;
 
 /// The most things offered.
 const MOST: usize = 3000;
@@ -296,6 +304,18 @@ mod tests {
     fn the_things_of_the_output() {
         let lines = ["error: see (src/ui.rs:42).".to_string(), "id=\"abc123\" ◆ ❯ x src/ui.rs:42".to_string()];
         assert_eq!(things(&lines), ["error", "see", "src/ui.rs:42", "abc123"]);
+    }
+
+    #[test]
+    fn the_preview_keeps_its_height_and_what_it_showed() {
+        let found = [("a".to_string(), String::new()), ("b".to_string(), String::new())];
+        let mut p = Palette::chooser(&found, "").with_preview(crate::chooser::Kind::Branch);
+        assert_eq!(p.preview_lines(), vec![String::new(); PREVIEW_ROWS]);
+        *p.preview.as_ref().unwrap().slot.lock().unwrap() = (1, vec!["first".into()]);
+        p.step(true);
+        // the answer for `b` is not there yet
+        assert_eq!(p.preview_lines().len(), PREVIEW_ROWS);
+        assert_eq!(p.preview_lines()[0], "first");
     }
 
     #[test]

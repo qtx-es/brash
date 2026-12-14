@@ -222,7 +222,7 @@ pub struct Config {
     /// `[style] ask_bar` (default 1): a question that a running command asks (`[y/N]`, a password)
     /// is shown on the bar, highlighted, with what can be answered.
     pub ask_bar: bool,
-    /// `[system] history_live` (default 1): what another window of brash ran is in `↑` and `Ctrl+R` here too.
+    /// `[system] history_live` (default 0): what another window of brash ran is in `↑` and `Ctrl+R` here too.
     pub history_live: bool,
     /// `[system] project_file` (default 1): a `.brash` in the directory (or above) is offered, and loaded once trusted.
     pub project_file: bool,
@@ -373,7 +373,7 @@ impl Default for Config {
             audit_log: false,
             animations: true,
             ask_bar: true,
-            history_live: true,
+            history_live: false,
             project_file: true,
             fast_output: true,
             minimap: true,

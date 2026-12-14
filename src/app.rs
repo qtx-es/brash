@@ -1408,10 +1408,11 @@ impl App {
         self.history_stamp = store.stamp();
     }
 
-    /// What another window of brash ran is in `↑` and `Ctrl+R` here too: the file is looked at
-    /// once a second, and read again only when it changed (not while you walk through the history).
+    /// Looked at once a second: the aliases that another window changed, and (`history_live`) what
+    /// it ran, so it is in `↑` and `Ctrl+R` here too. The history file is read again only when it
+    /// changed (not while you walk through the history).
     pub fn poll_history(&mut self) {
-        if !self.config.history_live || self.history_looked.elapsed() < std::time::Duration::from_secs(1) {
+        if self.history_looked.elapsed() < std::time::Duration::from_secs(1) {
             return;
         }
         self.history_looked = Instant::now();
@@ -1434,6 +1435,9 @@ impl App {
             if !changed.is_empty() {
                 self.show_toast(format!("alias {} from another window", changed.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>().join(", ")));
             }
+        }
+        if !self.config.history_live {
+            return;
         }
         let store = crate::history::Store::new(self.config.history_file.as_deref(), self.config.history_size);
         let stamp = store.stamp();

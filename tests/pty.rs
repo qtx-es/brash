@@ -2006,7 +2006,7 @@ fn random_bytes_do_not_break_it() {
 fn what_another_window_ran_is_in_the_history() {
     let file = std::env::temp_dir().join(format!("brash-live-{}", std::process::id()));
     std::fs::write(&file, "echo first-one\n").unwrap();
-    let s = Session::start("live", &format!("[system]\nhistory_file = \"{}\"\n[style]\nhistory_scope = \"all\"\n", file.display()), &[], &[]);
+    let s = Session::start("live", &format!("[system]\nhistory_file = \"{}\"\n[style]\nhistory_scope = \"all\"\nhistory_live = 1\n", file.display()), &[], &[]);
     wait_ready(&s);
     std::thread::sleep(Duration::from_millis(1500));
     // another window runs something: it ends up in the same file

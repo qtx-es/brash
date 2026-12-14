@@ -130,7 +130,7 @@ const SYSTEM: &str = "System";
 type Preset = (&'static str, &'static str, &'static [(&'static str, &'static str)]);
 const PRESETS: &[Preset] = &[
     ("minimal", "nothing that moves or decorates", &[("icons", "none"), ("border", "plain"), ("gradient", "0"), ("block_gap", "blank"), ("block_time", "0"), ("animations", "0"), ("breathe", "0"), ("run_timer", "0"), ("show_banner", "0"), ("minimap", "0"), ("mark_copyable", "0")]),
-    ("developer", "icons, a gradient, the time of each command and every help on", &[("icons", "nerd"), ("border", "rounded"), ("gradient", "#ff5f87, #5f87ff"), ("block_gap", "rule"), ("block_time", "1"), ("animations", "1"), ("breathe", "1"), ("run_timer", "1"), ("show_banner", "1"), ("minimap", "1"), ("history_live", "1"), ("project_file", "1"), ("link_menu", "1"), ("mark_copyable", "1"), ("command_preview", "1")]),
+    ("developer", "icons, a gradient, the time of each command and every help on", &[("icons", "nerd"), ("border", "rounded"), ("gradient", "#ff5f87, #5f87ff"), ("block_gap", "rule"), ("block_time", "1"), ("animations", "1"), ("breathe", "1"), ("run_timer", "1"), ("show_banner", "1"), ("minimap", "1"), ("project_file", "1"), ("link_menu", "1"), ("mark_copyable", "1"), ("command_preview", "1")]),
     ("quiet", "decorated, but nothing moves", &[("icons", "nerd"), ("border", "rounded"), ("gradient", "0"), ("block_gap", "blank"), ("animations", "0"), ("breathe", "0"), ("run_timer", "1"), ("show_banner", "0")]),
 ];
 
@@ -277,7 +277,7 @@ fn rows(config: &Config) -> Vec<Row> {
         row(RUNNING, "long_run_mark", "style", false, "Mark of a long command", "A command that took this long or longer gets a line that says when it ended and how long it took.", "120", &[("0", "never"), ("30", "30 s"), ("120", "2 min"), ("300", "5 min"), ("900", "15 min")], &look.long_run.to_string()),
         row(RUNNING, "fast_output", "style", false, "Fast output", "A flood of lines (many screens at once) shows only its end, and keeps all of it to scroll to or search.", "1", ON_OFF, b(config.fast_output)),
         row(RUNNING, "minimap", "style", false, "Map of errors", "Scrolled back in a long output, marks at the right edge show where its errors and warnings are; a click goes to one.", "1", ON_OFF, b(config.minimap)),
-        row(HISTORY, "history_live", "style", false, "Shared history", "What another brash window ran shows up in this history within a second.", "1", ON_OFF, b(config.history_live)),
+        row(HISTORY, "history_live", "style", false, "Shared history", "What another brash window ran shows up in this history within a second.", "0", ON_OFF, b(config.history_live)),
         row(HISTORY, "history_scope", "style", true, "↑ and Ctrl+R begin", "In this repository or directory (what was run there first), or in everything.", "auto", &[("auto", "in this project"), ("all", "everywhere")], if config.history_local { "auto" } else { "all" }),
         row(HISTORY, "scrollback_lines", "system", false, "Lines kept", "The lines of output brash keeps to scroll back and search (more takes more memory). The least is 20000.", "20000", &[("20000", "20 000"), ("50000", "50 000"), ("100000", "100 000"), ("200000", "200 000")], &config.scrollback_lines.to_string()),
         row(OUTPUT, "mark_copyable", "style", false, "Mark copyable", "Paths, addresses, IPs and hashes in the output have the color of the theme's path key.", "1", ON_OFF, b(config.mark_copyable)),

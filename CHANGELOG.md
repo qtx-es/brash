@@ -3,6 +3,10 @@
 `brash-update` prints the entries of the versions after yours before it offers to update.
 The headings are the version numbers (`## 0.1.5`); keep them that way.
 
+## 0.1.43
+- **Changed:** brash windows no longer share the history while they run. To have what another window ran in `↑` and `Ctrl+R`, set `history_live = 1` (or turn on "Shared history" in `brash-config`). A new brash still starts with the whole history.
+- Walking through a list with a preview (the branches of `git switch`) no longer makes the box flicker.
+
 ## 0.1.42
 - With the list of completions open, `Enter` takes the one chosen and does **not** run the line (a second `Enter` does).
 - On an empty line, `Tab` takes the suggestion (like `→`), without running it. With something written, `Tab` completes as always.

@@ -147,7 +147,7 @@ pub const TOPICS: &[Topic] = &[
             },
             Page {
                 title: "By prefix, and between windows",
-                text: "Alt+↑ goes back only through the commands that begin like the line: grep and Alt+↑ are your last greps. What another brash window ran shows up here within a second.",
+                text: "Alt+↑ goes back only through the commands that begin like the line: grep and Alt+↑ are your last greps. With history_live = 1, what another brash window ran shows up here within a second.",
                 keys: &[("Alt+↑  Alt+↓", "history by prefix"), ("Alt+<  Alt+>", "first · last entry"), ("Ctrl+S", "search forwards"), ("↑  ↓", "as always")],
                 demo: &[Type("grep"), Key("Alt+↑"), Out("* grep -rn TODO src/"), Pause(500), Key("Alt+↑"), Out("* grep -i error app.log"), Pause(400), Out("~ in another window: make test"), Out("~ it is in this history now")],
                 example: "",
