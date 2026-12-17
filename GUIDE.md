@@ -653,7 +653,14 @@ there has what you had written, `Tab` completes as always.
 
 | After | The list |
 |---|---|
-| `git switch`, `checkout`, `merge`, `rebase`, `branch -d` | branches and tags: when, and the last commit |
+| `git switch` | the branches, local first; those only in a remote under the name `switch` finds them by (`origin/x` as `x`) |
+| `git checkout`, `merge`, `rebase` (also `--onto`), `log`, `diff`, `reset --hard`, `restore --source`, `branch --contains` | branches and tags: when, and the last commit; what follows a remote one is not repeated |
+| `git switch -c NAME`, `checkout -b NAME`, `branch NAME`, `worktree add -b` | where to start it from, once the name is written |
+| `git branch -d` (`-dr` for remote ones), `-m`, `-c`, `--unset-upstream` | the local branches; for `-m` and `--unset-upstream` the one you are on comes first |
+| `git branch -u`, `--set-upstream-to` | the remote branches to follow, then the local one that follows |
+| `git push` (`-u`) `REMOTE` | your branches, the one you are on first |
+| `git pull REMOTE`, `git fetch REMOTE`, `git push --delete REMOTE` | the branches of that remote |
+| `git commit --fixup`, `--squash` | the last commits |
 | `git add`, `restore`, `checkout --` | the files that changed, and how (modified, staged, untracked...) |
 | `git stash apply`, `pop`, `drop`, `show` | the stashes, with their message |
 | `git cherry-pick`, `show`, `revert` | the last commits, with author and date |

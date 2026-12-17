@@ -309,7 +309,7 @@ mod tests {
     #[test]
     fn the_preview_keeps_its_height_and_what_it_showed() {
         let found = [("a".to_string(), String::new()), ("b".to_string(), String::new())];
-        let mut p = Palette::chooser(&found, "").with_preview(crate::chooser::Kind::Branch);
+        let mut p = Palette::chooser(&found, "").with_preview(crate::chooser::Kind::Branch(crate::chooser::Scope::All));
         assert_eq!(p.preview_lines(), vec![String::new(); PREVIEW_ROWS]);
         *p.preview.as_ref().unwrap().slot.lock().unwrap() = (1, vec!["first".into()]);
         p.step(true);

@@ -3,6 +3,20 @@
 `brash-update` prints the entries of the versions after yours before it offers to update.
 The headings are the version numbers (`## 0.1.5`); keep them that way.
 
+## 0.1.49
+
+- **Git, the branches of `Tab`.** The list now follows what the command takes: `git switch` offers the local branches and those that are only
+  in a remote under the name `switch` finds them by (`origin/x` as `x`); `git branch -m`, `-c` and `--unset-upstream` the local ones, the one you are on first;
+  `git branch -u` / `--set-upstream-to` the remote ones, and then the local one that follows; `git branch -d` the local ones but the one you are on
+  (`-dr`: the remote ones); `git push -u origin` your branches, the current one first; `git pull origin`, `git fetch origin` and `git push --delete origin`
+  the branches of that remote.
+- Once the name of a new branch is written (`git switch -c NAME`, `git checkout -b NAME`, `git branch NAME`, `git worktree add -b NAME PATH`) the list
+  offers where to start it from; it was off after `-c` and `-b`.
+- Also offered: a second branch for `git rebase` and `--onto`, any number for `git merge`, and `log`, `diff`, `merge-base`, `reset --hard`,
+  `restore --source`, `branch --contains` / `--merged`, `commit --fixup`, `worktree add` (the branch) and `remote set-head`.
+- In the list, the branches say how they are against their remote (`↑2 ↓1`, `gone` when the remote one was deleted); a remote branch that a local one
+  follows, and that is the same, is not repeated.
+
 ## 0.1.48
 
 - **Fixed:** `brash-decode` with nothing after it was passed to the shell, which said `command not found`; it now says what it takes.

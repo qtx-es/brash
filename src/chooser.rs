@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 #[derive(Debug, PartialEq, Clone)]
 pub enum Kind {
-    Branch,
+    Branch(Scope),
     Process,
     /// `all`: also those that are not running
     Container { program: &'static str, all: bool },
@@ -17,6 +17,24 @@ pub enum Kind {
     Local(Local),
     /// the environment variables (`export`, `unset`)
     Env,
+}
+
+/// Which of the references of git a list has.
+#[derive(Debug, PartialEq, Clone)]
+pub enum Scope {
+    /// local and remote branches and tags, but not the one you are on
+    All,
+    /// what `git switch` takes: the local branches (not the one you are on) and the remote ones
+    /// under the name they would have here (`origin/x` as `x`), when there is not one already
+    Switch,
+    /// the local branches, the one you are on first
+    Local,
+    /// the local branches but the one you are on
+    LocalOthers,
+    /// the remote ones (`origin/x`)
+    Remote,
+    /// those of one remote, without its name (`x`)
+    OfRemote(String),
 }
 
 #[derive(Debug, PartialEq, Clone)]
@@ -70,21 +88,102 @@ fn given(rest: &[&str]) -> bool {
     rest.iter().any(|w| !w.starts_with('-'))
 }
 
+/// The words that are not options, leaving out what an option takes (`-c NAME`). And whether the
+/// last word is one that takes a value, so that what is being written is that value.
+fn positionals<'a>(rest: &[&'a str], takes: &[&str]) -> (Vec<&'a str>, bool) {
+    let mut found = Vec::new();
+    let mut skip = false;
+    for w in rest {
+        if skip {
+            skip = false;
+        } else if takes.contains(w) {
+            skip = true;
+        } else if !w.starts_with('-') {
+            found.push(*w);
+        }
+    }
+    (found, skip)
+}
+
+fn has(rest: &[&str], any: &[&str]) -> bool {
+    rest.iter().any(|w| any.contains(w))
+}
+
+/// The options that make a branch (or take a name for one): what comes after the name is where to start it.
+const NEW: &[&str] = &["-c", "-C", "-b", "-B", "--create", "--force-create", "--orphan"];
+
+fn branches(scope: Scope) -> Option<Kind> {
+    Some(Kind::Branch(scope))
+}
+
 fn git(rest: &[&str]) -> Option<Kind> {
     let (sub, rest) = rest.split_first()?;
-    // (a new branch has a name of its own)
-    if rest.iter().any(|w| matches!(*w, "-c" | "-C" | "-b" | "-B")) {
-        return None;
-    }
+    let last = rest.last().copied();
     // after `--` come files
     if rest.contains(&"--") {
         return matches!(*sub, "checkout" | "restore").then(|| query(&["git", "status", "--porcelain"], Parse::Status, false)).flatten();
     }
+    // (what takes a commit, wherever it is)
+    if matches!(last, Some("--fixup" | "--squash" | "-C" | "-c" | "--reuse-message" | "--reedit-message")) && *sub == "commit" {
+        return query(&["git", "log", "-n", "100", "--format=%h\t%s\t%an, %cr"], Parse::Tabs, false);
+    }
+    if matches!(last, Some("--source" | "-s")) && *sub == "restore" {
+        return branches(Scope::All);
+    }
+    if matches!(last, Some("--contains" | "--no-contains" | "--merged" | "--no-merged" | "--points-at")) && matches!(*sub, "branch" | "tag") {
+        return branches(Scope::All);
+    }
     let more = rest.get(1..).unwrap_or(&[]);
     let first = rest.iter().find(|w| !w.starts_with('-')).copied();
     match *sub {
-        "switch" | "checkout" | "merge" | "rebase" if !given(rest) => Some(Kind::Branch),
-        "branch" if rest.iter().any(|w| matches!(*w, "-d" | "-D" | "--delete")) => Some(Kind::Branch),
+        "switch" | "checkout" => {
+            let (named, naming) = positionals(rest, NEW);
+            // (a new branch has a name of its own, then where to start it from)
+            if naming || !named.is_empty() {
+                return None;
+            }
+            if has(rest, NEW) || *sub == "checkout" || has(rest, &["--detach", "-d"]) {
+                branches(Scope::All)
+            } else {
+                branches(Scope::Switch)
+            }
+        }
+        "merge" if !matches!(last, Some("-m" | "-F" | "-s" | "-X" | "--into-name")) => branches(Scope::All),
+        "rebase" => {
+            let (named, takes) = positionals(rest, &["--onto", "-x", "--exec", "-s", "-X", "--strategy", "--strategy-option"]);
+            if takes {
+                return (last == Some("--onto")).then_some(Kind::Branch(Scope::All));
+            }
+            // `rebase [UPSTREAM [BRANCH]]`
+            (named.len() < 2 && !has(rest, &["--continue", "--abort", "--skip", "--quit", "--edit-todo"])).then_some(Kind::Branch(Scope::All))
+        }
+        "branch" => {
+            let (named, takes) = positionals(rest, &["--sort", "--format", "--abbrev"]);
+            if takes {
+                return None;
+            }
+            let short = |c: char| rest.iter().any(|w| w.starts_with('-') && !w.starts_with("--") && w[1..].contains(c));
+            if short('d') || short('D') || has(rest, &["--delete"]) {
+                branches(if short('r') || has(rest, &["--remotes"]) { Scope::Remote } else { Scope::LocalOthers })
+            } else if short('m') || short('M') || short('c') || short('C') || has(rest, &["--move", "--copy", "--unset-upstream"]) {
+                // the old name (the one you are on first), then the new one
+                named.is_empty().then_some(Kind::Branch(Scope::Local))
+            } else if short('u') || has(rest, &["--set-upstream-to"]) {
+                // what to follow, then the branch that follows it
+                match named.len() {
+                    0 => branches(Scope::Remote),
+                    1 => branches(Scope::Local),
+                    _ => None,
+                }
+            } else if rest.iter().any(|w| w.starts_with('-') && !matches!(*w, "-f" | "--force" | "-q" | "--quiet" | "--no-track" | "--create-reflog")) {
+                None
+            } else {
+                // `git branch NAME` is a name of its own: where to start it from is the second word
+                (named.len() == 1).then_some(Kind::Branch(Scope::All))
+            }
+        }
+        "log" | "merge-base" | "diff" | "cherry" | "range-diff" if !given_after_ref(rest) => branches(Scope::All),
+        "reset" if has(rest, &["--hard", "--soft", "--mixed", "--keep", "--merge"]) && !given(rest) => branches(Scope::All),
         "add" | "restore" if !given(rest) => query(&["git", "status", "--porcelain"], Parse::Status, false),
         "stash" if matches!(first, Some("apply" | "pop" | "drop" | "show" | "branch")) && !given(more) => {
             query(&["git", "stash", "list", "--format=%gd\t%cr\t%gs"], Parse::Tabs, false)
@@ -93,14 +192,42 @@ fn git(rest: &[&str]) -> Option<Kind> {
         "tag" if rest.iter().any(|w| matches!(*w, "-d" | "-D" | "--delete")) => {
             query(&["git", "tag", "--sort=-creatordate", "--format=%(refname:short)\t%(creatordate:relative)\t%(subject)"], Parse::Tabs, false)
         }
-        "push" | "pull" | "fetch" if !given(rest) => query(&["git", "remote", "-v"], Parse::Remotes, false),
-        "remote" if matches!(first, Some("remove" | "rm" | "rename" | "show" | "prune" | "get-url" | "set-url" | "update")) && !given(more) => {
+        "push" | "pull" | "fetch" => {
+            let (named, _) = positionals(rest, &["--repo", "-o", "--push-option", "--receive-pack", "--exec", "--depth"]);
+            let deleting = *sub == "push" && has(rest, &["-d", "--delete"]);
+            match named.as_slice() {
+                [] if has(rest, &["--all", "--multiple", "--mirror"]) => None,
+                [] => query(&["git", "remote", "-v"], Parse::Remotes, false),
+                // what goes: the branches here (the one you are on first); what comes or goes away: those of the remote
+                [_] if *sub == "push" && !deleting => branches(Scope::Local),
+                [remote, ..] if deleting || named.len() == 1 => branches(Scope::OfRemote((*remote).to_string())),
+                _ => None,
+            }
+        }
+        "remote" if matches!(first, Some("remove" | "rm" | "rename" | "show" | "prune" | "get-url" | "set-url" | "update" | "set-head" | "set-branches")) && !given(more) => {
             query(&["git", "remote", "-v"], Parse::Remotes, false)
+        }
+        "worktree" if first == Some("add") => {
+            let (named, naming) = positionals(rest, &["-b", "-B", "--reason"]);
+            if naming {
+                return None;
+            }
+            // `add PATH` and then the branch (a new one, with `-b`, starts from the third)
+            match named.len() {
+                2 if has(rest, &["-b", "-B"]) => branches(Scope::All),
+                2 => branches(Scope::Local),
+                _ => None,
+            }
         }
         "worktree" if matches!(first, Some("remove" | "lock" | "unlock" | "move")) && !given(more) => query(&["git", "worktree", "list"], Parse::Worktrees, false),
         "submodule" if matches!(first, Some("update" | "deinit" | "sync" | "set-url" | "set-branch")) && !given(more) => query(&["git", "submodule", "status"], Parse::Submodules, false),
         _ => None,
     }
+}
+
+/// `git log a b` and `git diff a b` take two; more than a reference or two means that it is files.
+fn given_after_ref(rest: &[&str]) -> bool {
+    rest.iter().filter(|w| !w.starts_with('-')).count() >= 2
 }
 
 fn docker(program: &'static str, rest: &[&str]) -> Option<Kind> {
@@ -287,7 +414,10 @@ pub fn preview_argv(kind: &Kind, value: &str, cwd: &str) -> Option<Vec<String>> 
         return None;
     }
     match kind {
-        Kind::Branch => s(&["git", "log", "--oneline", "--decorate", "--color=never", "-n", "8", value, "--"]),
+        Kind::Branch(Scope::OfRemote(remote)) => s(&["git", "log", "--oneline", "--decorate", "--color=never", "-n", "8", &format!("{remote}/{value}"), "--"]),
+        // (a branch that is only in a remote has no name here yet)
+        Kind::Branch(Scope::Switch) => sh("git log --oneline --decorate --color=never -n 8 \"$1\" -- 2>/dev/null || git log --oneline --decorate --color=never -n 8 --remotes=\"*/$1\" --", value),
+        Kind::Branch(_) => s(&["git", "log", "--oneline", "--decorate", "--color=never", "-n", "8", value, "--"]),
         Kind::Process => s(&["ps", "-o", "pid=,user=,etime=,pcpu=,pmem=,args=", "-p", value]),
         Kind::Container { program, .. } => sh(&format!("{program} logs --tail 8 \"$1\" 2>&1"), value),
         Kind::Query(q) if q.argv.first().map(String::as_str) == Some("kubectl") && q.argv.iter().any(|a| a == "pods" || a == "pod") => sh("kubectl logs --tail=8 \"$1\" 2>&1", value),
@@ -323,9 +453,16 @@ pub fn preview_run(argv: &[String], cwd: &str, n: usize, timeout: Duration) -> V
 
 pub fn list(kind: &Kind, cwd: &str) -> Vec<(String, String)> {
     let command = match kind {
-        Kind::Branch => {
+        Kind::Branch(scope) => {
             let mut c = Command::new("git");
-            c.args(["for-each-ref", "--sort=-creatordate", "--format=%(HEAD)\t%(refname:short)\t%(creatordate:relative)\t%(subject)", "refs/heads", "refs/remotes", "refs/tags"]);
+            c.args(["for-each-ref", "--sort=-creatordate", "--format=%(HEAD)\t%(refname)\t%(creatordate:relative)\t%(upstream)\t%(upstream:track,nobracket)\t%(subject)"]);
+            match scope {
+                Scope::All => c.args(["refs/heads", "refs/remotes", "refs/tags"]),
+                Scope::Switch => c.args(["refs/heads", "refs/remotes"]),
+                Scope::Local | Scope::LocalOthers => c.args(["refs/heads"]),
+                Scope::Remote => c.args(["refs/remotes"]),
+                Scope::OfRemote(remote) => c.arg(format!("refs/remotes/{remote}")),
+            };
             c
         }
         Kind::Process => {
@@ -468,16 +605,97 @@ fn read_query(parse: Parse, line: &str) -> Option<(String, String)> {
     }
 }
 
+/// What `git for-each-ref` says of the references, as the list of `scope`.
+fn read_refs(scope: &Scope, output: &str) -> Vec<(String, String)> {
+    struct Ref<'a> {
+        current: bool,
+        /// `heads`, `remotes` or `tags`
+        class: &'a str,
+        name: &'a str,
+        when: &'a str,
+        upstream: &'a str,
+        track: &'a str,
+        subject: &'a str,
+    }
+    let refs: Vec<Ref> = output
+        .lines()
+        .filter_map(|line| {
+            let mut f = line.splitn(6, '\t');
+            let (head, full, when, upstream, track) = (f.next()?, f.next()?, f.next()?, f.next()?, f.next()?);
+            let (class, name) = full.strip_prefix("refs/")?.split_once('/')?;
+            let upstream = upstream.strip_prefix("refs/remotes/").unwrap_or("");
+            let ok = !name.is_empty() && !name.ends_with("/HEAD") && name.chars().all(|c| !c.is_whitespace());
+            ok.then(|| Ref { current: head == "*", class, name, when, upstream, track, subject: f.next().unwrap_or("") })
+        })
+        .collect();
+    // the local branches that are as the remote one they follow
+    let level: Vec<&str> = refs.iter().filter(|r| r.class == "heads" && !r.upstream.is_empty() && r.track.is_empty()).map(|r| r.upstream).collect();
+    let local: Vec<&str> = refs.iter().filter(|r| r.class == "heads").map(|r| r.name).collect();
+    let mut found: Vec<(String, String)> = Vec::new();
+    let mut put = |name: String, mark: String, r: &Ref| {
+        if found.iter().any(|(n, _)| *n == name) {
+            return;
+        }
+        let about = [mark.as_str(), r.when, r.subject].iter().filter(|p| !p.is_empty()).copied().collect::<Vec<_>>().join(" · ");
+        found.push((name, clean(&about)));
+    };
+    for r in &refs {
+        match (scope, r.class) {
+            (Scope::All, "heads") | (Scope::Switch | Scope::LocalOthers, "heads") if r.current => {}
+            (Scope::All | Scope::Switch | Scope::Local | Scope::LocalOthers, "heads") => {
+                let mark = if r.current { "current".to_string() } else { track(r.track) };
+                put(r.name.to_string(), mark, r);
+            }
+            (Scope::All, "remotes") if level.contains(&r.name) => {}
+            (Scope::All | Scope::Remote, "remotes") => put(r.name.to_string(), String::new(), r),
+            (Scope::Switch, "remotes") => {
+                // (as `git switch NAME` finds it: when there is no local branch of that name)
+                if let Some((remote, name)) = r.name.split_once('/') {
+                    if !local.contains(&name) {
+                        put(name.to_string(), remote.to_string(), r);
+                    }
+                }
+            }
+            (Scope::OfRemote(remote), "remotes") => {
+                if let Some(name) = r.name.strip_prefix(&format!("{remote}/")) {
+                    put(name.to_string(), String::new(), r);
+                }
+            }
+            (Scope::All, "tags") => put(r.name.to_string(), String::new(), r),
+            _ => {}
+        }
+    }
+    // the one you are on, before the others (it is what is pushed, renamed...)
+    if matches!(scope, Scope::Local) {
+        if let Some(at) = refs.iter().find(|r| r.current && r.class == "heads").and_then(|c| found.iter().position(|(n, _)| n == c.name)) {
+            let c = found.remove(at);
+            found.insert(0, c);
+        }
+    }
+    found.truncate(1000);
+    found
+}
+
+/// `ahead 2, behind 1` as `↑2 ↓1`; `gone`, when the remote one is no more.
+fn track(said: &str) -> String {
+    said.split(", ")
+        .filter_map(|p| match p.split_once(' ') {
+            Some(("ahead", n)) => Some(format!("↑{n}")),
+            Some(("behind", n)) => Some(format!("↓{n}")),
+            _ => (p == "gone").then(|| "gone".to_string()),
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 fn read(kind: &Kind, output: &str, own: u32) -> Vec<(String, String)> {
+    if let Kind::Branch(scope) = kind {
+        return read_refs(scope, output);
+    }
     let mut found: Vec<(String, String)> = output
         .lines()
         .filter_map(|line| match kind {
-            Kind::Branch => {
-                let mut f = line.splitn(4, '\t');
-                let (head, name, when, subject) = (f.next()?, f.next()?, f.next()?, f.next().unwrap_or(""));
-                // (not the one you are on, nor the `HEAD` of a remote)
-                (head != "*" && !name.is_empty() && !name.ends_with("/HEAD") && name.chars().all(|c| !c.is_whitespace())).then(|| (name.to_string(), clean(&format!("{when} · {subject}"))))
-            }
+            Kind::Branch(_) => None,
             Kind::Process => {
                 let mut f = line.split_whitespace();
                 let (pid, cpu, time) = (f.next()?, f.next()?, f.next()?);
@@ -663,7 +881,7 @@ mod tests {
     #[test]
     fn where_each_goes() {
         for line in ["git switch ", "git checkout ", "ls && git merge --no-ff ", "git branch -d "] {
-            assert_eq!(kind(line), Some(Kind::Branch), "{line}");
+            assert!(matches!(kind(line), Some(Kind::Branch(_))), "{line}");
         }
         assert_eq!(kind("kill -9 "), Some(Kind::Process));
         assert_eq!(kind("sudo kill "), Some(Kind::Process));
@@ -687,9 +905,89 @@ mod tests {
         assert_eq!(q("git remote remove ").parse, Parse::Remotes);
         assert_eq!(q("git worktree remove ").parse, Parse::Worktrees);
         assert_eq!(q("git submodule update --init ").parse, Parse::Submodules);
-        assert_eq!(kind("git push origin "), None);
+        assert_eq!(kind("git push origin main "), None);
         assert_eq!(kind("git stash "), None);
         assert_eq!(kind("git stash pop stash@{1} "), None);
+    }
+
+    fn scope(line: &str) -> Option<Scope> {
+        match kind(line) {
+            Some(Kind::Branch(s)) => Some(s),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn branches_where_they_go() {
+        // switching: local and remote ones; creating: where to start from
+        assert_eq!(scope("git switch "), Some(Scope::Switch));
+        assert_eq!(scope("git switch --detach "), Some(Scope::All));
+        assert_eq!(scope("git switch -c "), None);
+        assert_eq!(scope("git switch -c nueva "), Some(Scope::All));
+        assert_eq!(scope("git switch -c nueva main "), None);
+        assert_eq!(scope("git checkout -b nueva "), Some(Scope::All));
+        assert_eq!(scope("git checkout main "), None);
+        // branch
+        assert_eq!(scope("git branch -d "), Some(Scope::LocalOthers));
+        assert_eq!(scope("git branch -d a "), Some(Scope::LocalOthers));
+        assert_eq!(scope("git branch -dr "), Some(Scope::Remote));
+        assert_eq!(scope("git branch -m "), Some(Scope::Local));
+        assert_eq!(scope("git branch -m vieja "), None);
+        assert_eq!(scope("git branch -u "), Some(Scope::Remote));
+        assert_eq!(scope("git branch --set-upstream-to "), Some(Scope::Remote));
+        assert_eq!(scope("git branch -u origin/x "), Some(Scope::Local));
+        assert_eq!(scope("git branch --unset-upstream "), Some(Scope::Local));
+        assert_eq!(scope("git branch "), None);
+        assert_eq!(scope("git branch nueva "), Some(Scope::All));
+        assert_eq!(scope("git branch --contains "), Some(Scope::All));
+        assert_eq!(scope("git branch --merged "), Some(Scope::All));
+        assert_eq!(scope("git branch -v "), None);
+        // push, pull, fetch
+        assert_eq!(scope("git push -u origin "), Some(Scope::Local));
+        assert_eq!(scope("git push --set-upstream origin "), Some(Scope::Local));
+        assert_eq!(scope("git push origin main "), None);
+        assert_eq!(scope("git push --delete origin "), Some(Scope::OfRemote("origin".into())));
+        assert_eq!(scope("git push origin --delete "), Some(Scope::OfRemote("origin".into())));
+        assert_eq!(scope("git pull origin "), Some(Scope::OfRemote("origin".into())));
+        assert_eq!(scope("git pull --rebase origin "), Some(Scope::OfRemote("origin".into())));
+        assert_eq!(scope("git fetch origin "), Some(Scope::OfRemote("origin".into())));
+        assert_eq!(scope("git fetch --all "), None);
+        assert_eq!(scope("git pull origin main "), None);
+        // merge, rebase, and what else takes one
+        assert_eq!(scope("git merge a "), Some(Scope::All));
+        assert_eq!(scope("git merge -m "), None);
+        assert_eq!(scope("git rebase main "), Some(Scope::All));
+        assert_eq!(scope("git rebase main feat "), None);
+        assert_eq!(scope("git rebase --onto "), Some(Scope::All));
+        assert_eq!(scope("git rebase --onto main "), Some(Scope::All));
+        assert_eq!(scope("git rebase --continue "), None);
+        assert_eq!(scope("git log "), Some(Scope::All));
+        assert_eq!(scope("git diff main "), Some(Scope::All));
+        assert_eq!(scope("git diff main dev "), None);
+        assert_eq!(scope("git reset --hard "), Some(Scope::All));
+        assert_eq!(scope("git reset "), None);
+        assert_eq!(scope("git restore --source "), Some(Scope::All));
+        assert_eq!(scope("git worktree add ../x "), Some(Scope::Local));
+        assert_eq!(scope("git worktree add -b nueva ../x "), Some(Scope::All));
+        assert_eq!(q("git commit --fixup ").parse, Parse::Tabs);
+        assert_eq!(q("git remote set-head ").parse, Parse::Remotes);
+    }
+
+    #[test]
+    fn what_the_branches_say() {
+        let refs = "*\trefs/heads/main\t1 day ago\trefs/remotes/origin/main\t\tm\n \trefs/heads/dev\t2 days ago\trefs/remotes/origin/dev\tahead 2, behind 1\td\n \trefs/heads/old\t3 days ago\trefs/remotes/origin/old\tgone\to\n \trefs/remotes/origin/main\t1 day ago\t\t\tm\n \trefs/remotes/origin/dev\t2 days ago\t\t\td\n \trefs/remotes/origin/new\t5 hours ago\t\t\tn\n \trefs/remotes/origin/HEAD\t1 day ago\t\t\tx\n \trefs/remotes/up/other\t4 days ago\t\t\tz\n \trefs/tags/v1\t9 days ago\t\t\tt\n";
+        let names = |scope: Scope| read_refs(&scope, refs).into_iter().map(|(n, _)| n).collect::<Vec<_>>();
+        // (the one you are on is not offered to go to; origin/main is what main is)
+        assert_eq!(names(Scope::All), ["dev", "old", "origin/dev", "origin/new", "up/other", "v1"]);
+        assert_eq!(names(Scope::Switch), ["dev", "old", "new", "other"]);
+        assert_eq!(names(Scope::Local), ["main", "dev", "old"]);
+        assert_eq!(names(Scope::LocalOthers), ["dev", "old"]);
+        assert_eq!(names(Scope::Remote), ["origin/main", "origin/dev", "origin/new", "up/other"]);
+        assert_eq!(names(Scope::OfRemote("origin".into())), ["main", "dev", "new"]);
+        let said = read_refs(&Scope::Local, refs);
+        assert_eq!(said[0].1, "current · 1 day ago · m");
+        assert_eq!(said[1].1, "↑2 ↓1 · 2 days ago · d");
+        assert_eq!(said[2].1, "gone · 3 days ago · o");
     }
 
     #[test]
@@ -749,8 +1047,8 @@ mod tests {
 
     #[test]
     fn what_there_is() {
-        let branches = "*\tmain\t2 days ago\tone\n \tfeature/x\t1 hour ago\ttwo\n \torigin/HEAD\tx\ty\n";
-        assert_eq!(read(&Kind::Branch, branches, 1), [("feature/x".to_string(), "1 hour ago · two".to_string())]);
+        let branches = "*\trefs/heads/main\t2 days ago\t\t\tone\n \trefs/heads/feature/x\t1 hour ago\t\t\ttwo\n \trefs/remotes/origin/HEAD\tx\t\t\ty\n";
+        assert_eq!(read(&Kind::Branch(Scope::All), branches, 1), [("feature/x".to_string(), "1 hour ago · two".to_string())]);
         let ps = "    7  0.0 01:02 vim a b\n   1 0 0 me\n";
         assert_eq!(read(&Kind::Process, ps, 1), [("7".to_string(), "  0.0%    01:02  vim a b".to_string())]);
         let docker = "web\tnginx\tUp 2 hours\n";
@@ -895,12 +1193,43 @@ mod preview_tests {
 
     #[test]
     fn what_to_show_of_each() {
-        let argv = preview_argv(&Kind::Branch, "main", ".").unwrap();
+        let argv = preview_argv(&Kind::Branch(Scope::All), "main", ".").unwrap();
         assert_eq!(argv[..3], ["git", "log", "--oneline"]);
+        assert_eq!(preview_argv(&Kind::Branch(Scope::OfRemote("up".into())), "x", ".").unwrap().last().map(String::as_str), Some("--"));
+        assert!(preview_argv(&Kind::Branch(Scope::Switch), "x", ".").unwrap().iter().any(|a| a.contains("--remotes")));
         assert!(preview_argv(&Kind::Process, "123", ".").is_some());
-        assert!(preview_argv(&Kind::Branch, "-D", ".").is_none());
+        assert!(preview_argv(&Kind::Branch(Scope::All), "-D", ".").is_none());
         assert!(preview_argv(&Kind::Env, "HOME", ".").is_none());
         let found = preview_run(&["sh".to_string(), "-c".to_string(), "printf 'a\\tb\\n\\033[31mred\\nc\\nd\\n'".to_string()], ".", 3, Duration::from_secs(5));
         assert_eq!(found, vec!["a b", "[31mred", "c"]);
+    }
+}
+
+#[cfg(test)]
+mod real_git_tests {
+    use super::*;
+
+    #[test]
+    fn the_list_of_a_real_repository() {
+        let dir = std::env::temp_dir().join(format!("brash-refs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let git = |args: &[&str]| {
+            let ok = Command::new("git").args(["-c", "user.name=a", "-c", "user.email=a@b", "-c", "init.defaultBranch=main"]).args(args).current_dir(&dir).output().map(|o| o.status.success()).unwrap_or(false);
+            assert!(ok, "git {args:?}");
+        };
+        git(&["init", "-q"]);
+        git(&["commit", "-q", "--allow-empty", "-m", "one"]);
+        git(&["branch", "dev"]);
+        git(&["tag", "v1"]);
+        let cwd = dir.to_str().unwrap();
+        let names = |scope: Scope| list(&Kind::Branch(scope), cwd).into_iter().map(|(n, _)| n).collect::<Vec<_>>();
+        let mut all = names(Scope::All);
+        all.sort();
+        assert_eq!(all, ["dev", "v1"]);
+        assert_eq!(names(Scope::Local)[0], "main");
+        assert_eq!(names(Scope::Switch), ["dev"]);
+        assert!(names(Scope::OfRemote("origin".into())).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
