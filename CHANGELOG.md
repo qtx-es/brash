@@ -3,6 +3,10 @@
 `brash-update` prints the entries of the versions after yours before it offers to update.
 The headings are the version numbers (`## 0.1.5`); keep them that way.
 
+## 0.1.48
+
+- **Fixed:** `brash-decode` with nothing after it was passed to the shell, which said `command not found`; it now says what it takes.
+
 ## 0.1.47
 
 - **Fixed:** `Alt+→` never had a directory to go to after `Alt+←`: the list of the ones after was emptied when the shell that stays

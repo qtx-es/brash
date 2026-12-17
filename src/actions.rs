@@ -826,7 +826,8 @@ impl App {
                     _ => Err("there are not two commands to compare".to_string()),
                 }
             }
-            "brash-decode" if !rest.is_empty() => crate::decode::decode(rest, crate::recall::now()).ok_or_else(|| "not a timestamp, base64, a JWT or %-escapes".to_string()),
+            "brash-decode" if rest.is_empty() => Err("brash-decode TEXT (a timestamp, base64, a JWT or %-escapes)".to_string()),
+            "brash-decode" => crate::decode::decode(rest, crate::recall::now()).ok_or_else(|| "not a timestamp, base64, a JWT or %-escapes".to_string()),
             // (yours, if you have one, wins)
             "recipe" if !crate::executor::is_alias("recipe") && !crate::session::has_name("recipe") && !crate::completion::on_path("recipe") => match self.recipe(rest) {
                 Ok(Some(lines)) => Ok(lines),
