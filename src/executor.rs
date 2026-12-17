@@ -494,6 +494,26 @@ pub fn expand_builtin_alias(command: &str) -> String {
     expand_builtin_alias_in(&all_aliases(), command)
 }
 
+/// The path of the slave side of the terminal whose master is `fd` (null if it cannot be told). `ptsname_r` is not
+/// in macOS: there the name is in a buffer of the library, which is read at once.
+///
+/// # Safety
+/// `fd` must be an open pseudo-terminal master; the pointer is good until the next call (it points into a buffer that is
+/// kept by thread on Linux, and by the library elsewhere).
+#[cfg(any(target_os = "linux", target_os = "android"))]
+unsafe fn pts_name(fd: libc::c_int) -> *const libc::c_char {
+    thread_local! { static NAME: std::cell::RefCell<[libc::c_char; 128]> = const { std::cell::RefCell::new([0; 128]) }; }
+    NAME.with(|n| {
+        let mut n = n.borrow_mut();
+        if libc::ptsname_r(fd, n.as_mut_ptr(), n.len()) == 0 { n.as_ptr() } else { std::ptr::null() }
+    })
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
+unsafe fn pts_name(fd: libc::c_int) -> *const libc::c_char {
+    libc::ptsname(fd)
+}
+
 pub struct PtyHandle {
     pub master: Box<dyn portable_pty::MasterPty + Send>,
     pub writer: Box<dyn std::io::Write + Send>,
@@ -510,13 +530,13 @@ impl PtyHandle {
     /// It has to be done from the slave side: from the master, a line that is waiting is not dropped.
     pub fn discard_input(&self) {
         let Some(fd) = self.master.as_raw_fd() else { return };
-        let mut name = [0 as libc::c_char; 128];
-        // SAFETY: `fd` is the open master of this terminal and `name` is as long as `ptsname_r` is told
+        // SAFETY: `fd` is the open master of this terminal; the name is read at once, before anything else asks for one
         unsafe {
-            if libc::ptsname_r(fd, name.as_mut_ptr(), name.len()) != 0 {
+            let name = pts_name(fd);
+            if name.is_null() {
                 return;
             }
-            let slave = libc::open(name.as_ptr(), libc::O_RDWR | libc::O_NOCTTY);
+            let slave = libc::open(name, libc::O_RDWR | libc::O_NOCTTY);
             if slave >= 0 {
                 libc::tcflush(slave, libc::TCIFLUSH);
                 libc::close(slave);
