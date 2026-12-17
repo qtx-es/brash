@@ -822,11 +822,11 @@ fn render_bar(frame: &mut Frame, app: &App, area: Rect) {
         let y = if app.config.mode.lines().0 { area.y } else { area.y + area.height.saturating_sub(1) };
         crate::fx::sweep(frame.buffer_mut(), area, y, t, th.accent);
     }
-    // after a failure the command shakes where it was shown (after the prompt and the spinner), as long as it was
+    // after a failure the command shakes right after the prompt, where a line typed would start (not running: no spinner)
     if let Some((level, seed)) = app.glitch_state().filter(|_| app.input_chars.is_empty() && !app.is_running()) {
         let (top, _) = app.config.mode.lines();
         let y = area.y + u16::from(top);
-        let x = area.x + (prompt_width(app) as u16 + 2).min(area.width);
+        let x = area.x + (prompt_width(app) as u16).min(area.width);
         let len = (app.glitch_cmd.chars().count() as u16).min(area.right().saturating_sub(x));
         if len > 0 && y < area.bottom() {
             let rect = Rect::new(x, y, len, 1);

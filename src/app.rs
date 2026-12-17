@@ -2382,7 +2382,10 @@ impl App {
         // a shell that is still reading its startup files is not typed to: it gets the command when it says it is ready
         match self.session.as_mut().filter(|s| !s.ready) {
             Some(shell) => shell.queued = Some(line),
-            None => handle.write_input(&line),
+            None => {
+                handle.discard_input();
+                handle.write_input(&line);
+            }
         }
         self.begin_run(handle, command.to_string(), prev_last, old_git);
         if full_terminal {
@@ -2453,6 +2456,7 @@ impl App {
             // the first mark: the startup files are done, and a command that was waiting is typed now
             let queued = self.session.as_mut().and_then(|s| s.queued.take());
             if let (Some(line), Some(handle)) = (queued, self.pty_handle.as_mut()) {
+                handle.discard_input();
                 handle.write_input(&line);
             }
             return;

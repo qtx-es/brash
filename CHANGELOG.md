@@ -3,6 +3,14 @@
 `brash-update` prints the entries of the versions after yours before it offers to update.
 The headings are the version numbers (`## 0.1.5`); keep them that way.
 
+## 0.1.45
+
+- **Fixed:** a key pressed while a command ran (an arrow, a letter) and that the command did not read was glued to the front
+  of the next command, which then failed with `$'\E[A.': command not found` (or with the command you typed, `rust: command not found`, as if
+  it were another). What is waiting in the terminal is now dropped before the next line goes to the shell.
+- **Fixed:** the glitch after a failure drew the failed command two columns to the right of where the line starts, over the suggestion
+  of the empty line (`rust` showed as `rurust`).
+
 ## 0.1.44
 
 - A script that only passes on to an agent (`exec claude --yes "$@"`) counts as an alias: the

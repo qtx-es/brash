@@ -505,6 +505,25 @@ impl PtyHandle {
         let _ = self.writer.write_all(data);
     }
 
+    /// Drop what was typed to the terminal and nobody read (an arrow key pressed while a program that does not read
+    /// its input was running): it would be glued to the front of the next line the shell gets (`\E[A.` as a command).
+    /// It has to be done from the slave side: from the master, a line that is waiting is not dropped.
+    pub fn discard_input(&self) {
+        let Some(fd) = self.master.as_raw_fd() else { return };
+        let mut name = [0 as libc::c_char; 128];
+        // SAFETY: `fd` is the open master of this terminal and `name` is as long as `ptsname_r` is told
+        unsafe {
+            if libc::ptsname_r(fd, name.as_mut_ptr(), name.len()) != 0 {
+                return;
+            }
+            let slave = libc::open(name.as_ptr(), libc::O_RDWR | libc::O_NOCTTY);
+            if slave >= 0 {
+                libc::tcflush(slave, libc::TCIFLUSH);
+                libc::close(slave);
+            }
+        }
+    }
+
     /// How the terminal of the command is set now: (lines are sent whole, what is typed is shown).
     pub fn modes(&self) -> Option<(bool, bool)> {
         let fd = self.master.as_raw_fd()?;
