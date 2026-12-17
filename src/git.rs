@@ -615,8 +615,9 @@ mod tests {
         let seen = std::cell::RefCell::new(Vec::new());
         let whole = gather_progressive(&cwd, &|| true, GitInfo::default(), &|i| seen.borrow_mut().push(i.clone()));
         let seen = seen.into_inner();
-        // one publication for each part that came, the first of them with the status already in
-        assert_eq!(seen.len(), 4);
+        // nothing is published before the status is in (the other parts may come before it, and wait for it): from one
+        // publication to four, the first of them with the status already in
+        assert!((1..=4).contains(&seen.len()), "{}", seen.len());
         assert_eq!(seen[0].state, GitState::Clean);
         assert_eq!(seen.last(), Some(&whole));
         assert_eq!(whole, gather(&cwd));
