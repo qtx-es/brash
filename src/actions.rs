@@ -562,7 +562,8 @@ impl App {
             if back { &mut self.dir_forward } else { &mut self.dir_back }.push(here);
             self.moving = true;
             self.run_command(format!("cd {}", crate::completion::escape_path(&target)));
-            self.moving = false;
+            // (with the shell that stays the directory changes when the command ends, not now: `on_pty_exit` ends it)
+            self.moving = self.is_running();
             return;
         }
     }

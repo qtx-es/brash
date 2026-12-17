@@ -1603,6 +1603,8 @@ impl App {
     }
 
     pub fn on_pty_exit(&mut self, exit_code: u32) {
+        // the directory has changed by now (`cd_step`): what comes next is not part of that walk
+        self.moving = false;
         self.progress = None;
         (self.waiting, self.ask_keys) = (None, 0);
         let remaining = self.running_line_buffer.flush();
