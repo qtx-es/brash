@@ -754,12 +754,18 @@ impl App {
     pub fn refresh_git_state(&self) {
         let gen = self.git_gen.fetch_add(1, Ordering::SeqCst) + 1;
         let (slot, gens, cwd) = (self.git_info.clone(), self.git_gen.clone(), self.cwd.clone());
+        // what is known stays until what replaces it comes (`set_cwd` clears it when the repository is another)
+        let base = self.git_info();
         std::thread::spawn(move || {
+            let wanted = || gens.load(Ordering::SeqCst) == gen;
             // a newer request makes this one pointless: stop between two `git` calls
-            let info = crate::git::gather_while(&cwd, &|| gens.load(Ordering::SeqCst) == gen);
-            if gens.load(Ordering::SeqCst) == gen {
-                *slot.lock().unwrap_or_else(|e| e.into_inner()) = info;
-            }
+            let publish = |info: &GitInfo| {
+                if wanted() {
+                    *slot.lock().unwrap_or_else(|e| e.into_inner()) = info.clone();
+                }
+            };
+            let info = crate::git::gather_progressive(&cwd, &wanted, base, &publish);
+            publish(&info);
         });
     }
 
@@ -1192,7 +1198,11 @@ impl App {
             self.prev_cwd = Some(std::mem::take(&mut self.cwd));
         }
         self.git_branch = get_git_branch(&new_cwd);
-        *self.git_info.lock().unwrap_or_else(|e| e.into_inner()) = GitInfo::default();
+        // (inside the same repository what is known of it stays, and is corrected when the new answer comes)
+        let before = if self.cwd.is_empty() { self.prev_cwd.as_deref().unwrap_or("") } else { &self.cwd };
+        if !crate::git::same_repo(before, &new_cwd) {
+            *self.git_info.lock().unwrap_or_else(|e| e.into_inner()) = GitInfo::default();
+        }
         self.cwd = new_cwd;
         self.refresh_git_state();
         self.check_project();

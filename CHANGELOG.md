@@ -3,6 +3,13 @@
 `brash-update` prints the entries of the versions after yours before it offers to update.
 The headings are the version numbers (`## 0.1.5`); keep them that way.
 
+## 0.1.46
+
+- Changing directory inside a repository is lighter: the `git` calls that fill the bar (`status`, `stash`, `describe --tags`, the remote) run at the
+  same time instead of one after another, and the state is shown as soon as `status` answers; the tag, the stashes and the remote are added as they come.
+  In a big repository, or on a slow disk, a slow `describe` no longer holds back the rest.
+- Going to another directory of the same repository keeps what the bar knew of it until the new answer comes, instead of leaving the git part empty.
+
 ## 0.1.45
 
 - **Fixed:** a key pressed while a command ran (an arrow, a letter) and that the command did not read was glued to the front

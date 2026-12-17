@@ -245,6 +245,22 @@ pub fn gather(cwd: &str) -> GitInfo {
 /// Like `gather`, but it gives up (with `GitInfo::default()`) between two `git` calls as soon as
 /// `wanted()` says the answer is no longer needed: the directory changed, a newer request exists.
 pub fn gather_while(cwd: &str, wanted: &dyn Fn() -> bool) -> GitInfo {
+    gather_progressive(cwd, wanted, GitInfo::default(), &|_| {})
+}
+
+/// What one of the `git` calls of `gather_progressive` found.
+enum Part {
+    Status(Option<String>),
+    Stash(u32),
+    Tag(Option<String>),
+    Remote(Option<String>),
+}
+
+/// Like `gather_while`, but the `git` calls run at the same time and what is known is given to `publish` as it
+/// arrives, so the slow ones (`describe` walks the history; `status` reads the work tree) do not hold back the rest.
+/// It starts from `base` (what was known of this repository: it stays until what replaces it is there) and
+/// returns the whole of it.
+pub fn gather_progressive(cwd: &str, wanted: &dyn Fn() -> bool, base: GitInfo, publish: &dyn Fn(&GitInfo)) -> GitInfo {
     // top directory and git directory, one per line
     let Some(dirs) = git_out(cwd, &["rev-parse", "--show-toplevel", "--absolute-git-dir"]) else {
         return GitInfo::default();
@@ -255,31 +271,75 @@ pub fn gather_while(cwd: &str, wanted: &dyn Fn() -> bool) -> GitInfo {
         return GitInfo::default();
     }
 
-    let status = git_run(cwd, &["status", "--porcelain=v2", "--branch", "--untracked-files=normal"])
-        .map(|o| String::from_utf8_lossy(&o).to_string());
-    let Some(status) = status else { return GitInfo::default() };
-    let mut info = parse_status_v2(&status);
-
+    let mut info = base;
     info.repo = Path::new(&top).file_name().map(|n| n.to_string_lossy().to_string());
     info.repo_path = relative_to(Path::new(&top), Path::new(cwd));
     info.operation = operation_in(Path::new(&git_dir));
-    if !wanted() {
-        return GitInfo::default();
+
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::scope(|scope| {
+        let send = |part: Part, tx: &std::sync::mpsc::Sender<Part>| {
+            let _ = tx.send(part);
+        };
+        let t = tx.clone();
+        scope.spawn(move || {
+            let text = git_run(cwd, &["status", "--porcelain=v2", "--branch", "--untracked-files=normal"]).map(|o| String::from_utf8_lossy(&o).to_string());
+            send(Part::Status(text), &t);
+        });
+        let t = tx.clone();
+        scope.spawn(move || {
+            let n = git_out(cwd, &["rev-list", "--walk-reflogs", "--count", "refs/stash"]).and_then(|n| n.parse().ok()).unwrap_or(0);
+            send(Part::Stash(n), &t);
+        });
+        let t = tx.clone();
+        scope.spawn(move || send(Part::Tag(git_out(cwd, &["describe", "--tags"])), &t));
+        let t = tx;
+        scope.spawn(move || {
+            let remote = git_out(cwd, &["config", "--get", "remote.origin.url"])
+                .or_else(|| {
+                    let first = git_out(cwd, &["remote"])?.lines().next()?.to_string();
+                    git_out(cwd, &["remote", "get-url", &first])
+                })
+                .map(|u| normalize_remote(&u));
+            send(Part::Remote(remote), &t);
+        });
+
+        let mut missing = 4;
+        let mut status_seen = false;
+        while missing > 0 {
+            let Ok(part) = rx.recv() else { break };
+            missing -= 1;
+            if !wanted() {
+                return GitInfo::default();
+            }
+            match part {
+                Part::Status(None) => return GitInfo::default(),
+                Part::Status(Some(text)) => {
+                    let mut fresh = parse_status_v2(&text);
+                    (fresh.stash, fresh.tag, fresh.remote) = (info.stash, info.tag.take(), info.remote.take());
+                    (fresh.repo, fresh.repo_path, fresh.operation) = (info.repo.take(), std::mem::take(&mut info.repo_path), info.operation.take());
+                    info = fresh;
+                    status_seen = true;
+                }
+                Part::Stash(n) => info.stash = n,
+                Part::Tag(t) => info.tag = t,
+                Part::Remote(r) => info.remote = r,
+            }
+            // (what the status says is what the bar waits for: the rest is added to it as it comes)
+            if status_seen {
+                publish(&info);
+            }
+        }
+        info.clone()
+    })
+}
+
+/// Whether the two directories are in the same repository (the same git directory).
+pub fn same_repo(a: &str, b: &str) -> bool {
+    match (find_git_dir(Path::new(a)), find_git_dir(Path::new(b))) {
+        (Some(x), Some(y)) => x == y,
+        _ => false,
     }
-    info.stash = git_out(cwd, &["rev-list", "--walk-reflogs", "--count", "refs/stash"])
-        .and_then(|n| n.parse().ok())
-        .unwrap_or(0);
-    info.tag = git_out(cwd, &["describe", "--tags"]);
-    if !wanted() {
-        return GitInfo::default();
-    }
-    info.remote = git_out(cwd, &["config", "--get", "remote.origin.url"])
-        .or_else(|| {
-            let first = git_out(cwd, &["remote"])?.lines().next()?.to_string();
-            git_out(cwd, &["remote", "get-url", &first])
-        })
-        .map(|u| normalize_remote(&u));
-    info
 }
 
 #[cfg(test)]
@@ -545,6 +605,27 @@ mod tests {
         assert_eq!(i, GitInfo::default());
         assert!(calls.get() >= 2);
         assert_eq!(gather_while(&cwd, &|| true).state, GitState::Clean);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn what_is_known_comes_in_steps_and_ends_as_the_whole() {
+        let d = repo("steps");
+        let cwd = d.to_string_lossy().to_string();
+        let seen = std::cell::RefCell::new(Vec::new());
+        let whole = gather_progressive(&cwd, &|| true, GitInfo::default(), &|i| seen.borrow_mut().push(i.clone()));
+        let seen = seen.into_inner();
+        // one publication for each part that came, the first of them with the status already in
+        assert_eq!(seen.len(), 4);
+        assert_eq!(seen[0].state, GitState::Clean);
+        assert_eq!(seen.last(), Some(&whole));
+        assert_eq!(whole, gather(&cwd));
+        // what was known stays while the new answer is on its way, and the answer replaces it
+        let old = GitInfo { stash: 7, tag: Some("old".into()), ..GitInfo::default() };
+        let again = gather_progressive(&cwd, &|| true, old, &|_| {});
+        assert_eq!((again.stash, again.tag), (whole.stash, whole.tag));
+        assert!(same_repo(&cwd, &cwd));
+        assert!(!same_repo(&cwd, &std::env::temp_dir().join("brash-no-repo-here").to_string_lossy()));
         let _ = std::fs::remove_dir_all(&d);
     }
 }
