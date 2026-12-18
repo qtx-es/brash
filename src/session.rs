@@ -171,12 +171,28 @@ __brash_own_pagers() {{
         if [ -n "${{!o+x}}" ]; then export "$v=${{!o}}"; else unset "$v"; fi
     done
 }}
+# for a command that pages its output only when it is long: `less` leaves at once if it fits (`F`, and not `X`, which
+# would keep it from using the screen when it does not)
+__brash_less() {{
+    __brash_less_had=${{LESS+1}}
+    __brash_less_was=$LESS
+    __brash_l=${{LESS-R}}
+    __brash_l=${{__brash_l#-}}
+    export LESS="F${{__brash_l//X/}}"
+    __brash_less_on=1
+}}
+__brash_less_back() {{
+    [ -n "$__brash_less_on" ] || return 0
+    unset __brash_less_on
+    if [ -n "$__brash_less_had" ]; then export LESS="$__brash_less_was"; else unset LESS; fi
+}}
 __brash_ret() {{ return "$1"; }}
 __brash_user_pc=("${{PROMPT_COMMAND[@]}}")
 unset PROMPT_COMMAND
 trap {remove} EXIT
 __brash_mark() {{
     stty -echo 2>/dev/null
+    __brash_less_back
     export {quiet}
     command env -0 >| {env} 2>/dev/null
     compgen -A alias -A function >| {names_file} 2>/dev/null
@@ -249,11 +265,27 @@ __brash_own_pagers() {{
         if (( ${{+__brash_pagers[$v]}} )); then export "$v=${{__brash_pagers[$v]}}"; else unset $v; fi
     done
 }}
+# for a command that pages its output only when it is long: `less` leaves at once if it fits (`F`, and not `X`, which
+# would keep it from using the screen when it does not)
+__brash_less() {{
+    __brash_less_had=${{LESS+1}}
+    __brash_less_was=$LESS
+    __brash_l=${{LESS-R}}
+    __brash_l=${{__brash_l#-}}
+    export LESS="F${{__brash_l//X/}}"
+    __brash_less_on=1
+}}
+__brash_less_back() {{
+    [ -n "$__brash_less_on" ] || return 0
+    unset __brash_less_on
+    if [ -n "$__brash_less_had" ]; then export LESS="$__brash_less_was"; else unset LESS; fi
+}}
 __brash_ret() {{ return $1 }}
 __brash_first() {{ __brash_ec=$? }}
 __brash_mark() {{
     stty -echo 2>/dev/null
     PROMPT= RPROMPT= PS2=
+    __brash_less_back
     export {quiet}
     command env -0 >| {env} 2>/dev/null
     print -rl -- ${{(k)aliases}} ${{(k)functions}} >| {names_file} 2>/dev/null
@@ -386,13 +418,17 @@ impl Shell {
 
     /// Prepare `command`, to be run in `cwd`, and return what is typed to the shell to run it.
     /// `full_terminal`: a program that has the screen to itself, with the pagers it likes.
-    pub fn command(&mut self, command: &str, cwd: &str, full_terminal: bool) -> std::io::Result<Vec<u8>> {
+    /// `paged`: a command whose pager is to be used, but only if what it prints does not fit in the screen.
+    pub fn command(&mut self, command: &str, cwd: &str, full_terminal: bool, paged: bool) -> std::io::Result<Vec<u8>> {
         let mut text = String::from("stty echo 2>/dev/null\n");
         // (only if it is elsewhere: a `cd` to where it is would lose where `cd -` goes)
         let cwd = shell_quote(cwd);
         text.push_str(&format!("[ \"$PWD\" = {cwd} ] || cd -- {cwd}\n"));
-        if full_terminal {
+        if full_terminal || paged {
             text.push_str("__brash_own_pagers\n");
+        }
+        if paged && !full_terminal {
+            text.push_str("__brash_less\n");
         }
         // what the shell is to know before it runs this (an alias that was just made)
         for line in std::mem::take(&mut self.pending) {
@@ -547,7 +583,7 @@ mod tests {
     fn the_files_are_private_and_go_with_it() {
         use std::os::unix::fs::PermissionsExt;
         let mut s = Shell::new(Kind::Bash).unwrap();
-        let line = s.command("echo hi", "/there's", false).unwrap();
+        let line = s.command("echo hi", "/there's", false, false).unwrap();
         let line = String::from_utf8(line).unwrap();
         assert!(line.starts_with(". ") && line.contains("/cmd") && line.ends_with('\n'), "{line}");
         let dir = s.dir.clone();

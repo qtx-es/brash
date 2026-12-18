@@ -775,6 +775,21 @@ fn git_interactive(cmd: &str) -> bool {
     }
 }
 
+/// Does `command` write through a pager when it is long (`git log`, `git diff`...)? It is no
+/// full-screen program: only if the pager takes the screen (what is long) does it have it.
+pub fn pages(command: &str) -> bool {
+    let toks: Vec<&str> = command.split_whitespace().collect();
+    if toks.first() != Some(&"git") {
+        return false;
+    }
+    // (after the options of `git` itself: `-C dir`, `-c key=value`)
+    let mut i = 1;
+    while i < toks.len() && toks[i].starts_with('-') {
+        i += if matches!(toks[i], "-C" | "-c") { 2 } else { 1 };
+    }
+    matches!(toks.get(i).map(|t| t.trim_end_matches([';', '&', '|'])), Some("log" | "diff" | "show" | "blame" | "reflog"))
+}
+
 fn needs_passthrough_base(command: &str) -> bool {
     use regex::Regex;
     use std::sync::OnceLock;
@@ -804,7 +819,7 @@ fn needs_passthrough_base(command: &str) -> bool {
             r"^(redis-cli|mongosh|mongo|cqlsh|clickhouse-client|sqlcmd|duckdb|R|julia|scala|clj|lein|bc|dc|octave|gnuplot|maxima|sbcl|swipl|racket|guile|ts-node|php -a|perl -de0)\b|",
             // commands that open an editor or ask step by step
             r"^(crontab -e|kubectl (edit|attach)|systemctl edit|docker (compose |-compose )?(exec|run|attach|login)|docker-compose (exec|run)|ssh-keygen|ssh-copy-id|ssh-add|gh auth login|aws configure|az login|gcloud auth login|npm (init|login|adduser)|yarn init|gpg --(gen-key|full-gen-key|edit-key))\b|",
-            r"^(git (log|diff|show|stash (show|pop|apply)|rebase -i))\b"
+            r"^(git (stash (show|pop|apply)|rebase -i))\b"
         )).unwrap()
     });
 
@@ -1156,6 +1171,16 @@ mod tests {
                   "claude", "k9s", "redis-cli", "crontab -e", "git commit", "git commit --amend", "git add -p",
                   "docker compose exec web sh", "ssh-keygen -t ed25519", "npm init", "gh auth login"] {
             assert!(p(c), "{c} should be passthrough");
+        }
+    }
+
+    #[test]
+    fn what_pages_is_not_full_screen() {
+        for c in ["git diff; echo N$((1+1))", "git log", "git diff --stat", "git -C /x show HEAD", "git -c color.ui=always log -p"] {
+            assert!(super::pages(c) && !p(c), "{c}");
+        }
+        for c in ["git status", "git commit", "git branch", "ls", "echo git log"] {
+            assert!(!super::pages(c), "{c}");
         }
     }
 

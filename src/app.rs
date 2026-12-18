@@ -2225,7 +2225,7 @@ impl App {
 
         // (an agent behind an alias is one too)
         let full_terminal = force_passthrough || needs_passthrough(&exec) || crate::executor::runs_agent(&exec);
-        if self.wants_session() && self.run_in_session(&trimmed, &exec, full_terminal, old_git.clone(), prev_last) {
+        if self.wants_session() && self.run_in_session(&trimmed, &exec, full_terminal, crate::executor::pages(&exec), old_git.clone(), prev_last) {
             return;
         }
 
@@ -2384,11 +2384,11 @@ impl App {
     }
 
     /// False if the shell could not take the command (it is then run on its own).
-    fn run_in_session(&mut self, command: &str, exec: &str, full_terminal: bool, old_git: GitInfo, prev_last: Option<LastRun>) -> bool {
+    fn run_in_session(&mut self, command: &str, exec: &str, full_terminal: bool, paged: bool, old_git: GitInfo, prev_last: Option<LastRun>) -> bool {
         self.start_session();
         let cwd = self.cwd.clone();
         let Some(shell) = self.session.as_mut() else { return false };
-        let Ok(line) = shell.command(exec, &cwd, full_terminal) else { return false };
+        let Ok(line) = shell.command(exec, &cwd, full_terminal, paged) else { return false };
         let Some(mut handle) = shell.idle.take() else { return false };
         handle.resize(self.term_cols, self.term_rows);
         // a shell that is still reading its startup files is not typed to: it gets the command when it says it is ready

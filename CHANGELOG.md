@@ -3,6 +3,11 @@
 `brash-update` prints the entries of the versions after yours before it offers to update.
 The headings are the version numbers (`## 0.1.5`); keep them that way.
 
+## 0.1.50
+
+- **Fixed:** `git diff`, `git log` and `git show` took the whole terminal (the bar went and came back) even when there was nothing to see or it
+  fitted. They now use the pager only when the output does not fit the screen.
+
 ## 0.1.49
 
 - **Git, the branches of `Tab`.** The list now follows what the command takes: `git switch` offers the local branches and those that are only

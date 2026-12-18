@@ -2090,3 +2090,41 @@ fn a_flood_shows_its_end_and_keeps_all_of_it() {
     }
     assert!(s.wait_for_any(&["1/1"], Duration::from_secs(10)), "{:?}", s.text());
 }
+
+/// The report: `git diff` took the whole terminal (the bar went and came back) when there was nothing to see or it fitted.
+#[test]
+fn a_command_that_pages_leaves_the_screen_alone_unless_it_is_long() {
+    let d = scratch("pages");
+    let run = |args: &[&str]| assert!(std::process::Command::new("git").args(["-c", "user.name=a", "-c", "user.email=a@b"]).args(args).current_dir(&d).status().unwrap().success(), "git {args:?}");
+    run(&["init", "-q"]);
+    std::fs::write(d.join("a"), "1\n2\n3\n").unwrap();
+    run(&["add", "a"]);
+    run(&["commit", "-q", "-m", "x"]);
+
+    let s = Session::start("pages", "", &[], &[("SHELL", "/bin/bash")]);
+    wait_ready(&s);
+    s.send(format!("cd {}\r", d.display()).as_bytes());
+    // what a program that took the terminal leaves behind when it ends
+    let took = |s: &Session| s.text().contains("\x1b[?1002l");
+
+    s.clear();
+    s.send(b"git diff; echo NOTHING$((1+1))\r");
+    assert!(s.wait_for("NOTHING2", Duration::from_secs(20)), "{:?}", s.text());
+    assert!(!took(&s), "nothing to see, and the terminal was taken: {:?}", s.text());
+
+    std::fs::write(d.join("a"), "1\n2\n3\n4\n").unwrap();
+    s.clear();
+    s.send(b"git diff; echo SHORT$((1+1))\r");
+    assert!(s.wait_for("SHORT2", Duration::from_secs(20)), "{:?}", s.text());
+    assert!(!took(&s), "it fitted, and the terminal was taken: {:?}", s.text());
+    assert!(s.text().contains('4'), "{:?}", s.text());
+
+    // long: the pager has the screen, `q` gives it back
+    let long: String = (1..=300).map(|n| format!("{n}\n")).collect();
+    std::fs::write(d.join("a"), long).unwrap();
+    s.clear();
+    s.send(b"git diff; echo LONG$((1+1))\r");
+    assert!(s.wait_for("\x1b[?1049h", Duration::from_secs(20)), "a long diff did not get the pager: {:?}", s.text());
+    s.send(b"q");
+    assert!(s.wait_for("LONG2", Duration::from_secs(20)), "{:?}", s.text());
+}
