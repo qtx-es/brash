@@ -61,8 +61,8 @@ fn collect_path_commands() -> Vec<String> {
     v
 }
 
-/// Where the word under the cursor starts: after the last space that is not escaped (`a\ b`) and
-/// not inside quotes (`"a b`).
+/// Where the word under the cursor starts: after the last space, or operator of the shell (`a|b`,
+/// `>file`, `$(cmd`), that is not escaped (`a\ b`) and not inside quotes (`"a b`).
 pub fn get_word_boundary(chars: &[char], cursor: usize) -> usize {
     let mut start = 0;
     let mut quote: Option<char> = None;
@@ -78,11 +78,41 @@ pub fn get_word_boundary(chars: &[char], cursor: usize) -> usize {
             }
         } else if c == '\'' || c == '"' {
             quote = Some(c);
-        } else if c == ' ' || c == '\t' || c == '\n' {
+        } else if matches!(c, ' ' | '\t' | '\n' | '|' | '&' | ';' | '<' | '>' | '(' | ')' | '`') {
             start = i + 1;
         }
     }
     start
+}
+
+/// Does the name of a command go after `before` (what is on the line up to the word)? At the beginning, after
+/// `|`, `&&`, `;`, `$(`..., and after `sudo` or `VAR=1`.
+pub fn command_goes(before: &str) -> bool {
+    let command = crate::external::last_command(before);
+    // (`> file`: after a redirection comes a file, wherever it is)
+    if before.trim_end().ends_with(['<', '>']) {
+        return false;
+    }
+    command.split_whitespace().all(|w| {
+        matches!(w, "sudo" | "doas" | "env" | "time" | "nohup" | "exec" | "command" | "then" | "do" | "else" | "if" | "while" | "until" | "!" | "{")
+            || w.split_once('=').is_some_and(|(name, _)| !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
+    })
+}
+
+/// What of `word` is no part of the path to complete: `--file=` or `of=`. (Not of a path that has a `=`
+/// further on.)
+fn before_the_path(word: &str) -> &str {
+    word.find('=').filter(|&i| !word[..i].contains('/')).map_or("", |i| &word[..=i])
+}
+
+/// The variable a path begins with (`$HOME/x`, `${HOME}/x`): as it is written, and what it says.
+pub(crate) fn variable_at(word: &str) -> Option<(&str, String)> {
+    let end = word.find('/')?;
+    let name = word[..end].strip_prefix('$')?;
+    let name = name.strip_prefix('{').map_or(Some(name), |n| n.strip_suffix('}'))?;
+    let fine = !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    let says = std::env::var(name).ok().filter(|v| fine && !v.is_empty())?;
+    Some((&word[..end], says))
 }
 
 /// The word as the program will see it (quotes and backslashes taken out), and the quote it is
@@ -179,7 +209,8 @@ pub fn complete_with(chars: &[char], cursor: usize, cwd: &str, anywhere: bool) -
     let (chars, cursor) = (&chars[from..], cursor - from);
     let input: String = chars[..cursor].iter().collect();
     let start = get_word_boundary(chars, cursor);
-    let is_first = input[..input.char_indices().nth(start).map_or(input.len(), |(i, _)| i)].trim().is_empty();
+    let before: String = chars[..start].iter().collect();
+    let is_first = command_goes(&before);
     // with fish as the configured shell, its own completions (subcommands, options, branches...)
     if is_fish(&crate::executor::shell()) {
         if let Some(mut found) = fish_complete(&input, cwd) {
@@ -200,23 +231,33 @@ pub fn complete_with(chars: &[char], cursor: usize, cwd: &str, anywhere: bool) -
     let raw: String = chars[start..cursor].iter().collect();
     let (word, quote) = unquote(&raw);
 
-    let search = |anywhere| if is_first { complete_first_token(&word, cwd, anywhere) } else { complete_file_path(&word, cwd, false, anywhere) };
+    // (in single quotes a `$` is only a `$`)
+    let variable = if quote == Some('\'') || raw.starts_with('\\') { None } else { variable_at(&word) };
+    let head = if is_first || variable.is_some() { "" } else { before_the_path(&word) };
+    let search = |anywhere| match &variable {
+        Some((name, says)) => complete_file_path(&format!("{says}{}", &word[name.len()..]), cwd, is_first, anywhere).into_iter().filter_map(|f| f.strip_prefix(says.as_str()).map(String::from)).collect(),
+        None if is_first => complete_first_token(&word, cwd, anywhere),
+        None => complete_file_path(&word, cwd, false, anywhere),
+    };
     let mut found = search(false);
     if found.is_empty() && anywhere {
         found = search(true);
     }
+    // `--file=src/m`, `of=/dev/s`: the path after the `=`
+    let head = if found.is_empty() { head } else { "" };
+    if !head.is_empty() {
+        found = complete_file_path(&word[head.len()..], cwd, false, false);
+    }
     // `cd` and the like only go into directories: a file is no use to them
     if !is_first {
-        let before: String = chars[..start].iter().collect();
-        let words: Vec<&str> = before.split_whitespace().collect();
+        let words: Vec<&str> = crate::external::last_command(&before).split_whitespace().collect();
         if crate::kinds::only_directories(&words) {
             found.retain(|f| f.ends_with('/'));
         }
     }
     // a program has the files it is for first (`evince`: the PDFs), then the directories, then the rest
     if !is_first {
-        let before: String = chars[..start].iter().collect();
-        let words: Vec<&str> = before.split_whitespace().collect();
+        let words: Vec<&str> = crate::external::last_command(&before).split_whitespace().collect();
         if let Some(kind) = crate::kinds::kind_of(&words) {
             crate::kinds::sort(&mut found, &kind, &|_| false);
         }
@@ -224,9 +265,11 @@ pub fn complete_with(chars: &[char], cursor: usize, cwd: &str, anywhere: bool) -
     // each candidate replaces the word as typed: quoted the way it was begun, or with backslashes
     found
         .into_iter()
-        .map(|f| match quote {
-            Some(q) => format!("{q}{f}"),
-            None => escape_path(&f),
+        .map(|f| match (quote, &variable) {
+            (Some(q), Some((name, _))) => format!("{q}{name}{f}"),
+            (None, Some((name, _))) => format!("{name}{}", escape_path(&f)),
+            (Some(q), None) => format!("{q}{head}{f}"),
+            (None, None) => format!("{head}{}", escape_path(&f)),
         })
         .collect()
 }
@@ -238,7 +281,7 @@ pub fn complete_for_tab(chars: &[char], cursor: usize, cwd: &str, anywhere: bool
     let (chars, cursor) = (&chars[line_start..], cursor - line_start);
     let start = get_word_boundary(chars, cursor);
     let word: String = chars[start..cursor].iter().collect();
-    let is_first = chars[..start].iter().all(|c| c.is_whitespace());
+    let is_first = command_goes(&chars[..start].iter().collect::<String>());
     // (a word begun with a quote, or in the home directory, is a file name: brash writes those)
     if !is_first && !word.starts_with(['"', '\'', '~']) {
         let line: String = chars[..cursor].iter().collect();
@@ -313,31 +356,9 @@ fn is_fish(shell: &str) -> bool {
 /// What `fish` itself would complete for `line` (`complete -C`): one candidate per line, with
 /// an optional description after a tab. `None` if fish fails or takes longer than 2 seconds.
 fn fish_complete(line: &str, cwd: &str) -> Option<Vec<String>> {
-    use std::io::Read;
-    use std::process::{Command, Stdio};
-    let mut c = Command::new(crate::executor::shell());
-    c.args(["-c", "complete -C $argv[1]", line]).current_dir(cwd).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
-    let mut child = crate::executor::detach_from_tty(&mut c).spawn().ok()?;
-    let mut stdout = child.stdout.take()?;
-    let reader = std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        let _ = (&mut stdout).take(1 << 20).read_to_end(&mut buf);
-        buf
-    });
-    let start = std::time::Instant::now();
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) => break,
-            Ok(None) if start.elapsed() < std::time::Duration::from_secs(2) => std::thread::sleep(std::time::Duration::from_millis(5)),
-            _ => {
-                unsafe { libc::kill(-(child.id() as libc::pid_t), libc::SIGKILL) };
-                let _ = child.kill();
-                let _ = child.wait();
-                return None;
-            }
-        }
-    }
-    Some(parse_fish_output(&String::from_utf8_lossy(&reader.join().ok()?)))
+    let mut c = std::process::Command::new(crate::executor::shell());
+    c.args(["-c", "complete -C $argv[1]", line]);
+    crate::external::output_of(c, cwd).map(|out| parse_fish_output(&out))
 }
 
 /// The candidates of `complete -C` output: the text before the tab, each once, at most 500.
@@ -642,5 +663,56 @@ mod path_tests {
         assert_eq!(bare_if_nothing_inside(vec!["a.txt".into()], "cat ", &cwd), ["a.txt"]);
         assert_eq!(one("missing", "cd "), ["missing/"]);
         let _ = fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod place_tests {
+    use super::*;
+
+    #[test]
+    fn where_the_name_of_a_command_goes() {
+        for yes in ["", "  ", "ls | ", "ls |", "true && ", "a; ", "echo $(", "echo \"$(", "sudo ", "A=1 ", "ls 2>&1 | ", "if ", "(", "a\n", "x & "] {
+            assert!(command_goes(yes), "{yes:?}");
+        }
+        for no in ["ls ", "ls | grep ", "cat <", "echo a > ", "ls 2>&1 ", "ls &> ", "sudo ls ", "echo 'a; ", "echo \"a | ", "ls 2>& ", "> ", "a=b/c d "] {
+            assert!(!command_goes(no), "{no:?}");
+        }
+    }
+
+    #[test]
+    fn what_goes_before_a_path_stays_and_the_path_is_completed() {
+        let d = fs::canonicalize(std::env::temp_dir()).unwrap().join(format!("brash-place-{}", std::process::id()));
+        fs::create_dir_all(d.join("some dir")).unwrap();
+        fs::write(d.join("notes.txt"), "").unwrap();
+        let cwd = d.to_string_lossy().into_owned();
+        std::env::set_var("BRASH_T_PLACE", &cwd);
+        // the line as it is once the only match takes the place of the word
+        let line = |typed: &str| {
+            let chars: Vec<char> = typed.chars().collect();
+            let found = complete_for_tab(&chars, chars.len(), &cwd, false, crate::external::Source::None).0;
+            assert_eq!(found.len(), 1, "{typed}: {found:?}");
+            chars[..get_word_boundary(&chars, chars.len())].iter().collect::<String>() + &found[0]
+        };
+        assert_eq!(line("cat <no"), "cat <notes.txt");
+        assert_eq!(line("echo a >>no"), "echo a >>notes.txt");
+        assert_eq!(line("ls 2>&1 >no"), "ls 2>&1 >notes.txt");
+        assert_eq!(line("tool --file=no"), "tool --file=notes.txt");
+        assert_eq!(line("dd of=some"), "dd of=some\\ dir/");
+        assert_eq!(line("ls $BRASH_T_PLACE/no"), "ls $BRASH_T_PLACE/notes.txt");
+        assert_eq!(line("ls ${BRASH_T_PLACE}/so"), "ls ${BRASH_T_PLACE}/some\\ dir/");
+        assert_eq!(line("ls \"$BRASH_T_PLACE/so"), "ls \"$BRASH_T_PLACE/some dir/");
+        // in single quotes a `$` is only that
+        let chars: Vec<char> = "ls '$BRASH_T_PLACE/no".chars().collect();
+        assert!(complete(&chars, chars.len(), &cwd).is_empty());
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn commands_are_offered_after_a_pipe_and_the_like() {
+        for typed in ["true | brash-upd", "true;brash-upd", "true && brash-upd", "echo $(brash-upd", "sudo brash-upd", "A=1 brash-upd"] {
+            let chars: Vec<char> = typed.chars().collect();
+            assert_eq!(complete(&chars, chars.len(), "/"), ["brash-update"], "{typed}");
+        }
     }
 }

@@ -257,6 +257,8 @@ impl Palette {
             if turn > s.0 {
                 *s = (turn, lines);
             }
+            drop(s);
+            crate::wake::wake();
         });
     }
 

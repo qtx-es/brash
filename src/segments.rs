@@ -12,7 +12,6 @@
 //! command runs again when its result is older than `ttl` or when you change directory.
 //! Only the first line of the output is used, cleaned of control characters.
 
-use std::io::Read;
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -98,30 +97,9 @@ pub fn init(defs: &[(String, String)], ttl_secs: Option<u64>, copy: &[String]) {
 pub fn run(command: &str, cwd: &str, timeout: Duration) -> Option<String> {
     let mut c = Command::new(crate::executor::shell());
     c.args(["-c", command]).current_dir(cwd).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
-    // its own session: no terminal to fight over, and the whole group can be killed
-    let mut child = crate::executor::detach_from_tty(&mut c).spawn().ok()?;
-    let mut stdout = child.stdout.take()?;
-    let reader = std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        let _ = (&mut stdout).take(8192).read_to_end(&mut buf);
-        buf
-    });
-
-    let start = Instant::now();
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(s)) => break Some(s),
-            Ok(None) if start.elapsed() < timeout => std::thread::sleep(Duration::from_millis(10)),
-            _ => {
-                unsafe { libc::kill(-(child.id() as libc::pid_t), libc::SIGKILL) };
-                let _ = child.kill();
-                let _ = child.wait();
-                break None;
-            }
-        }
-    };
-    let out = reader.join().unwrap_or_default();
-    if !status?.success() {
+    // (its own session: no terminal to fight over, and the whole group can be killed)
+    let (status, out) = crate::executor::output_within(&mut c, timeout)?;
+    if !status.success() {
         return None;
     }
     let first = String::from_utf8_lossy(&out).lines().next()?.to_string();
@@ -158,6 +136,8 @@ pub fn value(name: &str, cwd: &str) -> String {
                 e.at = Some(Instant::now());
                 e.fetching = false;
             }
+            drop(r);
+            crate::wake::wake();
         });
     }
     e.value.clone()

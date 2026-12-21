@@ -14,7 +14,88 @@ const GONE: &str = "@brash_gone";
 /// Longest program name shown.
 const MAX_NAME: usize = 30;
 
+/// What the main loop tells. The one who talks to tmux is a thread of its own: each thing said is a
+/// program that runs, and nobody should wait for it when a command begins or ends.
 pub struct Title {
+    /// `None`: not in tmux, or turned off
+    line: Option<(std::sync::mpsc::Sender<Told>, std::thread::JoinHandle<()>)>,
+    /// what was told last, to tell only what changes
+    told: Option<Option<String>>,
+    /// the name says that a command ended while the window was out of sight
+    marked: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+enum Told {
+    Running(Option<String>),
+    Ended(bool, String),
+    Seen,
+}
+
+impl Title {
+    pub fn new(enabled: bool, mark: &str) -> Self {
+        let marked = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let pane = std::env::var("TMUX_PANE").ok().filter(|p| enabled && !p.is_empty() && std::env::var_os("TMUX").is_some());
+        let line = pane.map(|pane| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let (mark, marked) = (mark.to_string(), marked.clone());
+            let talk = std::thread::spawn(move || {
+                let mut teller = Teller::new(pane, &mark);
+                loop {
+                    match rx.recv_timeout(Duration::from_secs(if teller.marked { 2 } else { 3600 })) {
+                        Ok(Told::Running(command)) => teller.show(command.as_deref()),
+                        Ok(Told::Ended(ok, command)) => teller.ended(ok, &command),
+                        Ok(Told::Seen) => teller.seen(),
+                        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => teller.tick(),
+                        // brash is leaving
+                        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                    }
+                    marked.store(teller.marked, std::sync::atomic::Ordering::Relaxed);
+                }
+            });
+            (tx, talk)
+        });
+        Self { line, told: None, marked }
+    }
+
+    fn tell(&self, what: Told) {
+        if let Some((tx, _)) = &self.line {
+            let _ = tx.send(what);
+        }
+    }
+
+    /// `command` is running (`None`: nothing is). It is told only when that changes.
+    pub fn show(&mut self, command: Option<&str>) {
+        if self.line.is_none() || self.told.as_ref().is_some_and(|t| t.as_deref() == command) {
+            return;
+        }
+        self.told = Some(command.map(str::to_string));
+        self.tell(Told::Running(command.map(str::to_string)));
+    }
+
+    /// A long command ended: see `Teller::ended`.
+    pub fn ended(&mut self, ok: bool, command: &str) {
+        self.tell(Told::Ended(ok, command.to_string()));
+    }
+
+    /// You are here: the name is the usual one again.
+    pub fn seen(&mut self) {
+        if self.marked.swap(false, std::sync::atomic::Ordering::Relaxed) {
+            self.tell(Told::Seen);
+        }
+    }
+}
+
+/// brash is leaving: what was being told is finished, and the name taken away, before it does.
+impl Drop for Title {
+    fn drop(&mut self) {
+        if let Some((tx, talk)) = self.line.take() {
+            drop(tx);
+            let _ = talk.join();
+        }
+    }
+}
+
+struct Teller {
     /// the pane brash is in; `None`: not in tmux, or turned off
     pane: Option<String>,
     mark: String,
@@ -67,12 +148,9 @@ fn title(mark: &str, command: Option<&str>) -> String {
     }
 }
 
-impl Title {
-    pub fn new(enabled: bool, mark: &str) -> Self {
-        let pane = std::env::var("TMUX_PANE")
-            .ok()
-            .filter(|p| enabled && !p.is_empty() && std::env::var_os("TMUX").is_some())
-            .filter(|p| Self::prepare(p).is_some());
+impl Teller {
+    fn new(pane: String, mark: &str) -> Self {
+        let pane = Some(pane).filter(|p| Self::prepare(p).is_some());
         let parent = if pane.is_some() { parent_name() } else { String::new() };
         Self { pane, mark: mark.replace(';', ""), parent, told: None, marked: false, checked: std::time::Instant::now() }
     }
@@ -86,7 +164,7 @@ impl Title {
     }
 
     /// `command` is running (`None`: nothing is). tmux is told only when that changes.
-    pub fn show(&mut self, command: Option<&str>) {
+    fn show(&mut self, command: Option<&str>) {
         let Some(pane) = &self.pane else { return };
         if self.told.as_ref().is_some_and(|t| t.as_deref() == command) {
             return;
@@ -102,7 +180,7 @@ impl Title {
     }
 
     /// A long command ended: if the window is not the one in front, its name says how it went until you are back.
-    pub fn ended(&mut self, ok: bool, command: &str) {
+    fn ended(&mut self, ok: bool, command: &str) {
         let Some(pane) = &self.pane else { return };
         if in_front(pane) {
             return;
@@ -115,8 +193,7 @@ impl Title {
         self.checked = std::time::Instant::now();
     }
 
-    /// You are here: the name is the usual one again.
-    pub fn seen(&mut self) {
+    fn seen(&mut self) {
         if std::mem::take(&mut self.marked) {
             self.told = None;
             self.show(None);
@@ -124,7 +201,7 @@ impl Title {
     }
 
     /// Once in a while, while the name is marked: is the window in front now?
-    pub fn tick(&mut self) {
+    fn tick(&mut self) {
         if !self.marked || self.checked.elapsed() < Duration::from_secs(2) {
             return;
         }
@@ -176,7 +253,7 @@ pub fn place() -> String {
 }
 
 /// brash is leaving: the pane has no name of brash's any more.
-impl Drop for Title {
+impl Drop for Teller {
     fn drop(&mut self) {
         if let Some(pane) = &self.pane {
             tmux(&["set-option", "-p", "-u", "-t", pane, OPTION]);

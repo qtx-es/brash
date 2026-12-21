@@ -115,6 +115,8 @@ impl App {
     /// program) and is **never run by itself**: you read it, then press Enter.
     pub fn handle_paste(&mut self, text: &str) {
         if self.is_running() {
+            // (what was typed before it goes before it)
+            self.release_keys();
             if let Some(next) = self.typing_next.as_mut() {
                 next.push_str(&text.split_whitespace().collect::<Vec<_>>().join(" "));
             } else if let Some(h) = self.pty_handle.as_mut() {
@@ -169,7 +171,7 @@ impl App {
                 self.show_toast("no longer watching");
                 return false;
             }
-            if !self.queue_key(key) {
+            if !self.queue_key(key) && !self.hold_key(key) {
                 self.forward_key_to_pty(key);
             }
             return false;

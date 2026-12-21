@@ -3,6 +3,17 @@
 `brash-update` prints the entries of the versions after yours before it offers to update.
 The headings are the version numbers (`## 0.1.5`); keep them that way.
 
+## 0.1.56
+
+- **Faster:** what a program prints, the result of a command, the faint text after the cursor and the state of git are on the screen as soon as
+  they are there, and not up to 100 ms later. A key is painted about ten times faster with the processor or the memory on the bar. In tmux,
+  a command no longer waits for tmux to be told of it.
+- **Fixed:** what is typed while a short command is ending (`cd dir`, Enter, and the next command at once) goes to the next line; part of it was lost.
+- **Fixed:** more than about 2 KB arriving at once without the marks of a paste made brash give up, and the rest of the text went to a bare shell.
+- **Fixed:** `Tab` after `<` or `>` (`cat </etc/ho`) no longer takes the sign away, and a path that begins with a variable (`$HOME/x`) keeps it.
+- **Fixed:** `Tab` offers commands after `|`, `&&`, `;`, `$(` and `VAR=1` with bash-completion or none too, and completes the path of `--file=x`.
+- **Fixed:** something that a startup file leaves running (`daemon &`) could block brash for ever.
+
 ## 0.1.55
 
 - **New (tmux):** a long command that ends while its window is out of sight marks the name of the window (`◆ ✓ make`, `◆ ✗ make`) until you are back

@@ -106,37 +106,75 @@ pub fn detach_from_tty(c: &mut Command) -> &mut Command {
     c
 }
 
+/// The most that is kept of what a program that is asked something prints.
+const MOST_OUTPUT: usize = 64 << 20;
+/// Once a program has ended, how long to wait for what is left in its pipe.
+const LEFTOVERS: std::time::Duration = std::time::Duration::from_millis(50);
+
 /// Run `c` (its standard output must be piped) in its own session and collect what it prints.
 /// After `timeout` the whole process group is killed and the answer is `None`, so a program that
 /// waits for something forever (a startup file that asks a question, a stuck file system) cannot
 /// hold up whoever is waiting for it, nor leave helpers behind.
+///
+/// What the program leaves running (`something &` in a startup file) may keep the pipe open for ever: it
+/// is not waited for, and it is not killed either.
 pub fn output_within(c: &mut Command, timeout: std::time::Duration) -> Option<(std::process::ExitStatus, Vec<u8>)> {
     use std::io::Read;
+    use std::sync::mpsc::{self, RecvTimeoutError};
     let mut child = detach_from_tty(c).spawn().ok()?;
     let mut stdout = child.stdout.take()?;
-    let reader = std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        let _ = stdout.read_to_end(&mut buf);
-        buf
+    let (tx, rx) = mpsc::channel::<Vec<u8>>();
+    std::thread::spawn(move || {
+        let mut buf = [0u8; 65536];
+        loop {
+            match stdout.read(&mut buf) {
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                Ok(0) | Err(_) => break,
+                // (nobody listens any more: the pipe is closed)
+                Ok(n) => {
+                    if tx.send(buf[..n].to_vec()).is_err() {
+                        break;
+                    }
+                }
+            }
+        }
     });
     let start = std::time::Instant::now();
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(s)) => break Some(s),
-            Ok(None) if start.elapsed() < timeout => std::thread::sleep(std::time::Duration::from_millis(2)),
-            _ => {
+    let tick = std::time::Duration::from_millis(2);
+    let mut out = Vec::new();
+    let mut open = true;
+    let mut ended = None;
+    loop {
+        // the end of its output is, as a rule, its own: that is what is waited for, not a clock
+        if open {
+            match rx.recv_timeout(if ended.is_some() { LEFTOVERS } else { tick }) {
+                Ok(more) => {
+                    out.extend(more);
+                    out.truncate(MOST_OUTPUT);
+                }
+                Err(RecvTimeoutError::Disconnected) => open = false,
+                Err(RecvTimeoutError::Timeout) if ended.is_some() => open = false,
+                Err(RecvTimeoutError::Timeout) => {}
+            }
+        }
+        if ended.is_none() {
+            ended = child.try_wait().ok()?;
+            if ended.is_none() && !open {
+                std::thread::sleep((start.elapsed() / 10).min(tick));
+            }
+        }
+        match ended {
+            Some(status) if !open || start.elapsed() >= timeout + LEFTOVERS => return Some((status, out)),
+            None if start.elapsed() >= timeout => {
                 // the session leader's pid is the group's: its helpers go too
                 unsafe { libc::kill(-(child.id() as libc::pid_t), libc::SIGKILL) };
                 let _ = child.kill();
                 let _ = child.wait();
-                break None;
+                return None;
             }
+            _ => {}
         }
-    };
-    // the group is dead, so the pipe closes; a helper that escaped the group could keep it open
-    // for ever, so the reader is not waited for when the child had to be killed
-    let out = if status.is_some() { reader.join().ok()? } else { Vec::new() };
-    status.map(|s| (s, out))
+    }
 }
 
 /// How long the shell may take to list its aliases.
@@ -642,6 +680,7 @@ fn spawn_pty(
                 Ok(0) | Err(_) => break,
                 Ok(n) => {
                     tx.send(output(buf[..n].to_vec())).ok();
+                    crate::wake::wake();
                 }
             }
         }
@@ -654,11 +693,13 @@ fn spawn_pty(
             // what it said last is on its way
             std::thread::sleep(std::time::Duration::from_millis(100));
             tx.send(exit(code)).ok();
+            crate::wake::wake();
         });
     } else {
         std::thread::spawn(move || {
             read(&tx);
             tx.send(exit(wait())).ok();
+            crate::wake::wake();
         });
     }
 
@@ -1253,6 +1294,17 @@ mod timeout_tests {
         assert!(t.elapsed() < Duration::from_secs(2), "{:?}", t.elapsed());
         std::thread::sleep(Duration::from_millis(2500));
         assert!(!marker.exists(), "a helper outlived its group");
+    }
+
+    #[test]
+    fn what_a_program_leaves_running_is_not_waited_for() {
+        // (it keeps the pipe open: reading to its end would take as long as it lives)
+        let start = Instant::now();
+        let (status, out) = output_within(&mut sh("sleep 8 & echo done"), Duration::from_secs(6)).unwrap();
+        assert!(status.success() && out == b"done\n");
+        assert!(start.elapsed() < Duration::from_secs(4), "{:?}", start.elapsed());
+        // and all of a long output is there
+        assert_eq!(output_within(&mut sh("head -c 3000000 /dev/zero"), Duration::from_secs(6)).unwrap().1.len(), 3_000_000);
     }
 
     #[test]

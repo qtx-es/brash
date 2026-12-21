@@ -324,6 +324,8 @@ pub struct App {
     pub(crate) panel_since: Option<Instant>,
     /// the last key (the cursor moves only after a moment without typing)
     pub(crate) typed_at: Instant,
+    /// what was typed while a command was only starting (see `hold_key`)
+    held_keys: std::collections::VecDeque<crossterm::event::KeyEvent>,
     /// when the running command last wrote
     pub(crate) last_output: Instant,
     /// keys sent to a question whose answer is not shown (to draw them as dots)
@@ -490,6 +492,8 @@ impl App {
             let rest = preview_rest(&chars, chars.len(), &cwd, &history);
             let mut st = slot.lock().unwrap_or_else(|e| e.into_inner());
             *st = PreviewState { line: chars.iter().collect(), cwd, rest, busy: false };
+            drop(st);
+            crate::wake::wake();
         });
     }
 
@@ -688,6 +692,7 @@ impl App {
             relay_hinted: false,
             panel_since: None,
             typed_at: Instant::now(),
+            held_keys: Default::default(),
             last_output: Instant::now(),
             ask_keys: 0,
             focused: true,
@@ -766,6 +771,7 @@ impl App {
             let publish = |info: &GitInfo| {
                 if wanted() {
                     *slot.lock().unwrap_or_else(|e| e.into_inner()) = info.clone();
+                    crate::wake::wake();
                 }
             };
             let info = crate::git::gather_progressive(&cwd, &wanted, base, &publish);
@@ -857,9 +863,52 @@ impl App {
         self.pty_handle.is_some()
     }
 
-    /// A command is running that started a moment ago.
-    pub fn just_started(&self) -> bool {
-        self.is_running() && self.running_start.elapsed() < std::time::Duration::from_millis(200)
+    /// A command is running that started a moment ago: it may well be about to end.
+    fn just_started(&self) -> bool {
+        self.is_running() && self.running_start.elapsed() < std::time::Duration::from_millis(150)
+    }
+
+    /// Typed while a command runs. If it started a moment ago the key is kept: a command that ends at once
+    /// (`cd`, `ls`) has no use for it, and it is the beginning of the next line; given to the program, it
+    /// would be lost with it. False: it is for the program.
+    pub(crate) fn hold_key(&mut self, key: crossterm::event::KeyEvent) -> bool {
+        use crossterm::event::KeyModifiers;
+        // (`Ctrl+C` and the like do not wait)
+        let hold = self.just_started() && !self.relay.active && !key.modifiers.contains(KeyModifiers::CONTROL);
+        if hold {
+            self.held_keys.push_back(key);
+        } else {
+            self.release_keys();
+        }
+        hold
+    }
+
+    /// The program gets what was kept for a moment, in its order.
+    pub(crate) fn release_keys(&mut self) {
+        while let Some(key) = self.held_keys.pop_front() {
+            self.forward_key_to_pty(key);
+        }
+    }
+
+    /// Something kept waits for the command to end, or to go on.
+    pub fn holds_keys(&self) -> bool {
+        !self.held_keys.is_empty()
+    }
+
+    /// The command ended: what was kept is typed on the line. It goes on: it is for the program. True: brash
+    /// is to be left (`Ctrl+D`).
+    pub fn tick_held(&mut self) -> bool {
+        if self.is_running() && !self.just_started() {
+            self.release_keys();
+        }
+        // (an `Enter` among them may start another command, or something that takes the screen: the rest waits)
+        while !self.is_running() && self.pending_passthrough.is_none() && self.quit.is_none() {
+            let Some(key) = self.held_keys.pop_front() else { break };
+            if self.handle_key(key) {
+                return true;
+            }
+        }
+        false
     }
 
     /// What the bar says of how long the running command has left, going by other times.
@@ -1439,7 +1488,7 @@ impl App {
                 found
             }
         };
-        let command = self.input_chars[..start].iter().all(|c| c.is_whitespace());
+        let command = crate::completion::command_goes(&self.input_chars[..start].iter().collect::<String>());
         crate::rank::order(&mut found, command, &self.cmd_history, &self.completion_runs, &self.cwd);
         // what the program is for goes ahead of what you used (the order by use stays inside each group)
         if !command {

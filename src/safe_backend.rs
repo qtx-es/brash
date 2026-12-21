@@ -11,7 +11,20 @@ use ratatui::backend::{Backend, ClearType, WindowSize};
 use ratatui::buffer::Cell;
 use ratatui::layout::{Position, Size};
 
-pub struct SafeBackend<B: Backend>(pub B);
+pub struct SafeBackend<B: Backend> {
+    inner: B,
+    /// where the cursor is, if it was put there just now: asked for once, it saves the question to the
+    /// terminal. The answer comes with what is typed, so behind a long paste it may come too late, and
+    /// over `ssh` it takes a whole round trip.
+    cursor: Option<Position>,
+}
+
+impl<B: Backend> SafeBackend<B> {
+    /// `cursor`: where the cursor is, if it is known.
+    pub fn new(inner: B, cursor: Option<Position>) -> Self {
+        Self { inner, cursor }
+    }
+}
 
 /// The text of a cell, with no control characters (a cell that had one becomes a space).
 pub fn clean_symbol(symbol: &str) -> &str {
@@ -42,51 +55,55 @@ impl<B: Backend> Backend for SafeBackend<B> {
             }
         }
         if cleaned.is_empty() {
-            return self.0.draw(kept.into_iter());
+            return self.inner.draw(kept.into_iter());
         }
         // the order matters (the backend moves the cursor as little as it can): merge by position
         let mut all: Vec<(u16, u16, &Cell)> = kept;
         all.extend(cleaned.iter().map(|(x, y, c)| (*x, *y, c)));
         all.sort_by_key(|(x, y, _)| (*y, *x));
-        self.0.draw(all.into_iter())
+        self.inner.draw(all.into_iter())
     }
 
     fn append_lines(&mut self, n: u16) -> Result<(), Self::Error> {
-        self.0.append_lines(n)
+        self.inner.append_lines(n)
     }
     // (the output scrolls only the rows above the bar: the bar is not moved nor drawn again)
     fn scroll_region_up(&mut self, region: std::ops::Range<u16>, amount: u16) -> Result<(), Self::Error> {
-        self.0.scroll_region_up(region, amount)
+        self.inner.scroll_region_up(region, amount)
     }
     fn scroll_region_down(&mut self, region: std::ops::Range<u16>, amount: u16) -> Result<(), Self::Error> {
-        self.0.scroll_region_down(region, amount)
+        self.inner.scroll_region_down(region, amount)
     }
     fn hide_cursor(&mut self) -> Result<(), Self::Error> {
-        self.0.hide_cursor()
+        self.inner.hide_cursor()
     }
     fn show_cursor(&mut self) -> Result<(), Self::Error> {
-        self.0.show_cursor()
+        self.inner.show_cursor()
     }
     fn get_cursor_position(&mut self) -> Result<Position, Self::Error> {
-        self.0.get_cursor_position()
+        match self.cursor.take() {
+            // (a terminal that has just become smaller keeps it on its last row)
+            Some(at) => Ok(Position { x: at.x, y: at.y.min(self.inner.size()?.height.saturating_sub(1)) }),
+            None => self.inner.get_cursor_position(),
+        }
     }
     fn set_cursor_position<P: Into<Position>>(&mut self, position: P) -> Result<(), Self::Error> {
-        self.0.set_cursor_position(position)
+        self.inner.set_cursor_position(position)
     }
     fn clear(&mut self) -> Result<(), Self::Error> {
-        self.0.clear()
+        self.inner.clear()
     }
     fn clear_region(&mut self, clear_type: ClearType) -> Result<(), Self::Error> {
-        self.0.clear_region(clear_type)
+        self.inner.clear_region(clear_type)
     }
     fn size(&self) -> Result<Size, Self::Error> {
-        self.0.size()
+        self.inner.size()
     }
     fn window_size(&mut self) -> Result<WindowSize, Self::Error> {
-        self.0.window_size()
+        self.inner.window_size()
     }
     fn flush(&mut self) -> Result<(), Self::Error> {
-        self.0.flush()
+        self.inner.flush()
     }
 }
 
@@ -107,7 +124,7 @@ mod tests {
 
     #[test]
     fn nothing_but_clean_cells_reaches_the_backend() {
-        let mut backend = SafeBackend(TestBackend::new(10, 1));
+        let mut backend = SafeBackend::new(TestBackend::new(10, 1), None);
         let mut dirty = Cell::default();
         dirty.set_symbol("\u{9b}");
         let mut ok = Cell::default();
@@ -116,11 +133,20 @@ mod tests {
         bell.set_symbol("\x07");
         // out of order on purpose: the draw order is kept sorted
         backend.draw([(2u16, 0u16, &bell), (1, 0, &dirty), (0, 0, &ok)].into_iter()).unwrap();
-        let buf = backend.0.buffer();
+        let buf = backend.inner.buffer();
         let row: Vec<&str> = (0..3).map(|x| buf[(x, 0)].symbol()).collect();
         assert_eq!(row, vec!["x", " ", " "]);
         // and what had nothing wrong is passed on untouched
         backend.draw([(0u16, 0u16, &ok)].into_iter()).unwrap();
-        assert_eq!(backend.0.buffer()[(0, 0)].symbol(), "x");
+        assert_eq!(backend.inner.buffer()[(0, 0)].symbol(), "x");
+    }
+
+    #[test]
+    fn a_known_cursor_is_not_asked_for_and_only_once() {
+        let mut backend = SafeBackend::new(TestBackend::new(10, 5), Some(Position { x: 0, y: 3 }));
+        assert_eq!(backend.get_cursor_position().unwrap(), Position { x: 0, y: 3 });
+        assert_eq!(backend.get_cursor_position().unwrap(), Position { x: 0, y: 0 }, "the terminal's own");
+        let mut backend = SafeBackend::new(TestBackend::new(10, 5), Some(Position { x: 0, y: 30 }));
+        assert_eq!(backend.get_cursor_position().unwrap().y, 4);
     }
 }

@@ -2,13 +2,30 @@
 //! `\B` (battery), `\F` (memory), `\Q` (processors), `\P` (processor use), `\Y` (network),
 //! `\z` (ssh) and `\y` (Python environment).
 //!
-//! Everything is read from `/proc`, `/sys` or the environment: no process is started, so
-//! they are cheap enough to compute every time the prompt is drawn. Each reader takes its
-//! source as a parameter so it can be tested with made-up data.
+//! Everything is read from `/proc`, `/sys` or the environment: no process is started. Some of those
+//! files take the kernel (or lxcfs, in a container) most of a millisecond, and the prompt is drawn for
+//! every key, so what is read is kept for a moment (`kept`). Each reader takes its source as a
+//! parameter so it can be tested with made-up data.
 
 use std::path::Path;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
+
+/// How long what is read of the machine is good for.
+const KEPT: Duration = Duration::from_millis(500);
+
+/// The text of `path` (in `/proc`), as it was at most `KEPT` ago.
+pub fn kept(path: &'static str) -> Option<String> {
+    static READ: Mutex<Vec<(&'static str, Instant, Option<String>)>> = Mutex::new(Vec::new());
+    let mut read = READ.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, _, text)) = read.iter().find(|(p, at, _)| *p == path && at.elapsed() < KEPT) {
+        return text.clone();
+    }
+    let text = std::fs::read_to_string(path).ok();
+    read.retain(|(p, _, _)| *p != path);
+    read.push((path, Instant::now(), text.clone()));
+    text
+}
 
 // ── uptime ──────────────────────────────────────────────────────────────────
 
@@ -31,8 +48,7 @@ pub fn parse_proc_uptime(text: &str) -> Option<u64> {
 
 /// How long the machine has been on, e.g. `3d4h`; empty if it cannot be read.
 pub fn uptime() -> String {
-    std::fs::read_to_string("/proc/uptime")
-        .ok()
+    kept("/proc/uptime")
         .and_then(|t| parse_proc_uptime(&t))
         .map(format_uptime)
         .unwrap_or_default()
@@ -146,7 +162,7 @@ pub fn memory_from(meminfo: &str) -> String {
 }
 
 pub fn memory() -> String {
-    std::fs::read_to_string("/proc/meminfo").map(|t| memory_from(&t)).unwrap_or_default()
+    kept("/proc/meminfo").map(|t| memory_from(&t)).unwrap_or_default()
 }
 
 /// `0.5G/8.0G`: the swap in use out of the total, from the text of `/proc/meminfo` (empty without swap).
@@ -161,7 +177,7 @@ pub fn swap_from(meminfo: &str) -> String {
 }
 
 pub fn swap() -> String {
-    std::fs::read_to_string("/proc/meminfo").map(|t| swap_from(&t)).unwrap_or_default()
+    kept("/proc/meminfo").map(|t| swap_from(&t)).unwrap_or_default()
 }
 
 /// `120G/500G`: the space in use out of the total, in the filesystem of `path` (empty if it cannot be asked).
@@ -257,7 +273,6 @@ pub fn vram() -> String {
     vram_sysfs().or_else(vram_nvidia).and_then(|(u, t)| vram_text(u, t)).unwrap_or_default()
 }
 
-/// How many processors the machine has online.
 /// The load of the last minute, from the text of `/proc/loadavg`: `0.42`.
 pub fn parse_loadavg(text: &str) -> Option<f64> {
     text.split_whitespace().next()?.parse().ok()
@@ -265,7 +280,7 @@ pub fn parse_loadavg(text: &str) -> Option<f64> {
 
 /// The load average of the last minute, as `0.42` (empty where there is no `/proc/loadavg`).
 pub fn load() -> String {
-    std::fs::read_to_string("/proc/loadavg").ok().and_then(|t| parse_loadavg(&t)).map(|l| format!("{l:.2}")).unwrap_or_default()
+    kept("/proc/loadavg").and_then(|t| parse_loadavg(&t)).map(|l| format!("{l:.2}")).unwrap_or_default()
 }
 
 /// The hottest of the sensors, in degrees (millidegrees, as the kernel gives them, in `texts`).
@@ -275,6 +290,11 @@ pub fn hottest(texts: &[String]) -> Option<f64> {
 
 /// How hot the machine is, in degrees (`None` without sensors).
 pub fn temperature_degrees() -> Option<f64> {
+    static LAST: Mutex<Option<(Instant, Option<f64>)>> = Mutex::new(None);
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, degrees)) = last.filter(|(at, _)| at.elapsed() < Duration::from_secs(2)) {
+        return degrees;
+    }
     let zones: Vec<String> = std::fs::read_dir("/sys/class/thermal")
         .into_iter()
         .flatten()
@@ -282,7 +302,9 @@ pub fn temperature_degrees() -> Option<f64> {
         .filter(|e| e.file_name().to_string_lossy().starts_with("thermal_zone"))
         .filter_map(|e| std::fs::read_to_string(e.path().join("temp")).ok())
         .collect();
-    hottest(&zones)
+    let degrees = hottest(&zones);
+    *last = Some((Instant::now(), degrees));
+    degrees
 }
 
 /// `54°C`, or nothing where there are no sensors.
@@ -290,9 +312,17 @@ pub fn temperature() -> String {
     temperature_degrees().map(|d| format!("{d:.0}°C")).unwrap_or_default()
 }
 
+/// How many processors the machine has online.
 pub fn cpu_count() -> usize {
+    static COUNT: Mutex<Option<(Instant, usize)>> = Mutex::new(None);
+    let mut count = COUNT.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, n)) = count.filter(|(at, _)| at.elapsed() < Duration::from_secs(5)) {
+        return n;
+    }
     let n = unsafe { libc::sysconf(libc::_SC_NPROCESSORS_ONLN) };
-    if n > 0 { n as usize } else { 0 }
+    let n = if n > 0 { n as usize } else { 0 };
+    *count = Some((Instant::now(), n));
+    n
 }
 
 /// `(idle, total)` jiffies of the first line of `/proc/stat` (the sum of all processors).
@@ -332,9 +362,14 @@ static CPU: Mutex<CpuState> = Mutex::new(CpuState { prev: None, percent: None })
 /// How busy the processors have been since the last time (a sample is taken at most once a
 /// second), e.g. `12%`. The first call only starts measuring: it is empty for about a second.
 pub fn cpu_usage() -> String {
+    let mut st = CPU.lock().unwrap_or_else(|e| e.into_inner());
+    let text_of = |p: Option<u8>| p.map(|p| format!("{}%", p)).unwrap_or_default();
+    // (too soon for another sample: nothing is read)
+    if st.prev.is_some_and(|(_, at)| at.elapsed() < KEPT) {
+        return text_of(st.percent);
+    }
     let Ok(text) = std::fs::read_to_string("/proc/stat") else { return String::new() };
     let Some(now) = parse_cpu_stat(&text) else { return String::new() };
-    let mut st = CPU.lock().unwrap_or_else(|e| e.into_inner());
     match st.prev {
         None => {
             st.prev = Some((now, Instant::now()));
@@ -346,15 +381,14 @@ pub fn cpu_usage() -> String {
                 });
             }
         }
-        Some((before, at)) if at.elapsed() >= Duration::from_millis(500) => {
+        Some((before, _)) => {
             if let Some(p) = cpu_percent(before, now) {
                 st.percent = Some(p);
             }
             st.prev = Some((now, Instant::now()));
         }
-        Some(_) => {}
     }
-    st.percent.map(|p| format!("{}%", p)).unwrap_or_default()
+    text_of(st.percent)
 }
 
 // ── network ─────────────────────────────────────────────────────────────────
@@ -444,11 +478,11 @@ pub fn net_bytes() -> Option<(u64, u64)> {
 /// The traffic of the network since the last time (a sample is taken at most once a second).
 /// Like `cpu_usage`, empty for about a second at first, and where there is no `/proc`.
 pub fn net_usage() -> String {
-    let Ok(dev) = std::fs::read_to_string("/proc/net/dev") else { return String::new() };
     let mut st = NET.lock().unwrap_or_else(|e| e.into_inner());
     if st.prev.as_ref().is_some_and(|p| p.2.elapsed() < Duration::from_secs(1)) {
         return st.text.clone();
     }
+    let Ok(dev) = std::fs::read_to_string("/proc/net/dev") else { return String::new() };
     let interface = std::fs::read_to_string("/proc/net/route").ok().and_then(|r| default_interface(&r));
     let Some(now) = parse_net_dev(&dev, interface.as_deref()) else { return String::new() };
     match st.prev.take() {

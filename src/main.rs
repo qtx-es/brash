@@ -31,6 +31,7 @@ mod recipes;
 mod share;
 mod suggest;
 mod table;
+mod wake;
 mod watch;
 mod paste;
 mod notify;
@@ -98,8 +99,13 @@ type Term = Terminal<safe_backend::SafeBackend<CrosstermBackend<io::Stdout>>>;
 static VIEW_H_NOW: AtomicU16 = AtomicU16::new(ui::VIEW_H);
 
 fn make_terminal() -> io::Result<Term> {
+    terminal_at(None)
+}
+
+/// The live area from `row` down, where the cursor has just been put (`None`: the terminal is asked where it is).
+fn terminal_at(row: Option<u16>) -> io::Result<Term> {
     Terminal::with_options(
-        safe_backend::SafeBackend(CrosstermBackend::new(io::stdout())),
+        safe_backend::SafeBackend::new(CrosstermBackend::new(io::stdout()), row.map(|y| ratatui::layout::Position { x: 0, y })),
         TerminalOptions { viewport: Viewport::Inline(VIEW_H_NOW.load(Ordering::Relaxed)) },
     )
 }
@@ -135,7 +141,7 @@ fn resize_view(terminal: &mut Term, want: u16, fill_row: &mut Option<u16>) -> io
     }
     execute!(out, cursor::MoveTo(0, new_top))?;
     VIEW_H_NOW.store(want, Ordering::Relaxed);
-    *terminal = make_terminal()?;
+    *terminal = terminal_at(Some(new_top))?;
     if want > old_h {
         // growing past the last row scrolls the screen up by `overflow` rows
         let overflow = (old_top + want).saturating_sub(rows);
@@ -152,6 +158,8 @@ const PTY_QUEUE: usize = 16;
 /// The most the main loop works on a program's output before looking at the keyboard again, so
 /// Ctrl+C is heard however fast the output comes.
 const PTY_SLICE: Duration = Duration::from_millis(8);
+/// The least time between two paintings of an output that goes on coming.
+const FRAME: Duration = Duration::from_millis(8);
 
 /// Write queued lines above the live viewport (they become real scrollback).
 ///
@@ -186,7 +194,7 @@ fn flush_scrollback(
         let top = rows.saturating_sub(VIEW_H_NOW.load(Ordering::Relaxed));
         execute!(out, cursor::MoveTo(0, top))?;
         out.flush()?;
-        *terminal = make_terminal()?;
+        *terminal = terminal_at(Some(top))?;
         *fill_row = Some(0);
         if startup {
             // the logo first, then whatever went wrong while reading the configuration
@@ -805,7 +813,7 @@ fn on_own_screen<T>(terminal: &mut Term, app: &mut App, view: impl FnOnce() -> i
     }
     // the main screen is as it was: only the bar is drawn again
     execute!(io::stdout(), cursor::MoveTo(0, top), crossterm::terminal::Clear(crossterm::terminal::ClearType::FromCursorDown))?;
-    *terminal = make_terminal()?;
+    *terminal = terminal_at(Some(top))?;
     app.painted = None;
     taken
 }
@@ -1592,7 +1600,7 @@ fn repaint(terminal: &mut Term, app: &App, fill_row: &mut Option<u16>) -> io::Re
         crossterm::terminal::Clear(crossterm::terminal::ClearType::FromCursorDown)
     )?;
     VIEW_H_NOW.store(want, Ordering::Relaxed);
-    *terminal = make_terminal()?;
+    *terminal = terminal_at(Some(avail))?;
     *fill_row = if total < avail as usize { Some(total as u16) } else { None };
     Ok(())
 }
@@ -1892,6 +1900,18 @@ fn drain_events<T>(rx: &mpsc::Receiver<T>, budget: Duration, mut f: impl FnMut(T
     }
 }
 
+/// How long to wait for the keyboard when there is output taken and not shown yet (`taken`: how many
+/// events of it; `frames`: how many paintings of output came one after another). Nothing after a quiet
+/// moment, so it is seen at once; while it goes on coming, up to the next frame, so the screen is not
+/// painted for every line. Never when a full queue would hold the program back.
+fn wait_for_frame(taken: usize, frames: u32, since_frame: Duration) -> u64 {
+    // (the first ones do not wait: the command that was just printed and what it says are not a flood)
+    if taken >= PTY_QUEUE / 2 || frames < 3 {
+        return 0;
+    }
+    FRAME.saturating_sub(since_frame).as_millis() as u64
+}
+
 fn run_loop(
     terminal: &mut Term,
     app: &mut App,
@@ -1900,6 +1920,9 @@ fn run_loop(
     let mut fill_row: Option<u16> = None;
     let mut shown_bar = app.config.bar_name().to_string();
     let mut last_sig: Option<u64> = None;
+    let mut last_frame = std::time::Instant::now();
+    let mut frames = 0; // of output, one right after another
+    let mut typing = false; // the last event was a letter
     let mut pending_resize: Option<std::time::Instant> = None;
     let mut relay_top: u16 = 0; // where the bar was when a full-screen program took over
     let mut relay_resized = false;
@@ -1949,7 +1972,6 @@ fn run_loop(
         if let Some((ok, command)) = app.ended_mark.take() {
             title.ended(ok, &command);
         }
-        title.tick();
         // the terminals that can, show the progress on their tab or icon too
         let progress = app.progress.filter(|_| shows_progress && app.is_running() && !app.relay.active);
         if progress != sent_progress {
@@ -1971,7 +1993,11 @@ fn run_loop(
             }
         }
 
-        if !app.relay.active && !app.relay.starting && pending_resize.is_none() {
+        // many letters at once (a paste without marks, a slow line): the bar is painted for some of them, not for each
+        let burst = std::mem::take(&mut typing) && last_frame.elapsed() < 2 * FRAME && wake::poll_event(0)?;
+        if burst {
+            // (what they wrote is painted with the ones that follow)
+        } else if !app.relay.active && !app.relay.starting && pending_resize.is_none() {
             app.tick_idle();
             // the floating panel first: what scrolls or moves below must not take it along
             sync_panel(terminal, app)?;
@@ -2047,6 +2073,8 @@ fn run_loop(
                 drawn?;
                 parked?;
                 last_sig = Some(sig);
+                frames = if had_output && last_frame.elapsed() < 3 * FRAME { frames + 1 } else { 0 };
+                last_frame = std::time::Instant::now();
             }
             flushed?;
         } else {
@@ -2054,14 +2082,21 @@ fn run_loop(
         }
 
         // Drain PTY events (non-blocking, and for a limited time: see PTY_SLICE)
-        let backlog = drain_events(pty_rx, PTY_SLICE, |ev| match ev {
-            BrashEvent::PtyOutput(data) => app.on_pty_output(data),
-            BrashEvent::PtyExit(code) => app.on_pty_exit(code),
-            BrashEvent::ShellOutput(data) => app.on_shell_output(data),
-            BrashEvent::ShellExit(code) => app.on_shell_exit(code),
+        let mut taken = 0;
+        let backlog = drain_events(pty_rx, PTY_SLICE, |ev| {
+            taken += 1;
+            match ev {
+                BrashEvent::PtyOutput(data) => app.on_pty_output(data),
+                BrashEvent::PtyExit(code) => app.on_pty_exit(code),
+                BrashEvent::ShellOutput(data) => app.on_shell_output(data),
+                BrashEvent::ShellExit(code) => app.on_shell_exit(code),
+            }
         });
 
         app.tick_queue();
+        if app.tick_held() {
+            app.leave(0);
+        }
 
         // Full-screen program detected: hand the terminal over, relay its raw output
         if app.relay.starting {
@@ -2121,7 +2156,7 @@ fn run_loop(
                 // goes below what it left
                 fill_row = None;
             }
-            *terminal = make_terminal()?;
+            *terminal = terminal_at(app.relay.used_alt.then_some(relay_top))?;
             if relay_resized {
                 // the window changed size meanwhile: what we remember is no longer valid
                 fill_row = None;
@@ -2131,10 +2166,19 @@ fn run_loop(
 
         // Poll for crossterm events (timeout drives spinner refresh; short while relaying)
         // no waiting when there is more output to show: that is what slows a fast program down
-        // (a command just started may well be about to end: it should not wait for the next turn)
-        let mut poll_ms = if backlog { 0 } else if app.relay.active || app.just_started() { 5 } else { 50 };
+        // (what comes from other threads ends the wait: see `wake`)
+        let mut poll_ms = if backlog {
+            0
+        } else if taken > 0 && !app.relay.active {
+            wait_for_frame(taken, frames, last_frame.elapsed())
+        } else {
+            50
+        };
         if app.panel_level().is_some() || app.progress_moving() || app.glitch_state().is_some() || app.sweep_state().is_some() {
             poll_ms = poll_ms.min(16);
+        }
+        if app.holds_keys() {
+            poll_ms = poll_ms.min(10);
         }
         if !app.relay.active && app.config.fixed_bar && autoscroll(terminal, app)? {
             poll_ms = poll_ms.min(10);
@@ -2161,7 +2205,7 @@ fn run_loop(
                     relay_resized = true;
                 }
             }
-        } else if event::poll(Duration::from_millis(poll_ms))? {
+        } else if wake::poll_event(poll_ms)? {
             // (a burst of wheel events is one scroll: the screen is painted once, not once each)
             let mut next = Some(event::read()?);
             app.last_activity = std::time::Instant::now();
@@ -2227,6 +2271,7 @@ fn run_loop(
                         continue;
                     }
                     snap_to_live(terminal, app)?;
+                    typing = matches!(k.code, KeyCode::Char(_)) && (k.modifiers - KeyModifiers::SHIFT).is_empty() && !app.is_running();
                     if app.handle_key(k) {
                         app.leave(0); // Ctrl+D on an empty line
                     }
@@ -2307,11 +2352,10 @@ fn run_loop(
     Ok(app.quit.unwrap_or(0))
 }
 
-/// Wait up to `ms` for the keyboard (the terminal) to have something, and read it as it comes.
+/// Wait up to `ms` for the keyboard (the terminal) to have something, and read it as it comes. The
+/// output of the program ends the wait too.
 fn read_stdin(buf: &mut [u8], ms: u64) -> Option<usize> {
-    let mut fd = libc::pollfd { fd: 0, events: libc::POLLIN, revents: 0 };
-    let ready = unsafe { libc::poll(&mut fd, 1, ms as libc::c_int) };
-    if ready <= 0 || fd.revents & (libc::POLLIN | libc::POLLHUP) == 0 {
+    if !wake::wait(ms) {
         return None;
     }
     let n = unsafe { libc::read(0, buf.as_mut_ptr() as *mut libc::c_void, buf.len()) };

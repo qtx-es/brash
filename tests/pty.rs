@@ -202,7 +202,14 @@ fn wait_ready(s: &Session) {
     // the first command also tells the bar is up: it prints what the shell computes
     s.send(b"echo READY$((20+22))\r");
     assert!(s.wait_for("READY42", Duration::from_secs(20)), "brash did not start; alive: {}; screen: {:?}", s.alive_now(), s.text());
+    ended(s);
     s.clear();
+}
+
+/// What a command prints is seen before it ends, and what is typed until then is for it: wait for its result
+/// (a moment, for the tests that write the result their own way).
+fn ended(s: &Session) {
+    s.wait_for_any(&["\u{2713}", "\u{2717}", "RC="], Duration::from_millis(500));
 }
 
 #[test]
@@ -224,6 +231,72 @@ fn a_flood_of_output_does_not_eat_the_memory_and_ctrl_c_is_heard() {
     s.send(b"echo ALIVE$((1+1))\r");
     assert!(s.wait_for("ALIVE2", Duration::from_secs(30)), "brash did not come back after Ctrl+C");
     assert!(s.alive());
+}
+
+#[test]
+fn thousands_of_letters_at_once_reach_the_line_and_the_bar_grows_for_them() {
+    // (a paste in a terminal that does not mark them: over 2 KiB waiting used to hide the answer of the
+    // terminal to where the cursor was, brash gave up and what was left of the text went to a bare shell)
+    let mut s = Session::start("letters", "", &[], &[]);
+    wait_ready(&s);
+    s.send(format!("echo {} | wc -c > letters\r", "a".repeat(3000)).as_bytes());
+    let file = s.home.join("letters");
+    let start = Instant::now();
+    while std::fs::read_to_string(&file).unwrap_or_default().trim() != "3001" {
+        assert!(start.elapsed() < Duration::from_secs(20), "{:?}; {:?}", std::fs::read_to_string(&file), s.text());
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    s.clear();
+    s.send(b"echo STILL$((1+1))\r");
+    assert!(s.wait_for("STILL2", Duration::from_secs(10)));
+    assert!(s.alive() && !s.text().contains("instead"), "{:?}", s.text());
+}
+
+#[test]
+fn what_is_typed_ahead_of_a_quick_command_is_not_lost() {
+    for shell in ["/bin/sh", "/bin/bash"] {
+        let s = Session::start("ahead", "", &[], &[("SHELL", shell)]);
+        std::fs::create_dir_all(s.home.join("sub")).unwrap();
+        wait_ready(&s);
+        // several commands in one go, as fast as they can be typed
+        s.send(b"cd sub\recho one >log\recho two >>log\rtrue\recho th");
+        std::thread::sleep(Duration::from_millis(30));
+        s.send(b"ree >>log\recho DONE$((1+1))\r");
+        assert!(s.wait_for("DONE2", Duration::from_secs(20)), "{shell}: {:?}", s.text());
+        assert_eq!(std::fs::read_to_string(s.home.join("sub/log")).unwrap_or_default(), "one\ntwo\nthree\n", "{shell}");
+        ended(&s);
+        // and a program that goes on gets it all, in order, however early it was typed
+        s.send(b"head -n 2 >got\rfirst line\rsecond\r");
+        std::thread::sleep(Duration::from_millis(600));
+        assert_eq!(std::fs::read_to_string(s.home.join("sub/got")).unwrap_or_default(), "first line\nsecond\n", "{shell}: {:?}", s.text());
+    }
+}
+
+#[test]
+fn what_a_program_says_is_seen_at_once() {
+    // (it used to wait for the next turn of the loop, and then for another: over 50 ms, always)
+    let s = Session::start("latency", "", &[], &[]);
+    wait_ready(&s);
+    s.send(b"cat\r");
+    std::thread::sleep(Duration::from_millis(500));
+    let mut took: Vec<Duration> = "ABCDEFGHI"
+        .chars()
+        .map(|c| {
+            std::thread::sleep(Duration::from_millis(70));
+            s.clear();
+            let start = Instant::now();
+            s.send(c.to_string().as_bytes());
+            while !s.text().contains(c) {
+                assert!(start.elapsed() < Duration::from_secs(5), "{c} was not shown");
+                std::thread::sleep(Duration::from_micros(500));
+            }
+            start.elapsed()
+        })
+        .collect();
+    took.sort();
+    // (the middle one: a busy machine may delay a few)
+    assert!(took[took.len() / 2] < Duration::from_millis(35), "{took:?}");
+    s.send(b"\x03");
 }
 
 #[test]
@@ -1575,7 +1648,9 @@ fn the_editor_things_of_the_output_and_tables() {
 /// The screen as a terminal would show it: `brash` in tmux, if there is one.
 #[test]
 fn after_block_mode_what_comes_next_does_not_write_over_the_output() {
-    let tmux = |args: &[&str]| std::process::Command::new("tmux").args(["-L", "brash-test-blocks"]).args(args).output();
+    // (a server of its own: two runs of the tests at once would type in the same one)
+    let server = format!("brash-test-blocks-{}", std::process::id());
+    let tmux = |args: &[&str]| std::process::Command::new("tmux").args(["-L", &server]).args(args).output();
     if tmux(&["-V"]).is_err() {
         return;
     }
@@ -2110,12 +2185,14 @@ fn a_command_that_pages_leaves_the_screen_alone_unless_it_is_long() {
     s.clear();
     s.send(b"git diff; echo NOTHING$((1+1))\r");
     assert!(s.wait_for("NOTHING2", Duration::from_secs(20)), "{:?}", s.text());
+    ended(&s);
     assert!(!took(&s), "nothing to see, and the terminal was taken: {:?}", s.text());
 
     std::fs::write(d.join("a"), "1\n2\n3\n4\n").unwrap();
     s.clear();
     s.send(b"git diff; echo SHORT$((1+1))\r");
     assert!(s.wait_for("SHORT2", Duration::from_secs(20)), "{:?}", s.text());
+    ended(&s);
     assert!(!took(&s), "it fitted, and the terminal was taken: {:?}", s.text());
     assert!(s.text().contains('4'), "{:?}", s.text());
 

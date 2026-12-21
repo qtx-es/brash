@@ -197,7 +197,10 @@ __brash_mark() {{
     command env -0 >| {env} 2>/dev/null
     compgen -A alias -A function >| {names_file} 2>/dev/null
     {{ jobs -l -r; jobs -l -s; }} >| {jobs_file} 2>/dev/null
-    printf '\033]6973;{word};%s;%s;%s\007' "$__brash_ec" "$(jobs -p | command wc -l)" "$PWD"
+    # (counted here: a `wc` would be two more programs for every command)
+    local l n=0
+    while IFS= read -r l; do case $l in '['*) n=$((n + 1)) ;; esac; done < {jobs_file}
+    printf '\033]6973;{word};%s;%s;%s\007' "$__brash_ec" "$n" "$PWD"
 }}
 PROMPT_COMMAND='__brash_ec=$?; for __brash_p in "${{__brash_user_pc[@]}}"; do __brash_ret "$__brash_ec"; eval "$__brash_p"; done >/dev/null; PS0= PS1= PS2=; export -n PS0 PS1 PS2; __brash_mark'
 # the empty prompts and these hooks are for this shell alone: a shell that a command starts (`sudo su`, which keeps the

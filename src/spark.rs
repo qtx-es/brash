@@ -41,10 +41,10 @@ fn read(what: &str, cwd: &str) -> Option<f64> {
     match what {
         "cpu" => number(&crate::sysinfo::cpu_usage()),
         "mem" => {
-            let (total, free) = crate::sysinfo::parse_meminfo(&std::fs::read_to_string("/proc/meminfo").ok()?)?;
+            let (total, free) = crate::sysinfo::parse_meminfo(&crate::sysinfo::kept("/proc/meminfo")?)?;
             (total > 0).then(|| (total - free) as f64 * 100.0 / total as f64)
         }
-        "load" => std::fs::read_to_string("/proc/loadavg").ok().and_then(|t| crate::sysinfo::parse_loadavg(&t)),
+        "load" => crate::sysinfo::kept("/proc/loadavg").and_then(|t| crate::sysinfo::parse_loadavg(&t)),
         "temp" => crate::sysinfo::temperature_degrees(),
         "net" => crate::sysinfo::net_bytes().map(|(down, up)| (down + up) as f64),
         "down" => crate::sysinfo::net_bytes().map(|(down, _)| down as f64),

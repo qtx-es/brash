@@ -3,10 +3,9 @@
 //! it is: this one is only asked.
 
 use std::collections::HashSet;
-use std::io::Read;
 use std::path::Path;
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// `[style] completion_from`.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -92,40 +91,23 @@ fn bash_completion() -> Option<String> {
 /// What a program prints, if it ends in time.
 pub(crate) fn output_of(mut command: Command, cwd: &str) -> Option<String> {
     command.current_dir(cwd).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
-    let mut child = crate::executor::detach_from_tty(&mut command).spawn().ok()?;
-    let mut stdout = child.stdout.take()?;
-    let reader = std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        let _ = (&mut stdout).take(1 << 20).read_to_end(&mut buf);
-        buf
-    });
-    let start = Instant::now();
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) => break,
-            Ok(None) if start.elapsed() < TIMEOUT => std::thread::sleep(Duration::from_millis(5)),
-            _ => {
-                // with what it started: it is the leader of its own session
-                unsafe { libc::kill(-(child.id() as libc::pid_t), libc::SIGKILL) };
-                let _ = child.kill();
-                let _ = child.wait();
-                return None;
-            }
-        }
-    }
-    Some(String::from_utf8_lossy(&reader.join().ok()?).into_owned())
+    let (_, out) = crate::executor::output_within(&mut command, TIMEOUT)?;
+    Some(String::from_utf8_lossy(&out[..out.len().min(1 << 20)]).into_owned())
 }
 
 /// The command the cursor is in: what is after the last `;`, `|` or `&` outside quotes.
-fn last_command(line: &str) -> &str {
+pub(crate) fn last_command(line: &str) -> &str {
     let (mut from, mut quote, mut escaped) = (0, None, false);
     for (i, c) in line.char_indices() {
+        // `2>&1`, `&>file`, `>|file`: redirections, not the end of a command
+        let redirects = c == '&' && (line[..i].ends_with(['<', '>']) || line[i + 1..].starts_with('>')) || c == '|' && line[..i].ends_with('>');
         match (quote, c) {
             _ if escaped => escaped = false,
             (None | Some('"'), '\\') => escaped = true,
             (None, '"' | '\'') => quote = Some(c),
             (Some(q), c) if c == q => quote = None,
-            (None, ';' | '|' | '&') => from = i + 1,
+            (None | Some('"'), '(') if line[..i].ends_with('$') => (from, quote) = (i + 1, None),
+            (None, ';' | '|' | '&' | '(' | '`' | '\n') if !redirects => from = i + 1,
             _ => {}
         }
     }
@@ -152,8 +134,10 @@ fn read(output: &str, word: &str, cwd: &str) -> Vec<Candidate> {
             }
             // written so that the shell reads it back (unless it comes written that way already)
             let special = |c: char| c.is_whitespace() || "\"'$&;|<>()`*?[]{}!".contains(c);
-            if name.contains(special) && !name.contains('\\') {
-                name = crate::completion::escape_path(&name);
+            // (the variable that a path begins with stays one)
+            let kept = crate::completion::variable_at(&name).map_or(0, |(variable, _)| variable.len());
+            if name[kept..].contains(special) && !name.contains('\\') {
+                name = format!("{}{}", &name[..kept], crate::completion::escape_path(&name[kept..]));
             }
             let note: String = note.chars().filter(|c| !c.is_control()).collect();
             seen.insert(name.clone()).then(|| Candidate { word: name, note: note.trim().to_string() })
@@ -203,6 +187,11 @@ mod tests {
         assert_eq!(last_command("a | b && git che"), "git che");
         assert_eq!(last_command("echo 'a;b' \"c|d\" e\\;f x"), "echo 'a;b' \"c|d\" e\\;f x");
         assert_eq!(last_command("ls; "), "");
+        // a redirection is not the end of it, and `$(` begins another even inside quotes
+        assert_eq!(last_command("make 2>&1 al"), "make 2>&1 al");
+        assert_eq!(last_command("make &>log al"), "make &>log al");
+        assert_eq!(last_command("make 2>&1 | gr"), "gr");
+        assert_eq!(last_command("echo \"$(git che"), "git che");
     }
 
     #[test]
@@ -219,6 +208,9 @@ mod tests {
         assert_eq!(words(&read("--color=auto\n", "--color=a", &cwd)), ["--color=auto"]);
         assert_eq!(words(&read("commit \nnot-this\n", "com", &cwd)), ["commit"]);
         assert_eq!(words(&read("Makefile\n", "make", &cwd)), ["Makefile"]);
+        // the variable that a path begins with stays one (fish gives it back as it was written)
+        std::env::set_var("BRASH_T_READ", &cwd);
+        assert_eq!(words(&read("$BRASH_T_READ/my file\n", "$BRASH_T_READ/my", "/")), ["$BRASH_T_READ/my\\ file"]);
         let _ = std::fs::remove_dir_all(&d);
     }
 
