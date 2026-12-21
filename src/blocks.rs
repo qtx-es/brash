@@ -53,6 +53,11 @@ impl Blocks {
         self.open = Some((at, at + header, command.to_string()));
     }
 
+    /// The last line of the header of the command that is running (the one with the command).
+    pub fn open_head(&self) -> Option<usize> {
+        self.open.as_ref().and_then(|(_, body, _)| body.checked_sub(1))
+    }
+
     /// The command that was running ended: its result takes the lines from `tail` to `end`.
     pub fn finish(&mut self, tail: usize, end: usize, ok: bool) {
         if let Some((start, body, command)) = self.open.take() {

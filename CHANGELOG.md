@@ -3,6 +3,11 @@
 `brash-update` prints the entries of the versions after yours before it offers to update.
 The headings are the version numbers (`## 0.1.5`); keep them that way.
 
+## 0.1.51
+
+- **New:** `result_right = 1` in `[style]` puts the result of a command (`✓  3ms`) at the right end of its line, joined to the command by a
+  line, instead of in a line below the output. It is in `brash-config` too.
+
 ## 0.1.50
 
 - **Fixed:** `git diff`, `git log` and `git show` took the whole terminal (the bar went and came back) even when there was nothing to see or it

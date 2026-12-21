@@ -1660,6 +1660,27 @@ impl App {
                 last.spans.push(ratatui::text::Span::styled(format!("  · {text}"), ratatui::style::Style::default().add_modifier(ratatui::style::Modifier::DIM)));
             }
         }
+        // at the right end of the line of the command, if that is still on the screen
+        if crate::look::get().result_right && !line.is_empty() {
+            if let Some(at) = self.blocks.open_head() {
+                let cols = usize::from(self.term_cols);
+                let from = at.saturating_sub(self.blocks.base);
+                let waiting = self.scrollback.len();
+                let total = self.history.len() + waiting;
+                if from < total {
+                    let rows: usize = self.history.iter().chain(&self.scrollback).skip(from).map(|l| l.width().max(1).div_ceil(cols.max(1))).sum();
+                    // (the bar and a margin take the rest of the screen; what has scrolled off cannot be written again)
+                    if rows + 8 < usize::from(self.term_rows) {
+                        let back = total - from;
+                        let mut head = if back <= waiting { self.scrollback[waiting - back].clone() } else { self.history[self.history.len() - (back - waiting)].clone() };
+                        if crate::ui::put_result_right(&mut head, &line[0], cols) {
+                            self.rewrite_line(back, head);
+                            line.remove(0);
+                        }
+                    }
+                }
+            }
+        }
         // a long one says when it ended and how long it took, so that it is found when you come back to it
         let long = crate::look::get().long_run;
         let nested = crate::executor::nested_shell(&self.running_command);

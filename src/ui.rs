@@ -397,6 +397,29 @@ pub fn result_lines(fmt: &Option<String>, ctx: &crate::prompt::PromptCtx) -> Vec
         .collect()
 }
 
+/// The result of a command (`✓  3ms`) at the right end of the line of the command, joined to it by a line, if both fit. False: they do not, and
+/// nothing changed.
+pub fn put_result_right(header: &mut Line<'static>, result: &Line<'static>, cols: usize) -> bool {
+    let mut spans: Vec<Span<'static>> = result.spans.clone();
+    // (the stripe of the side belongs to the line of the command already)
+    if spans.first().is_some_and(|s| s.content.starts_with('▌')) {
+        spans.remove(0);
+    }
+    if let Some(first) = spans.first_mut() {
+        first.content = first.content.trim_start().to_string().into();
+    }
+    let width: usize = spans.iter().map(|s| s.content.chars().count()).sum();
+    let used = header.width();
+    if width == 0 || used + 2 + width > cols {
+        return false;
+    }
+    // a line from the end of the command to the result
+    let gap = cols - used - width;
+    header.spans.push(Span::styled(format!(" {} ", "─".repeat(gap.saturating_sub(2))), Style::default().fg(crate::theme::colors().border)));
+    header.spans.extend(spans);
+    true
+}
+
 /// Full block (used for builtins / passthrough, which have no streaming phase).
 /// Also returns how many of the lines are the header, and how many the result.
 pub fn block_lines(block: &Block, fmt: &Option<String>, result_fmt: &Option<String>, history_len: usize) -> (Vec<Line<'static>>, usize, usize) {
@@ -423,7 +446,14 @@ pub fn block_lines(block: &Block, fmt: &Option<String>, result_fmt: &Option<Stri
         last: Some(crate::prompt::LastRun { code: block.exit_code, ms: block.duration_ms }),
         ..ctx
     };
-    let result = result_lines(result_fmt, &done);
+    let mut result = result_lines(result_fmt, &done);
+    // (the first line of the command is the one after the gap)
+    if crate::look::get().result_right && !result.is_empty() && lines.len() > 1 {
+        let cols = crossterm::terminal::size().map_or(80, |(c, _)| c as usize);
+        if put_result_right(&mut lines[1], &result[0], cols) {
+            result.remove(0);
+        }
+    }
     let tail = result.len();
     lines.extend(result);
     (lines, header, tail)
@@ -1277,5 +1307,24 @@ mod sudo_tests {
         assert!(!is_sudo("sudo"));
         assert!(!is_sudo("sudoedit x"));
         assert!(!is_sudo("echo sudo ls"));
+    }
+}
+
+#[cfg(test)]
+mod result_right_tests {
+    use super::*;
+
+    #[test]
+    fn the_result_goes_to_the_right_end_if_it_fits() {
+        let mut header = Line::from("◆ ~ ❯ ls");
+        let result = Line::from(vec![Span::raw("▌ "), Span::raw("  ✓  3ms")]);
+        assert!(put_result_right(&mut header, &result, 30));
+        let text: String = header.spans.iter().map(|s| s.content.as_ref()).collect();
+        assert_eq!(text.chars().count(), 30);
+        assert!(text.starts_with("◆ ~ ❯ ls ─") && text.ends_with("─ ✓  3ms"), "{text:?}");
+        // too narrow: the line stays as it was
+        let mut header = Line::from("◆ ~ ❯ a command that is long");
+        assert!(!put_result_right(&mut header, &result, 30));
+        assert_eq!(header.width(), 28);
     }
 }

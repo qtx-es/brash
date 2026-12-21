@@ -2131,3 +2131,37 @@ fn a_command_that_pages_leaves_the_screen_alone_unless_it_is_long() {
     s.send(b"q");
     assert!(s.wait_for("LONG2", Duration::from_secs(20)), "{:?}", s.text());
 }
+
+/// The report: the time and how it went, at the right of the line of the command and not in a line of its own.
+#[test]
+fn the_result_goes_at_the_right_of_the_command_when_asked() {
+    let ask = |conf: &str, tag: &str| {
+        let s = Session::start(tag, conf, &[], &[]);
+        wait_ready(&s);
+        s.send(b"echo hello_there\r");
+        assert!(s.wait_for("hello_there", Duration::from_secs(20)), "{:?}", s.text());
+        std::thread::sleep(Duration::from_millis(800));
+        redraw_region(&s);
+        let command = where_is(&s, "echo hello_there");
+        let result = where_is(&s, "✓");
+        (command, result)
+    };
+    let (command, result) = ask("result_right = 1\n", "right");
+    let (command, result) = (command.expect("the command"), result.expect("the result"));
+    assert_eq!(command.0, result.0, "the result is not in the row of the command: {command:?} {result:?}");
+    assert!(result.1 > command.1 + 16, "the result is not at the right: {command:?} {result:?}");
+    // as it was: in the line below the output
+    let (command, result) = ask("", "below");
+    assert!(result.expect("the result").0 > command.expect("the command").0);
+}
+
+#[test]
+fn the_result_is_in_the_row_of_the_command_also_for_the_first_command() {
+    let s = Session::start("first", "[style]\nresult_right = 1\n", &[], &[]);
+    s.send(b"seq 1 17\r");
+    assert!(s.wait_for("17", Duration::from_secs(20)), "{:?}", s.text());
+    std::thread::sleep(Duration::from_millis(1500));
+    redraw_region(&s);
+    let (command, result) = (where_is(&s, "seq 1 17").expect("the command"), where_is(&s, "✓").expect("the result"));
+    assert_eq!(command.0, result.0, "{command:?} {result:?}");
+}

@@ -31,6 +31,8 @@ pub struct Look {
     pub log_colors: bool,
     pub block_bar: bool,
     pub block_time: bool,
+    /// the result of a command (`✓ 3ms`) goes at the right end of its command line
+    pub result_right: bool,
     pub fade: bool,
     /// the bar's lines glow slowly while a command runs
     pub breathe: bool,
@@ -220,6 +222,7 @@ const DEFAULT: Look = Look {
     log_colors: true,
     block_bar: false,
     block_time: false,
+    result_right: false,
     fade: true,
     breathe: true,
     run_timer: true,
