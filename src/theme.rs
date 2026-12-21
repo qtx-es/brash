@@ -1058,8 +1058,23 @@ fn prepare(name: Option<&str>, overrides: &[(usize, String, String)]) -> (Def, b
     (def, themed, warnings)
 }
 
+static TINT_BORDER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The lines of the bar in the warning color (`ssh_border`), whatever the theme.
+pub fn tint_border(on: bool) {
+    TINT_BORDER.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// The active colors (the default theme if `init` was never called).
 pub fn colors() -> Colors {
+    let mut c = untinted();
+    if TINT_BORDER.load(std::sync::atomic::Ordering::Relaxed) {
+        c.border = c.warn;
+    }
+    c
+}
+
+fn untinted() -> Colors {
     if let Some(c) = *CURRENT.read().unwrap_or_else(|e| e.into_inner()) {
         return c;
     }

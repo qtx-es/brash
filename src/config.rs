@@ -27,6 +27,10 @@
 //! progress = 1                  # 0: the percentage of a running command is not shown on the bar
 //! tmux_title = 1                # 0: inside tmux, leave the window's name alone
 //! tmux_mark = "◆"               # what goes before the program's name in the tmux window
+//! tmux_done = 1                 # 0: a long command that ends in a window out of sight does not mark its name (◆ ✓ make)
+//! compact_below = 80            # columns: narrower than that the bar takes compact_mode (0: never, the default)
+//! compact_mode = "simple"       # what the bar shows when it is that narrow: simple, minimal or empty
+//! ssh_border = 1                # 1: the lines of the bar are in the warning color while brash runs in an SSH session
 //! logo_fx = "scroll"            # entrance effect (default scroll); brash --list-logo-fx shows them
 //! command_history = "\m \w\G \M \c"  # first line printed when a command runs (the default);
 //!                                # brash --list-history-tokens shows what it can contain
@@ -271,6 +275,15 @@ pub struct Config {
     pub tmux_title: bool,
     /// `[style] tmux_mark` (default `◆`): what goes before that name.
     pub tmux_mark: String,
+    /// `[style] tmux_done` (default 1): inside tmux, a long command that ends while its window is not the one in front marks the name of the window (`◆ ✓ make`)
+    /// until you come back to it.
+    pub tmux_done: bool,
+    /// `[style] compact_below` (default 0: never): the bar takes the `compact_mode` when the terminal is narrower than this many columns.
+    pub compact_below: u16,
+    /// `[style] compact_mode` (default `simple`): what the bar shows when it is that narrow (it never shows more than `mode`).
+    pub compact_mode: Mode,
+    /// `[style] ssh_border` (default 0): the lines of the bar take the warning color while brash runs in an SSH session.
+    pub ssh_border: bool,
     /// Path of the banner file; `None` = use the embedded logo.
     pub banner: Option<String>,
     pub show_banner: bool,
@@ -393,6 +406,10 @@ impl Default for Config {
             history_local: true,
             completion_from: Default::default(),
             tmux_title: true,
+            tmux_done: true,
+            compact_below: 0,
+            compact_mode: Mode::Simple,
+            ssh_border: false,
             tmux_mark: "◆".to_string(),
             banner: None,
             show_banner: true,
@@ -846,7 +863,7 @@ pub fn parse_full(text: &str) -> (Config, Vec<String>) {
                         cfg.startup_cmd = Some(value.trim().to_string());
                     }
                 }
-                "banner" | "show_banner" | "mode" | "cycle" | "shift_tab_mode" | "command_preview" | "history_panel" | "highlight" | "suggest" | "progress" | "choosers" | "choosers_skip" | "paste_check" | "minimap" | "border" | "gradient" | "icons" | "zebra" | "log_colors" | "block_bar" | "block_time" | "result_right" | "fade" | "breathe" | "run_timer" | "indent_guides" | "syntax_colors" | "block_gap" | "cursor_style" | "cursor_blink" | "long_run_mark" | "idle_fx" | "idle_after" | "idle_color" | "idle_density" | "idle_lock" | "error_glitch" | "cd_sweep" | "audit_log" | "fast_output" | "link_menu" | "chooser_preview" | "history_live" | "project_file" | "danger_confirm" | "mark_copyable" | "run_summary" | "animations" | "ask_bar" | "completion_accept" | "completion_anywhere" | "history_expand" | "history_scope" | "completion_from" | "tmux_title" | "tmux_mark" | "theme" | "logo_fx" | "logo_fx_ms" | "bottom_margin" | "command_history" => {
+                "banner" | "show_banner" | "mode" | "cycle" | "shift_tab_mode" | "command_preview" | "history_panel" | "highlight" | "suggest" | "progress" | "choosers" | "choosers_skip" | "paste_check" | "minimap" | "border" | "gradient" | "icons" | "zebra" | "log_colors" | "block_bar" | "block_time" | "result_right" | "fade" | "breathe" | "run_timer" | "indent_guides" | "syntax_colors" | "block_gap" | "cursor_style" | "cursor_blink" | "long_run_mark" | "idle_fx" | "idle_after" | "idle_color" | "idle_density" | "idle_lock" | "error_glitch" | "cd_sweep" | "audit_log" | "fast_output" | "link_menu" | "chooser_preview" | "history_live" | "project_file" | "danger_confirm" | "mark_copyable" | "run_summary" | "animations" | "ask_bar" | "completion_accept" | "completion_anywhere" | "history_expand" | "history_scope" | "completion_from" | "tmux_title" | "tmux_mark" | "tmux_done" | "compact_below" | "compact_mode" | "ssh_border" | "theme" | "logo_fx" | "logo_fx_ms" | "bottom_margin" | "command_history" => {
                     warn(format!("\"{}\" belongs in [style], not in [system]", key))
                 }
                 _ => warn(format!("unknown key \"{}\" in [system] (the keys are shell, fixed_bar, select_hint, auto_upgrade, update_notice, selection, scrollback_lines, history_file, history_size, persistent_shell, hide_secrets, notify, notify_after, notify_when, notify_command, editor and cmd)", key)),
@@ -1046,6 +1063,22 @@ pub fn parse_full(text: &str) -> (Config, Vec<String>) {
                 None => warn(format!("tmux_title must be 0 or 1, not \"{}\"", value)),
             },
             "tmux_mark" => cfg.tmux_mark = value.clone(),
+            "tmux_done" => match parse_bool_opt(&value) {
+                Some(b) => cfg.tmux_done = b,
+                None => warn(format!("tmux_done must be 0 or 1, not \"{}\"", value)),
+            },
+            "ssh_border" => match parse_bool_opt(&value) {
+                Some(b) => cfg.ssh_border = b,
+                None => warn(format!("ssh_border must be 0 or 1, not \"{}\"", value)),
+            },
+            "compact_below" => match value.trim().parse::<u16>() {
+                Ok(n) => cfg.compact_below = n,
+                Err(_) => warn(format!("compact_below must be a number of columns (0: never), not \"{}\"", value)),
+            },
+            "compact_mode" => match Mode::parse(&value) {
+                Some(m) => cfg.compact_mode = m,
+                None => warn(format!("compact_mode must be full, simple, minimal or empty, not \"{}\"", value)),
+            },
             "history_scope" => match value.trim().to_ascii_lowercase().as_str() {
                 "auto" | "project" | "local" => cfg.history_local = true,
                 "all" | "everywhere" => cfg.history_local = false,
@@ -1503,6 +1536,16 @@ mod mode_tests {
         assert!(takes("[style]\ncompletion_accept = \"#;\"", '#'));
         assert!(!takes("[style]\ncompletion_accept = none", '.'));
         assert!(takes("[style]\ncompletion_accept = default", '.'));
+    }
+
+    #[test]
+    fn the_keys_of_tmux_the_narrow_bar_and_ssh() {
+        let c = parse("");
+        assert!(c.tmux_done && c.compact_below == 0 && c.compact_mode == Mode::Simple && !c.ssh_border);
+        let c = parse("[style]\ntmux_done = 0\ncompact_below = 80\ncompact_mode = minimal\nssh_border = 1");
+        assert!(!c.tmux_done && c.compact_below == 80 && c.compact_mode == Mode::Minimal && c.ssh_border);
+        assert_eq!(parse("[style]\ncompact_below = wide").compact_below, 0);
+        assert_eq!(parse("[style]\ncompact_mode = tiny").compact_mode, Mode::Simple);
     }
 
     #[test]

@@ -2229,3 +2229,125 @@ fn brash_copy_sends_the_last_output_or_command_to_the_clipboard() {
     s.send(b"brash-copy x\r");
     assert!(s.wait_for("brash-copy [-c] [N]", Duration::from_secs(10)), "{:?}", s.text());
 }
+
+/// A tmux of its own (a socket in a temporary directory) with brash in its first window.
+struct Tmux {
+    dir: std::path::PathBuf,
+}
+
+impl Tmux {
+    fn start(tag: &str, conf: &str) -> Option<Tmux> {
+        std::process::Command::new("tmux").arg("-V").output().ok()?;
+        let dir = std::env::temp_dir().join(format!("brash-tmux-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("cfg/brash")).unwrap();
+        std::fs::write(dir.join("cfg/brash/brash.conf"), format!("[style]\nshow_banner = 0\ncompletion_from = none\n{conf}")).unwrap();
+        let t = Tmux { dir };
+        let brash = format!(
+            "env HOME={d} XDG_CONFIG_HOME={d}/cfg SHELL=/bin/sh TERM=xterm-256color BRASH_NO_UPGRADE=1 {b}",
+            d = t.dir.display(),
+            b = env!("CARGO_BIN_EXE_brash")
+        );
+        let ok = t.run(&["new-session", "-d", "-s", "bt", "-x", "100", "-y", "30", &brash]).is_some();
+        ok.then_some(t)
+    }
+
+    fn run(&self, args: &[&str]) -> Option<String> {
+        let out = std::process::Command::new("tmux").arg("-S").arg(self.dir.join("sock")).args(["-f", "/dev/null"]).args(args).output().ok()?;
+        out.status.success().then(|| String::from_utf8_lossy(&out.stdout).to_string())
+    }
+
+    fn wait_for(&self, target: &str, what: &str) -> bool {
+        for _ in 0..200 {
+            if self.run(&["capture-pane", "-p", "-t", target]).is_some_and(|t| t.contains(what)) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        false
+    }
+}
+
+impl Drop for Tmux {
+    fn drop(&mut self) {
+        self.run(&["kill-server"]);
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+#[test]
+fn brash_win_and_brash_send_work_with_tmux() {
+    let Some(t) = Tmux::start("win", "") else { return };
+    assert!(t.wait_for("bt:0", "────"), "brash did not start: {:?}", t.run(&["capture-pane", "-p", "-t", "bt:0"]));
+    t.run(&["send-keys", "-t", "bt:0", "brash-win -d", "Enter"]);
+    for _ in 0..100 {
+        if t.run(&["list-windows", "-t", "bt"]).is_some_and(|l| l.lines().count() == 2) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert_eq!(t.run(&["list-windows", "-t", "bt"]).map_or(0, |l| l.lines().count()), 2, "no new window");
+    // what is typed in the other window
+    t.run(&["send-keys", "-t", "bt:0", "brash-send bt:1 echo sent$((20+1))", "Enter"]);
+    assert!(t.wait_for("bt:1", "sent21"), "{:?}", t.run(&["capture-pane", "-p", "-t", "bt:1"]));
+    // and the output of the last command, pasted
+    t.run(&["send-keys", "-t", "bt:0", "echo pasted$((20+2))", "Enter"]);
+    assert!(t.wait_for("bt:0", "pasted22"));
+    t.run(&["send-keys", "-t", "bt:0", "brash-send -o bt:1", "Enter"]);
+    assert!(t.wait_for("bt:1", "pasted22"), "{:?}", t.run(&["capture-pane", "-p", "-t", "bt:1"]));
+}
+
+#[test]
+fn the_window_says_how_a_long_command_went_when_it_ended_out_of_sight() {
+    let Some(t) = Tmux::start("done", "[system]\nnotify_after = 1\n") else { return };
+    assert!(t.wait_for("bt:0", "────"));
+    t.run(&["new-window", "-d", "-t", "bt:1"]);
+    t.run(&["send-keys", "-t", "bt:0", "sleep 2", "Enter"]);
+    // out of sight: the other window is the one in front
+    t.run(&["select-window", "-t", "bt:1"]);
+    let mut name = String::new();
+    for _ in 0..100 {
+        name = t.run(&["display-message", "-p", "-t", "bt:0", "#{window_name}"]).unwrap_or_default();
+        if name.contains('✓') {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(name.contains("✓ sleep"), "the name of the window: {name:?}");
+}
+
+#[test]
+fn a_narrow_terminal_takes_the_compact_bar_when_asked() {
+    // (the terminal of the tests has 100 columns)
+    let rules = |conf: &str, tag: &str| {
+        let s = Session::start(tag, conf, &[], &[]);
+        assert!(s.wait_for("─", Duration::from_secs(20)), "{:?}", s.text());
+        std::thread::sleep(Duration::from_millis(800));
+        s.text().chars().filter(|c| *c == '─').count()
+    };
+    let wide = rules("", "wide");
+    let narrow = rules("compact_below = 120\n", "narrow");
+    let fits = rules("compact_below = 80\n", "fits");
+    assert!(narrow < wide, "the bar did not get smaller: {narrow} {wide}");
+    assert_eq!(fits, wide);
+}
+
+#[test]
+fn the_lines_of_the_bar_change_color_in_an_ssh_session_when_asked() {
+    let color = |conf: &str, tag: &str, env: &[(&str, &str)]| {
+        let s = Session::start(tag, conf, &[], env);
+        assert!(s.wait_for("─", Duration::from_secs(20)), "{:?}", s.text());
+        std::thread::sleep(Duration::from_millis(800));
+        let text = s.text();
+        let re = regex::Regex::new("((?:\x1b\\[[0-9;:]*m)+)─").unwrap();
+        re.captures(&text).map(|c| c[1].to_string())
+    };
+    let ssh = [("SSH_CONNECTION", "1.2.3.4 5 6.7.8.9 22")];
+    let plain = color("", "sshplain", &[]).expect("a rule");
+    let asked_here = color("ssh_border = 1\n", "sshhere", &[]).expect("a rule");
+    let asked_there = color("ssh_border = 1\n", "sshthere", &ssh).expect("a rule");
+    let not_asked = color("", "sshnot", &ssh).expect("a rule");
+    assert_eq!(plain, asked_here, "not in ssh: nothing changes");
+    assert_eq!(plain, not_asked, "not asked: nothing changes");
+    assert_ne!(plain, asked_there, "in ssh and asked: the color changes");
+}

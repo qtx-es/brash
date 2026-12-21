@@ -3,6 +3,15 @@
 `brash-update` prints the entries of the versions after yours before it offers to update.
 The headings are the version numbers (`## 0.1.5`); keep them that way.
 
+## 0.1.55
+
+- **New (tmux):** a long command that ends while its window is out of sight marks the name of the window (`◆ ✓ make`, `◆ ✗ make`) until you are back
+  (`tmux_done = 0` turns it off). `brash-win` opens a window in this directory. `brash-send TARGET TEXT` types in another pane, and
+  `brash-send -o TARGET` pastes the output of the last command. `Tab` after `tmux ... -t` lists sessions, windows or panes by the command.
+  `\F{tmux}` writes `session:window` in a prompt.
+- **New:** `compact_below = 80` (columns) makes the bar take `compact_mode` (`simple` by default) in a narrow terminal or pane.
+- **New:** `ssh_border = 1` puts the lines of the bar in the warning color while brash runs in an SSH session.
+
 ## 0.1.54
 
 - **New:** `brash-copy` sends the output of the last command to the clipboard, without block mode; `brash-copy -c` its command, and a number

@@ -22,10 +22,13 @@ pub struct Title {
     parent: String,
     /// what was told last: the command running, if any
     told: Option<Option<String>>,
+    /// the name says that a command ended while the window was out of sight
+    marked: bool,
+    checked: std::time::Instant,
 }
 
 /// What tmux says to `args`, or `None` if it fails or does not answer.
-fn tmux(args: &[&str]) -> Option<String> {
+pub(crate) fn tmux(args: &[&str]) -> Option<String> {
     let mut c = Command::new("tmux");
     c.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
     let (status, out) = crate::executor::output_within(&mut c, Duration::from_millis(500))?;
@@ -71,7 +74,7 @@ impl Title {
             .filter(|p| enabled && !p.is_empty() && std::env::var_os("TMUX").is_some())
             .filter(|p| Self::prepare(p).is_some());
         let parent = if pane.is_some() { parent_name() } else { String::new() };
-        Self { pane, mark: mark.replace(';', ""), parent, told: None }
+        Self { pane, mark: mark.replace(';', ""), parent, told: None, marked: false, checked: std::time::Instant::now() }
     }
 
     fn prepare(pane: &str) -> Option<()> {
@@ -98,6 +101,78 @@ impl Title {
         self.told = Some(command.map(str::to_string));
     }
 
+    /// A long command ended: if the window is not the one in front, its name says how it went until you are back.
+    pub fn ended(&mut self, ok: bool, command: &str) {
+        let Some(pane) = &self.pane else { return };
+        if in_front(pane) {
+            return;
+        }
+        let title = done_title(&self.mark, ok, command);
+        tmux(&["set-option", "-p", "-t", pane, "--", OPTION, &title]);
+        // (what is told is the same as when nothing runs, so the name stays until something else is told)
+        self.told = Some(None);
+        self.marked = true;
+        self.checked = std::time::Instant::now();
+    }
+
+    /// You are here: the name is the usual one again.
+    pub fn seen(&mut self) {
+        if std::mem::take(&mut self.marked) {
+            self.told = None;
+            self.show(None);
+        }
+    }
+
+    /// Once in a while, while the name is marked: is the window in front now?
+    pub fn tick(&mut self) {
+        if !self.marked || self.checked.elapsed() < Duration::from_secs(2) {
+            return;
+        }
+        self.checked = std::time::Instant::now();
+        if self.pane.as_deref().is_some_and(in_front) {
+            self.seen();
+        }
+    }
+}
+
+/// Is the window of `pane` the one in front, in a session that a terminal is looking at?
+fn in_front(pane: &str) -> bool {
+    tmux(&["display-message", "-p", "-t", pane, "#{window_active}#{session_attached}"]).is_some_and(|a| a.trim() == "11")
+}
+
+/// The name for a command that ended while out of sight: `◆ ✓ make`.
+fn done_title(mark: &str, ok: bool, command: &str) -> String {
+    let name = crate::executor::program_name(command).unwrap_or("command");
+    let name: String = name.chars().filter(|c| !c.is_control() && *c != ';').take(MAX_NAME).collect();
+    let result = if ok { "✓" } else { "✗" };
+    if mark.is_empty() { format!("{result} {name}") } else { format!("{mark} {result} {name}") }
+}
+
+/// `work:2`: the session and the number of the window, asked in the background (`\F{tmux}`).
+pub fn place() -> String {
+    use std::sync::Mutex;
+    use std::time::Instant;
+    struct Ask {
+        at: Option<Instant>,
+        value: String,
+        asking: bool,
+    }
+    static ASK: Mutex<Ask> = Mutex::new(Ask { at: None, value: String::new(), asking: false });
+    let (Some(pane), true) = (std::env::var("TMUX_PANE").ok().filter(|p| !p.is_empty()), std::env::var_os("TMUX").is_some()) else { return String::new() };
+    let mut g = ASK.lock().unwrap_or_else(|e| e.into_inner());
+    let stale = g.at.is_none_or(|t| t.elapsed() > Duration::from_secs(3));
+    // `cargo test` must not run programs of the machine
+    if stale && !g.asking && !cfg!(test) {
+        g.asking = true;
+        std::thread::spawn(move || {
+            let value = tmux(&["display-message", "-p", "-t", &pane, "#{session_name}:#{window_index}"]).unwrap_or_default();
+            let mut g = ASK.lock().unwrap_or_else(|e| e.into_inner());
+            g.value = value;
+            g.at = Some(Instant::now());
+            g.asking = false;
+        });
+    }
+    g.value.clone()
 }
 
 /// brash is leaving: the pane has no name of brash's any more.
@@ -112,6 +187,13 @@ impl Drop for Title {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_command_that_ended_out_of_sight_says_how_it_went() {
+        assert_eq!(done_title("◆", true, "make test"), "◆ ✓ make");
+        assert_eq!(done_title("◆", false, "cargo build"), "◆ ✗ cargo");
+        assert_eq!(done_title("", true, "ls"), "✓ ls");
+    }
 
     #[test]
     fn the_name_is_the_program_with_the_mark() {

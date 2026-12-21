@@ -928,6 +928,20 @@ path. The hosts you have connected to come first, the latest first, with how lon
 the rest follow as they are in the files. It works with `user@` written first, and after options that take a value (`ssh -p 22 `) only
 where a host goes.
 
+### tmux
+
+Where brash runs in tmux it works with it:
+
+- The window is named after the running program (`tmux_title`); a long command that ends while you are in another window marks it
+  (`◆ ✓ make`) until you come back (`tmux_done`).
+- `brash-win [-d] [-n NAME] [DIR]` opens a tmux window in this directory (or `DIR`); `-d` does not go to it.
+- `brash-send [-n] TARGET TEXT` types TEXT and `Enter` in another pane or window (`-n`: no `Enter`), and `brash-send -o TARGET [N]`
+  pastes the output of the last command (or of the Nth). `Tab` lists the panes, with what runs in each.
+- `Tab` after `tmux ... -t` (or `-s`) lists the sessions, windows or panes that the command takes: `select-window`, `kill-window`,
+  `move-window`, `select-pane`, `kill-pane`, `send-keys`, `capture-pane`, `swap-pane`...
+- `\F{tmux}` in a prompt writes `session:window`.
+- In narrow panes, `compact_below = 80` makes the bar smaller by itself.
+
 ### Running a command again and again
 
 `brash-every [TIME] COMMAND` runs it again every `TIME` (`5`, `5s`, `500ms`, `2m`; 2 seconds if you
@@ -1198,6 +1212,10 @@ is `\x{kube}`), `ttl` (seconds a result is reused) and `copy` (the segments a cl
 | `command_preview` | `1` | `0` turns off the suggestion shown, faintly after the cursor, for the rest of the command: what `Tab` would complete, or the last similar command of your history ([section 3](#3-using-brash)). |
 | `tmux_title` | `1` | `0` or `1`: inside tmux, name the window after the program brash is running (`◆ emacs`, and `◆ brash` while it waits). tmux must have `automatic-rename` on, as it has by default, so a window you named keeps its name. |
 | `tmux_mark` | `◆` | What goes before that name, to tell that the window is in brash. `""` for nothing. |
+| `tmux_done` | `1` | `0` or `1`: inside tmux, a command that takes longer than `notify_after` and ends while its window is not the one in front puts how it went in the name of the window (`◆ ✓ make`, `◆ ✗ make`) until you are back in it (any key, or the window in front again). |
+| `compact_below` | `0` | Columns. In a terminal or tmux pane narrower than this the bar takes `compact_mode` (it is the whole again when it grows). `0`: never. |
+| `compact_mode` | `simple` | What the bar shows when it is that narrow: `simple`, `minimal` or `empty` (never more than `mode` says). |
+| `ssh_border` | `0` | `0` or `1`: the lines of the bar are in the warning color while brash runs in an SSH session (`$SSH_CONNECTION` or `$SSH_TTY`), so that you can tell the machine at a glance. |
 | `history_panel` | `1` | `0` or `1`: `Ctrl+R` opens the [history panel](#the-history-panel); `0` keeps the incremental search of readline. |
 | `completion_from` | `auto` | Who [`Tab`](#completing-with-tab) asks for options and subcommands: `auto` (fish if installed, else bash-completion), `fish`, `bash` or `none`. |
 | `completion_anywhere` | `0` | `0` or `1`: if no name begins with the word, [`Tab`](#completing-with-tab) offers those that have it inside. |
@@ -1608,6 +1626,7 @@ bar_command = "\W (\g) \$ "     # → project (main) $
 | `\F` | memory in use out of the total: 3.2G/15.5G (what the system could not give back, like free's "used") | `memory` |
 | `\F{swap}` | the swap in use out of the total: 0.5G/4.0G (empty without swap) | `memory` |
 | `\F{disk}` | the space in use out of the total in the filesystem of the current directory: 120G/500G | `memory` |
+| `\F{tmux}` | the session and the window of tmux: `work:2` (empty outside tmux) | `shell` |
 | `\F{vram}` | the same for the video card: 1.2G/8.0G (AMD, from sysfs; NVIDIA, asking `nvidia-smi` in the background every 5 s; empty without a card that tells it) | `memory` |
 | `\Q` | how many processors the machine has: 8 | `cpus` |
 | `\P` | how busy the processors are right now: 12% (empty for the first second, while it measures) | `cpu` |

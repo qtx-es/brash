@@ -398,12 +398,40 @@ pub fn kind(before: &str) -> Option<Kind> {
         "pip" | "pip3" if matches!(last, Some("-r" | "--requirement")) => Some(Kind::Local(Local::Requirements)),
         "python" | "python3" | "py" if last == Some("-m") => Some(Kind::Local(Local::Modules)),
         "source" | "." if !given(rest) => Some(Kind::Local(Local::Venvs)),
-        "tmux" if last == Some("-t") && rest.iter().any(|w| matches!(*w, "attach" | "attach-session" | "a" | "at" | "kill-session" | "switch-client" | "switch" | "rename-session" | "has-session" | "has")) => {
-            query(&["tmux", "list-sessions", "-F", "#{session_name}\t#{session_windows} windows\t#{?session_attached,attached,detached}"], Parse::Tabs, false)
-        }
+        "tmux" if matches!(last, Some("-t" | "-s")) => tmux_target(rest),
+        "brash-send" if !rest.iter().any(|w| !w.starts_with('-')) => tmux_panes(),
         "gh" => gh(rest),
         _ => None,
     }
+}
+
+/// What `-t` (or `-s`) of a tmux command takes: sessions, windows or panes, by what the command is for.
+fn tmux_target(rest: &[&str]) -> Option<Kind> {
+    // (the options of tmux itself, `-L name`, come before the command)
+    let mut words = rest.iter();
+    let mut sub = None;
+    while let Some(w) = words.next() {
+        if matches!(*w, "-L" | "-S" | "-f" | "-c") {
+            words.next();
+        } else if !w.starts_with('-') {
+            sub = Some(w);
+            break;
+        }
+    }
+    match *sub? {
+        "attach" | "attach-session" | "a" | "at" | "kill-session" | "switch-client" | "switch" | "rename-session" | "has-session" | "has" => {
+            query(&["tmux", "list-sessions", "-F", "#{session_name}\t#{session_windows} windows\t#{?session_attached,attached,detached}"], Parse::Tabs, false)
+        }
+        "select-window" | "selectw" | "kill-window" | "killw" | "rename-window" | "renamew" | "move-window" | "movew" | "swap-window" | "swapw" | "link-window" | "linkw" | "unlink-window" | "unlinkw" | "find-window" => {
+            query(&["tmux", "list-windows", "-a", "-F", "#{session_name}:#{window_index}\t#{window_name} · #{window_panes} panes#{?window_active, · active,}"], Parse::Tabs, false)
+        }
+        "select-pane" | "selectp" | "kill-pane" | "killp" | "send-keys" | "send" | "capture-pane" | "capturep" | "swap-pane" | "swapp" | "resize-pane" | "resizep" | "split-window" | "splitw" | "pipe-pane" | "pipep" | "respawn-pane" | "respawnp" | "join-pane" | "joinp" | "break-pane" | "breakp" | "copy-mode" | "clear-history" | "paste-buffer" | "pasteb" | "select-layout" | "selectl" | "display-popup" => tmux_panes(),
+        _ => None,
+    }
+}
+
+fn tmux_panes() -> Option<Kind> {
+    query(&["tmux", "list-panes", "-a", "-F", "#{session_name}:#{window_index}.#{pane_index}\t#{pane_current_command} · #{b:pane_current_path}#{?pane_active, · active,}"], Parse::Tabs, false)
 }
 
 fn gh(rest: &[&str]) -> Option<Kind> {
@@ -1073,6 +1101,20 @@ mod tests {
         assert_eq!(kind("source "), Some(Kind::Local(Local::Venvs)));
         assert_eq!(q("tmux attach -t ").parse, Parse::Tabs);
         assert_eq!(kind("tmux new -t "), None);
+        let tabs = |l: &str| match kind(l) {
+            Some(Kind::Query(q)) => Some(q.argv[1].clone()),
+            _ => None,
+        };
+        assert_eq!(tabs("tmux select-window -t ").as_deref(), Some("list-windows"));
+        assert_eq!(tabs("tmux kill-pane -t ").as_deref(), Some("list-panes"));
+        assert_eq!(tabs("tmux send-keys -t ").as_deref(), Some("list-panes"));
+        assert_eq!(tabs("tmux move-window -s ").as_deref(), Some("list-windows"));
+        assert_eq!(tabs("tmux -L x swap-pane -s ").as_deref(), Some("list-panes"));
+        assert_eq!(tabs("tmux attach -t ").as_deref(), Some("list-sessions"));
+        assert_eq!(tabs("brash-send ").as_deref(), Some("list-panes"));
+        assert_eq!(tabs("brash-send -n ").as_deref(), Some("list-panes"));
+        assert_eq!(tabs("brash-send %3 "), None);
+        assert_eq!(tabs("tmux ls -t "), None);
         assert_eq!(q("gh pr checkout ").argv[..3], ["gh", "pr", "list"]);
         assert_eq!(q("gh run view ").argv[1], "run");
         assert_eq!(q("gh issue close ").argv[1], "issue");

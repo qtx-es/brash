@@ -147,6 +147,83 @@ impl App {
     }
 
     /// `brash-save FILE`: the marked blocks, or every command that worked.
+    /// `brash-win [-d] [-n NAME] [DIR]`: a new tmux window in the directory (this one by default), where tmux starts what it starts.
+    fn tmux_window(&mut self, args: &str) -> Result<(), String> {
+        const USAGE: &str = "brash-win [-d] [-n NAME] [DIR]: a new tmux window here (-d: without going to it)";
+        if std::env::var_os("TMUX").is_none() {
+            return Err("brash-win works inside tmux".to_string());
+        }
+        let mut words = args.split_whitespace();
+        let (mut detached, mut name, mut dir) = (false, None, None);
+        while let Some(w) = words.next() {
+            match w {
+                "-d" => detached = true,
+                "-n" => name = Some(words.next().ok_or(USAGE)?),
+                _ if w.starts_with('-') || dir.is_some() => return Err(USAGE.to_string()),
+                _ => dir = Some(w),
+            }
+        }
+        let dir = match dir {
+            Some(d) => {
+                let home = dirs::home_dir().map(|h| h.to_string_lossy().into_owned()).unwrap_or_default();
+                let path = if d == "~" { home } else if let Some(r) = d.strip_prefix("~/") { format!("{home}/{r}") } else { d.to_string() };
+                let abs = if path.starts_with('/') { path } else { format!("{}/{path}", self.cwd.trim_end_matches('/')) };
+                if !std::path::Path::new(&abs).is_dir() {
+                    return Err(format!("{d} is not a directory"));
+                }
+                abs
+            }
+            None => self.cwd.clone(),
+        };
+        let mut argv = vec!["new-window", "-c", &dir];
+        if detached {
+            argv.push("-d");
+        }
+        if let Some(n) = name {
+            argv.extend(["-n", n]);
+        }
+        crate::tmux::tmux(&argv).ok_or("tmux did not open the window")?;
+        self.show_toast("new tmux window");
+        Ok(())
+    }
+
+    /// `brash-send [-n] [-o] TARGET [TEXT]`: type TEXT and Enter in another tmux pane (or window); with -o, paste the output of the last command (or of the Nth: `-o TARGET N`).
+    fn tmux_send(&mut self, args: &str) -> Result<(), String> {
+        const USAGE: &str = "brash-send [-n] TARGET TEXT: type TEXT and Enter in a tmux pane (-n: without Enter); brash-send -o TARGET [N]: paste the output of the last command";
+        if std::env::var_os("TMUX").is_none() {
+            return Err("brash-send works inside tmux".to_string());
+        }
+        let (mut rest, mut enter, mut output) = (args.trim_start(), true, false);
+        loop {
+            if let Some(r) = rest.strip_prefix("-n ") {
+                (rest, enter) = (r.trim_start(), false);
+            } else if let Some(r) = rest.strip_prefix("-o ") {
+                (rest, output) = (r.trim_start(), true);
+            } else {
+                break;
+            }
+        }
+        let (target, text) = rest.split_once(char::is_whitespace).map_or((rest, ""), |(t, x)| (t, x.trim()));
+        if target.is_empty() || target.starts_with('-') || (!output && text.is_empty()) {
+            return Err(USAGE.to_string());
+        }
+        let failed = || format!("tmux could not send to {target} (a pane like %3, 1.2 or work:2.1?)");
+        if output {
+            let n = if text.is_empty() { 1 } else { text.parse::<usize>().ok().filter(|n| *n > 0).ok_or(USAGE)? };
+            let i = (0..self.blocks.len()).rev().filter(|&i| self.blocks.get(i).is_some_and(|b| !own(&b.command))).nth(n - 1).ok_or("there is no such command")?;
+            let out = self.blocks.output(i, &self.history).ok_or("that command left no output")?;
+            crate::tmux::tmux(&["set-buffer", "-b", "brash-send", "--", &out]).ok_or_else(failed)?;
+            crate::tmux::tmux(&["paste-buffer", "-b", "brash-send", "-d", "-t", target]).ok_or_else(failed)?;
+        } else {
+            crate::tmux::tmux(&["send-keys", "-t", target, "-l", "--", text]).ok_or_else(failed)?;
+            if enter {
+                crate::tmux::tmux(&["send-keys", "-t", target, "Enter"]).ok_or_else(failed)?;
+            }
+        }
+        self.show_toast(format!("sent to {target}"));
+        Ok(())
+    }
+
     /// `brash-copy [-c] [N]`: the output (or with `-c` the command) of the last command, or of the one N-1 before it, to the clipboard.
     fn copy_block(&mut self, args: &str) -> Result<(), String> {
         const USAGE: &str = "brash-copy [-c] [N]: the output of the last command (-c: the command itself; N: the one N-1 before)";
@@ -429,6 +506,10 @@ impl App {
         let forced = std::mem::take(&mut self.notify_next);
         let cfg = &self.config;
         let long = cfg.notify_after > 0 && ms >= u128::from(cfg.notify_after) * 1000;
+        if long && cfg.tmux_done {
+            self.ended_mark = Some((code == 0, self.running_command.clone()));
+        }
+        let cfg = &self.config;
         let wanted = forced || (cfg.notify != crate::notify::How::Off && long);
         if !wanted || (!forced && self.focused && !cfg.notify_always) {
             return;
@@ -840,6 +921,14 @@ impl App {
                 return true;
             }
             "brash-save" => self.save_session(rest),
+            "brash-win" => match self.tmux_window(rest) {
+                Ok(()) => return true,
+                Err(e) => Err(e),
+            },
+            "brash-send" => match self.tmux_send(rest) {
+                Ok(()) => return true,
+                Err(e) => Err(e),
+            },
             "brash-copy" => match self.copy_block(rest) {
                 Ok(()) => return true,
                 Err(e) => Err(e),

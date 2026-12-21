@@ -645,7 +645,7 @@ pub fn prompt_width(app: &App) -> usize {
 /// Total height of the live area for the current input.
 pub fn view_height(app: &App, cols: u16, rows: u16) -> u16 {
     let max = rows.saturating_sub(1).max(VIEW_H);
-    let (top, bottom) = app.config.mode.lines();
+    let (top, bottom) = app.mode().lines();
     let extra = app.has_above_row() as u16 + app.has_under_row() as u16 + top as u16 + bottom as u16;
     (bar_rows(app, cols) + CHROME + bottom_rows(app) + extra + pin_rows(app, rows)).clamp(CHROME + 1, max)
 }
@@ -697,7 +697,7 @@ pub fn render(frame: &mut Frame, app: &App) {
     if has_above {
         rows.push(Constraint::Length(1));
     }
-    let (line_top, line_bottom) = app.config.mode.lines();
+    let (line_top, line_bottom) = app.mode().lines();
     rows.push(Constraint::Min(1 + line_top as u16 + line_bottom as u16));
     if has_under {
         rows.push(Constraint::Length(1));
@@ -765,7 +765,7 @@ fn paint_gradient(frame: &mut Frame, area: Rect, line_top: bool, line_bottom: bo
 /// The bar's upper line fills up as the running command advances.
 fn draw_progress(frame: &mut Frame, app: &App, area: Rect) {
     let Some(p) = app.progress_shown() else { return };
-    if !app.config.mode.lines().0 || area.height < 2 {
+    if !app.mode().lines().0 || area.height < 2 {
         return;
     }
     // the line goes from the accent color to the color of success as it fills up; the front is a half cell
@@ -783,7 +783,7 @@ fn draw_progress(frame: &mut Frame, app: &App, area: Rect) {
 /// bar_top_* / bar_bottom_*: draw the prompts over the bar's border lines. Plain spaces
 /// are transparent (the border line stays visible); U+00A0 (`\\_`) is a real space.
 fn draw_titles(frame: &mut Frame, app: &App, area: Rect) {
-    let (line_top, line_bottom) = app.config.mode.lines();
+    let (line_top, line_bottom) = app.mode().lines();
     if area.height < 2 || area.width == 0 || !line_top {
         return;
     }
@@ -848,19 +848,19 @@ fn draw_prompts(frame: &mut Frame, app: &App, area: Rect, items: &[(Option<crate
 
 fn render_bar(frame: &mut Frame, app: &App, area: Rect) {
     render_bar_body(frame, app, area);
-    let (top, bottom) = app.config.mode.lines();
+    let (top, bottom) = app.mode().lines();
     paint_gradient(frame, area, top, bottom);
     draw_progress(frame, app, area);
     draw_titles(frame, app, area);
     draw_run_timer(frame, app, area);
     let th = crate::theme::colors();
     if let Some(t) = app.sweep_state() {
-        let y = if app.config.mode.lines().0 { area.y } else { area.y + area.height.saturating_sub(1) };
+        let y = if app.mode().lines().0 { area.y } else { area.y + area.height.saturating_sub(1) };
         crate::fx::sweep(frame.buffer_mut(), area, y, t, th.accent);
     }
     // after a failure the command shakes right after the prompt, where a line typed would start (not running: no spinner)
     if let Some((level, seed)) = app.glitch_state().filter(|_| app.input_chars.is_empty() && !app.is_running()) {
-        let (top, _) = app.config.mode.lines();
+        let (top, _) = app.mode().lines();
         let y = area.y + u16::from(top);
         let x = area.x + (prompt_width(app) as u16).min(area.width);
         let len = (app.glitch_cmd.chars().count() as u16).min(area.right().saturating_sub(x));
@@ -878,7 +878,7 @@ fn render_bar(frame: &mut Frame, app: &App, area: Rect) {
 /// It takes only cells of the line itself: a title is not covered.
 fn draw_run_timer(frame: &mut Frame, app: &App, area: Rect) {
     let Some(text) = app.run_timer_text() else { return };
-    if !app.config.mode.lines().0 || area.width < 24 {
+    if !app.mode().lines().0 || area.width < 24 {
         return;
     }
     let label = format!(" {text} ");
@@ -1108,7 +1108,7 @@ fn draw_ask(frame: &mut Frame, app: &App, ask: &crate::ask::Ask, area: Rect, bor
 
 fn render_bar_body(frame: &mut Frame, app: &App, area: Rect) {
     let th = crate::theme::colors();
-    let (line_top, line_bottom) = app.config.mode.lines();
+    let (line_top, line_bottom) = app.mode().lines();
     let mut borders = Borders::NONE;
     if line_top {
         borders |= Borders::TOP;

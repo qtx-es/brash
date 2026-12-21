@@ -297,6 +297,8 @@ pub struct App {
     pub settings: Option<String>,
     /// text to put in the clipboard, and what to call it (the main loop does it)
     pub clipboard: Option<(&'static str, String)>,
+    /// a long command ended: how it went and what it was (the tmux window may say so, if it is out of sight)
+    pub ended_mark: Option<(bool, String)>,
     /// JSON to show (the main loop does it)
     pub json: Option<crate::json::View>,
     /// what a command printed, kept in sight above the bar
@@ -565,6 +567,7 @@ impl App {
             problems.push(crate::upgrade::cannot_update(line));
         }
         problems.extend(crate::theme::init(cfg.theme.as_deref(), &cfg.colors));
+        crate::theme::tint_border(cfg.ssh_border && !crate::sysinfo::ssh().is_empty());
         let (banner_lines, banner_problems) = crate::banner::startup_lines(&cfg, &cwd, git_branch.as_deref());
         problems.extend(banner_problems);
         // Every problem found in the configuration is told, below the logo, in the theme's
@@ -671,6 +674,7 @@ impl App {
             tour_ask: String::new(),
             settings: None,
             clipboard: None,
+            ended_mark: None,
             json: None,
             pin: None,
             repaint: false,
@@ -800,17 +804,34 @@ impl App {
         ]
     }
 
+    /// How much of the bar is shown now: the configured `mode`, or less if the terminal is narrower than `compact_below`.
+    pub fn mode(&self) -> crate::config::Mode {
+        use crate::config::Mode;
+        let c = &self.config;
+        let rank = |m: Mode| match m {
+            Mode::Full => 0,
+            Mode::Simple => 1,
+            Mode::Minimal => 2,
+            Mode::Empty => 3,
+        };
+        if c.compact_below > 0 && self.term_cols < c.compact_below && rank(c.compact_mode) > rank(c.mode) {
+            c.compact_mode
+        } else {
+            c.mode
+        }
+    }
+
     /// Does the bar have a row above its top line / below its bottom line? (Decided by the
     /// configuration, not by what the prompts expand to, so the bar does not jump around.)
     pub fn has_above_row(&self) -> bool {
         let c = &self.config;
-        c.mode != crate::config::Mode::Empty
+        self.mode() != crate::config::Mode::Empty
             && [&c.bar_above_left, &c.bar_above_center, &c.bar_above_right].iter().any(|p| p.as_deref().is_some_and(|s| !s.trim().is_empty()))
     }
 
     pub fn has_under_row(&self) -> bool {
         let c = &self.config;
-        c.mode == crate::config::Mode::Full
+        self.mode() == crate::config::Mode::Full
             && [&c.bar_under_left, &c.bar_under_center, &c.bar_under_right].iter().any(|p| p.as_deref().is_some_and(|s| !s.trim().is_empty()))
     }
 
@@ -1746,6 +1767,7 @@ impl App {
         }
         let (cfg, _) = crate::config::load_full();
         crate::theme::use_theme(cfg.theme.as_deref().unwrap_or("default"), &cfg.colors);
+        crate::theme::tint_border(cfg.ssh_border && !crate::sysinfo::ssh().is_empty());
         (self.config.theme, self.config.colors) = (cfg.theme, cfg.colors);
     }
 

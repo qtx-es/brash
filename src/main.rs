@@ -1946,6 +1946,10 @@ fn run_loop(
         }
 
         title.show(app.is_running().then_some(app.running_command.as_str()));
+        if let Some((ok, command)) = app.ended_mark.take() {
+            title.ended(ok, &command);
+        }
+        title.tick();
         // the terminals that can, show the progress on their tab or icon too
         let progress = app.progress.filter(|_| shows_progress && app.is_running() && !app.relay.active);
         if progress != sent_progress {
@@ -2200,6 +2204,7 @@ fn run_loop(
                     }
                 }
                 Event::Key(mut k) => {
+                    title.seen();
                     use crossterm::event::{KeyCode, KeyModifiers};
                     if app.palette.is_some() {
                         let chosen = app.palette_key(k);
@@ -2233,7 +2238,10 @@ fn run_loop(
                     snap_to_live(terminal, app)?;
                     app.handle_paste(&text)
                 }
-                Event::FocusGained => app.focused = true,
+                Event::FocusGained => {
+                    app.focused = true;
+                    title.seen();
+                }
                 Event::FocusLost => app.focused = false,
                 // (with a panel open there is nothing under it to select)
                 // (with a panel open the mouse leaves the output alone; a command of the history panel is the exception)
