@@ -2144,6 +2144,7 @@ fn the_result_goes_at_the_right_of_the_command_when_asked() {
         redraw_region(&s);
         let command = where_is(&s, "echo hello_there");
         let result = where_is(&s, "✓");
+        eprintln!("SCREEN {tag}: {:?}", s.text());
         (command, result)
     };
     let (command, result) = ask("result_right = 1\n", "right");
