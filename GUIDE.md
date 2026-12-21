@@ -2262,7 +2262,7 @@ command. `brash-stats` tells how you use the shell; `brash-doctor` what your ter
 
 `border` (`rounded`, `double`, `thick`), `gradient`, `block_bar`, `block_time`, `result_right`, `zebra`, `icons`,
 `log_colors` and `fade` in `[style]` change how things look; with `result_right = 1` how a command went (`✓  3ms`) is written at the right end of
-the line of the command, joined to it by a line, instead of in a line of its own below the output (when that line has already gone off the screen it goes below, as always);
+the line of the command, joined to it by a line, instead of in a line of its own below the output (when that line has already gone off the screen it goes below the output, with the line before it);
 `gradient` is `"theme"` by default: the lines of the bar go from the accent of the theme to its path color, so each theme has its own
 (`gradient = "off"` leaves them plain, and `gradient = "#ff5f87, #5f87ff"` takes two colors of your own); `brash.conf` has each of them with its default.
 Scrolled back in a long output, a mark at the right edge shows each error and warning, and a click goes to it.

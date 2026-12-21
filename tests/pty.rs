@@ -2169,3 +2169,22 @@ fn the_result_is_in_the_row_of_the_command_also_for_the_first_command() {
     let (command, result) = (where_is(&s, "seq 1 17").expect("the command"), where_is(&s, "✓").expect("the result"));
     assert_eq!(command.0, result.0, "{command:?} {result:?}");
 }
+
+#[test]
+fn the_result_has_its_rule_also_when_the_command_has_gone_off_the_screen() {
+    let s = Session::start("rule", "[style]\nresult_right = 1\n", &[], &[]);
+    wait_ready(&s);
+    s.send(b"cd /\r");
+    std::thread::sleep(Duration::from_millis(800));
+    s.send(b"seq 1 200\r");
+    assert!(s.wait_for("200", Duration::from_secs(20)), "{:?}", s.text());
+    std::thread::sleep(Duration::from_millis(1500));
+    redraw_region(&s);
+    let text = s.text();
+    let at = text.rfind('✓').expect("the result");
+    let before: String = text[..at].chars().rev().take(80).collect();
+    assert!(before.contains('─'), "no rule before the result: {before:?}");
+    // and it is below the output, not in the row of the command
+    let (ok, last) = (where_is(&s, "✓").unwrap(), where_is(&s, "199").unwrap());
+    assert!(ok.0 > last.0, "{ok:?} {last:?}");
+}

@@ -452,6 +452,12 @@ pub fn block_lines(block: &Block, fmt: &Option<String>, result_fmt: &Option<Stri
         let cols = crossterm::terminal::size().map_or(80, |(c, _)| c as usize);
         if put_result_right(&mut lines[1], &result[0], cols) {
             result.remove(0);
+        } else {
+            // (it does not fit next to the command: the rule goes before it, below)
+            let mut rule = Line::default();
+            if put_result_right(&mut rule, &result[0], cols) {
+                result[0] = rule;
+            }
         }
     }
     let tail = result.len();

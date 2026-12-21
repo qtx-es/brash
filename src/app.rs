@@ -1662,6 +1662,7 @@ impl App {
         }
         // at the right end of the line of the command, if that is still on the screen
         if crate::look::get().result_right && !line.is_empty() {
+            let mut joined = false;
             if let Some(at) = self.blocks.open_head() {
                 let cols = usize::from(self.term_cols);
                 let from = at.saturating_sub(self.blocks.base);
@@ -1676,8 +1677,16 @@ impl App {
                         if crate::ui::put_result_right(&mut head, &line[0], cols) {
                             self.rewrite_line(back, head);
                             line.remove(0);
+                            joined = true;
                         }
                     }
+                }
+            }
+            // (the command has gone off the screen: the rule goes before the result, below the output)
+            if !joined {
+                let mut rule = ratatui::text::Line::default();
+                if crate::ui::put_result_right(&mut rule, &line[0], usize::from(self.term_cols)) {
+                    line[0] = rule;
                 }
             }
         }
