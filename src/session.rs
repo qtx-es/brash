@@ -93,8 +93,11 @@ pub struct Shell {
     pub ready: bool,
     /// the end of the output, if it may be the beginning of a mark
     carry: Vec<u8>,
+    /// the line typed to it, until the terminal shows it back
+    echo: Option<Vec<u8>>,
     /// its environment the last time
     env: Option<HashMap<String, String>>,
+    pub since: std::time::Instant,
     /// lines it runs before the next command
     pending: Vec<String>,
     /// what is to be typed to it as soon as it is ready: a command asked for while its startup files
@@ -191,16 +194,19 @@ __brash_user_pc=("${{PROMPT_COMMAND[@]}}")
 unset PROMPT_COMMAND
 trap {remove} EXIT
 __brash_mark() {{
-    stty -echo 2>/dev/null
     __brash_less_back
     export {quiet}
-    command env -0 >| {env} 2>/dev/null
+    # (what `env -0` would say, without starting a program for every command)
+    local __brash_x __brash_n=0
+    compgen -e >| {exported} 2>/dev/null
+    while IFS= read -r __brash_x; do
+        [ -n "${{!__brash_x+x}}" ] && printf '%s=%s\0' "$__brash_x" "${{!__brash_x}}"
+    done < {exported} >| {env}
     compgen -A alias -A function >| {names_file} 2>/dev/null
     {{ jobs -l -r; jobs -l -s; }} >| {jobs_file} 2>/dev/null
     # (counted here: a `wc` would be two more programs for every command)
-    local l n=0
-    while IFS= read -r l; do case $l in '['*) n=$((n + 1)) ;; esac; done < {jobs_file}
-    printf '\033]6973;{word};%s;%s;%s\007' "$__brash_ec" "$n" "$PWD"
+    while IFS= read -r __brash_x; do case $__brash_x in '['*) __brash_n=$((__brash_n + 1)) ;; esac; done < {jobs_file}
+    printf '\033]6973;{word};%s;%s;%s\007' "$__brash_ec" "$__brash_n" "$PWD"
 }}
 PROMPT_COMMAND='__brash_ec=$?; for __brash_p in "${{__brash_user_pc[@]}}"; do __brash_ret "$__brash_ec"; eval "$__brash_p"; done >/dev/null; PS0= PS1= PS2=; export -n PS0 PS1 PS2; __brash_mark'
 # the empty prompts and these hooks are for this shell alone: a shell that a command starts (`sudo su`, which keeps the
@@ -211,6 +217,7 @@ export -n PS0 PS1 PS2 PROMPT_COMMAND
         names = names.join(" "),
         names_file = shell_quote(&format!("{dir}/names")),
         jobs_file = shell_quote(&format!("{dir}/jobs")),
+        exported = shell_quote(&format!("{dir}/exported")),
         quiet = quiet.join(" "),
     )
 }
@@ -286,11 +293,12 @@ __brash_less_back() {{
 __brash_ret() {{ return $1 }}
 __brash_first() {{ __brash_ec=$? }}
 __brash_mark() {{
-    stty -echo 2>/dev/null
     PROMPT= RPROMPT= PS2=
     __brash_less_back
     export {quiet}
-    command env -0 >| {env} 2>/dev/null
+    # (what `env -0` would say, without starting a program for every command)
+    local __brash_x
+    for __brash_x in ${{(k)parameters[(R)*export*]}}; do print -rN -- "$__brash_x=${{(P)__brash_x}}"; done >| {env} 2>/dev/null
     print -rl -- ${{(k)aliases}} ${{(k)functions}} >| {names_file} 2>/dev/null
     {{ jobs -l -r; jobs -l -s; }} >| {jobs_file} 2>/dev/null
     printf '\033]6973;{word};%s;%s;%s\007' "$__brash_ec" "${{#jobstates}}" "$PWD"
@@ -378,7 +386,9 @@ impl Shell {
             idle: None,
             ready: false,
             carry: Vec::new(),
+            echo: None,
             env: None,
+            since: std::time::Instant::now(),
             pending: Vec::new(),
             queued: None,
         };
@@ -422,8 +432,9 @@ impl Shell {
     /// Prepare `command`, to be run in `cwd`, and return what is typed to the shell to run it.
     /// `full_terminal`: a program that has the screen to itself, with the pagers it likes.
     /// `paged`: a command whose pager is to be used, but only if what it prints does not fit in the screen.
+    /// (Its terminal shows what is typed, as the programs expect: that line is taken out of the output, see `scan`.)
     pub fn command(&mut self, command: &str, cwd: &str, full_terminal: bool, paged: bool) -> std::io::Result<Vec<u8>> {
-        let mut text = String::from("stty echo 2>/dev/null\n");
+        let mut text = String::new();
         // (only if it is elsewhere: a `cd` to where it is would lose where `cd -` goes)
         let cwd = shell_quote(cwd);
         text.push_str(&format!("[ \"$PWD\" = {cwd} ] || cd -- {cwd}\n"));
@@ -444,7 +455,9 @@ impl Shell {
         text.push('\n');
         let file = self.dir.join("cmd");
         write_private(&file, &text)?;
-        Ok(format!(". {}\n", shell_quote(&file.to_string_lossy())).into_bytes())
+        let typed = format!(". {}", shell_quote(&file.to_string_lossy())).into_bytes();
+        self.echo = Some(typed.clone());
+        Ok([typed, b"\n".to_vec()].concat())
     }
 
     /// Take the mark out of what the shell printed: what comes before it, and if it is there, what it
@@ -452,6 +465,28 @@ impl Shell {
     pub fn scan(&mut self, data: &[u8]) -> (Vec<u8>, Option<(Done, Vec<u8>)>) {
         let mut buf = std::mem::take(&mut self.carry);
         buf.extend_from_slice(data);
+        // (only once it is ready: before, nothing was typed to it)
+        if let Some(line) = self.echo.as_ref().filter(|_| self.ready) {
+            match buf.windows(line.len()).position(|w| w == &line[..]) {
+                Some(i) => {
+                    let after = &buf[i + line.len()..];
+                    let end = if after.starts_with(b"\r\n") { 2 } else { usize::from(after.starts_with(b"\n")) };
+                    if end == 0 && after.len() < 2 {
+                        self.carry = buf.split_off(i);
+                        return (buf, None);
+                    }
+                    buf.drain(i..i + line.len() + end);
+                    self.echo = None;
+                }
+                None => {
+                    let begun = (1..line.len().min(buf.len() + 1)).rev().find(|&k| buf.ends_with(&line[..k])).unwrap_or(0);
+                    if begun > 0 {
+                        self.carry = buf.split_off(buf.len() - begun);
+                        return (buf, None);
+                    }
+                }
+            }
+        }
         let n = self.prefix.len();
         let file = self.dir.join("cmd").into_os_string().into_encoded_bytes();
         if let Some(i) = buf.windows(n).position(|w| w == self.prefix) {
@@ -461,6 +496,10 @@ impl Shell {
             };
             let said = String::from_utf8_lossy(&buf[i + n..i + n + len]).into_owned();
             let after = buf.split_off(i + n + len + 1);
+            // (it ended: the line will not be shown any more)
+            if self.ready {
+                self.echo = None;
+            }
             buf.truncate(i);
             let buf = tidy(buf, &file);
             let mut parts = said.splitn(3, ';');
@@ -580,6 +619,52 @@ mod tests {
         // somebody else's mark is just output
         let other = b"\x1b]6973;0000;0;0;/\x07".to_vec();
         assert_eq!(s.scan(&other), (other.clone(), None));
+    }
+
+    #[test]
+    fn the_line_typed_to_it_is_not_output() {
+        let mut s = Shell::new(Kind::Bash).unwrap();
+        s.ready = true;
+        let line = s.command("x", "/", false, false).unwrap();
+        let shown = [&line[..line.len() - 1], b"\r\n"].concat();
+        let whole = [b"a job. ".to_vec(), shown, b"out".to_vec()].concat();
+        for cut in 0..whole.len() {
+            s.command("x", "/", false, false).unwrap();
+            let mut out = s.scan(&whole[..cut]).0;
+            out.extend(s.scan(&whole[cut..]).0);
+            assert_eq!(String::from_utf8_lossy(&out), "a job. out", "cut at {cut}");
+            assert!(s.echo.is_none() && s.carry.is_empty());
+        }
+    }
+
+    /// bash and zsh say their environment as `env -0` does.
+    #[test]
+    fn the_shells_tell_their_environment_without_a_program() {
+        for (kind, shell) in [(Kind::Bash, "bash"), (Kind::Zsh, "zsh")] {
+            if std::process::Command::new(shell).args(["-c", ":"]).status().is_err() {
+                continue;
+            }
+            let s = Shell::new(kind).unwrap();
+            let home = s.dir.join("home");
+            std::fs::create_dir_all(&home).unwrap();
+            let script = "export BT_LINES=$'a\\nb \\\\ \"q\" \\'s' BT_EMPTY= BT_SPACE='  x  ' l=mine n=7 BT_EQ='a=b'; export BT_UNSET; BT_NOT=1; unset BT_UNSET\n";
+            let script = format!("{script}__brash_ec=0; __brash_mark >/dev/null; command env -0 > {}\nexit\n", shell_quote(&s.dir.join("real").to_string_lossy()));
+            // (the directory goes when the shell leaves: it is kept by a copy)
+            let keep = std::env::temp_dir().join(format!("brash-envtest-{shell}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&keep);
+            let script = script.replace("\nexit\n", &format!("\ncp -r {} {}\nexit\n", shell_quote(&s.dir.to_string_lossy()), shell_quote(&keep.to_string_lossy())));
+            let mut c = std::process::Command::new(shell);
+            c.args(s.arguments()).envs(s.variables()).env("HOME", &home).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+            let mut child = c.spawn().unwrap();
+            child.stdin.take().unwrap().write_all(script.as_bytes()).unwrap();
+            child.wait().unwrap();
+            let read = |f: &str| parse_env(&std::fs::read(keep.join(f)).unwrap());
+            let (mine, real) = (read("env"), read("real"));
+            assert_eq!(mine.get("BT_LINES").map(String::as_str), Some("a\nb \\ \"q\" 's"), "{shell}");
+            assert_eq!(mine.get("l").map(String::as_str), Some("mine"), "{shell}");
+            assert_eq!(mine, real, "{shell}");
+            let _ = std::fs::remove_dir_all(&keep);
+        }
     }
 
     #[test]

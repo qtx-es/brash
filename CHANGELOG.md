@@ -3,6 +3,15 @@
 `brash-update` prints the entries of the versions after yours before it offers to update.
 The headings are the version numbers (`## 0.1.5`); keep them that way.
 
+## 0.1.57
+
+- **Faster:** `Tab` no longer stops the bar while fish or bash-completion are asked. If they take long, the files are listed meanwhile, you can go on
+  writing, and what they say joins the list when it comes. Their answers are remembered for a few seconds, until the next command.
+- **Faster:** with `persistent_shell = 1`, the result of a command comes in half the time: brash starts no programs of its own around it.
+- **Faster:** what is known of the commands you ran is kept in memory; only what is new in the file is read, also what other windows add.
+- **New:** `brash-doctor` says how long your shell, `git`, `Tab` and each segment of the bar took the last time, the slowest first, and what to do
+  about the slow ones.
+
 ## 0.1.56
 
 - **Faster:** what a program prints, the result of a command, the faint text after the cursor and the state of git are on the screen as soon as

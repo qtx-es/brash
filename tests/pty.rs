@@ -20,6 +20,31 @@ fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
     hay.windows(needle.len()).position(|w| w == needle)
 }
 
+/// The binary under test is the one of this code. (After `cargo package` in the same `target/`, cargo can take an old
+/// one for good: every test here passed, and none had tested the changes.)
+fn binary_is_current() {
+    static WRONG: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    let wrong = WRONG.get_or_init(|| {
+        let binary = std::path::Path::new(env!("CARGO_BIN_EXE_brash"));
+        let when = |p: &std::path::Path| std::fs::metadata(p).and_then(|m| m.modified()).unwrap();
+        let sources = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let newest = std::fs::read_dir(sources).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|x| x == "rs")).max_by_key(|p| when(p)).unwrap();
+        if when(binary) < when(&newest) {
+            return Some(format!(
+                "{} is older than {}: these tests would try old code. Was a file saved while it was compiled? Run them again. If it stays, `cargo clean -p brash-cli --profile dev`",
+                binary.display(),
+                newest.display()
+            ));
+        }
+        let said = std::process::Command::new(binary).arg("--version").output().unwrap();
+        let said = String::from_utf8_lossy(&said.stdout).trim().to_string();
+        (said != concat!("brash ", env!("CARGO_PKG_VERSION"))).then(|| format!("{} says it is {said}", binary.display()))
+    });
+    if let Some(wrong) = wrong {
+        panic!("{wrong}");
+    }
+}
+
 impl Session {
     /// brash with a configuration of its own (no banner), a home of its own, and `args`.
     pub fn start(tag: &str, conf: &str, args: &[&str], envs: &[(&str, &str)]) -> Session {
@@ -28,6 +53,7 @@ impl Session {
 
     /// `answer_cursor`: whether this terminal tells where the cursor is when asked.
     pub fn start_with(tag: &str, conf: &str, args: &[&str], envs: &[(&str, &str)], answer_cursor: bool) -> Session {
+        binary_is_current();
         let home = std::env::temp_dir().join(format!("brash-pty-{}-{}", tag, std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
         std::fs::create_dir_all(home.join("cfg/brash")).unwrap();
@@ -269,6 +295,105 @@ fn what_is_typed_ahead_of_a_quick_command_is_not_lost() {
         s.send(b"head -n 2 >got\rfirst line\rsecond\r");
         std::thread::sleep(Duration::from_millis(600));
         assert_eq!(std::fs::read_to_string(s.home.join("sub/got")).unwrap_or_default(), "first line\nsecond\n", "{shell}: {:?}", s.text());
+    }
+}
+
+/// A `fish` that takes `wait` to say that `alpha-one` goes there, and counts the times it is asked. Its directory.
+fn slow_fish(tag: &str, wait: &str) -> PathBuf {
+    let d = scratch(tag);
+    let fish = d.join("fish");
+    std::fs::write(&fish, format!("#!/bin/sh\necho x >> {}/asked\nsleep {wait}\necho alpha-one\n", d.display())).unwrap();
+    std::fs::set_permissions(&fish, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    d
+}
+
+#[test]
+fn what_is_typed_after_tab_waits_a_moment_for_the_answer() {
+    let d = slow_fish("quickfish", "0.05");
+    let path = format!("{}:{}", d.display(), std::env::var("PATH").unwrap());
+    let s = Session::start("quickfish", "completion_from = fish\n", &[], &[("PATH", &path)]);
+    wait_ready(&s);
+    s.send(b"echo al\t\r");
+    assert!(s.wait_for("alpha-one\r\n", Duration::from_secs(10)) || s.text().matches("alpha-one").count() > 1, "{:?}", s.text());
+    ended(&s);
+    std::thread::sleep(Duration::from_millis(300));
+    // the same line again, twice within a moment: it is asked once
+    let asked = || std::fs::read_to_string(d.join("asked")).unwrap_or_default().lines().count();
+    let before = asked();
+    for _ in 0..2 {
+        s.clear();
+        s.send(b"echo al\t");
+        assert!(s.wait_for("pha-one", Duration::from_secs(10)), "{:?}", s.text());
+        s.send(b"\x15");
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    assert_eq!(asked(), before + 1);
+}
+
+#[test]
+fn a_slow_answer_to_tab_stops_nobody() {
+    let d = slow_fish("slowfish", "2");
+    let path = format!("{}:{}", d.display(), std::env::var("PATH").unwrap());
+    let s = Session::start("slowfish", "completion_from = fish\ncommand_preview = 0\n", &[], &[("PATH", &path)]);
+    std::fs::write(s.home.join("alligator"), "").unwrap();
+    std::fs::write(s.home.join("almond"), "").unwrap();
+    wait_ready(&s);
+    s.clear();
+    let start = Instant::now();
+    s.send(b"echo al\t");
+    // the files meanwhile
+    assert!(s.wait_for("alligator", Duration::from_secs(10)), "{:?}", s.text());
+    // and what is written is written, and runs
+    s.send(b"so$((40+2))\r");
+    assert!(s.wait_for("also42", Duration::from_secs(10)), "{:?}", s.text());
+    assert!(start.elapsed() < Duration::from_millis(1700), "{:?}", start.elapsed());
+    ended(&s);
+    // left alone, the answer comes and is offered
+    std::thread::sleep(Duration::from_millis(300));
+    s.clear();
+    s.send(b"echo al\t");
+    std::thread::sleep(Duration::from_millis(500));
+    let before = std::fs::read_to_string(d.join("asked")).unwrap().lines().count();
+    s.send(b"p");
+    std::thread::sleep(Duration::from_millis(100));
+    s.send(b"h");
+    // (in the list, not on the line: Enter could be on its way)
+    assert!(s.wait_for("alpha-one", Duration::from_secs(10)), "{:?}", s.text());
+    assert_eq!(std::fs::read_to_string(d.join("asked")).unwrap().lines().count(), before, "asked again for each letter");
+    s.send(b"\t\r");
+    assert!(s.wait_for("alpha-one\r\n", Duration::from_secs(2)) || s.text().matches("alpha-one").count() > 1, "{:?}", s.text());
+}
+
+#[test]
+fn the_doctor_says_how_long_things_took() {
+    let d = slow_fish("doctorfish", "0.3");
+    let path = format!("{}:{}", d.display(), std::env::var("PATH").unwrap());
+    let conf = "completion_from = fish\nbar_above_left = \"\\x{slug}\"\n[segments]\nslug = \"sleep 0.1; echo SLUG\"\n[system]\npersistent_shell = 1\n";
+    let s = Session::start("doctor", conf, &[], &[("PATH", &path), ("SHELL", "/bin/bash")]);
+    wait_ready(&s);
+    assert!(s.wait_for("SLUG", Duration::from_secs(10)), "{:?}", s.text());
+    s.send(b"brash-doctor\r");
+    for said in ["took:", "Tab, to ask fish or bash  ", "slow: it does not stop you", "segment slug", "your shell, to start"] {
+        assert!(s.wait_for(said, Duration::from_secs(10)), "{said}: {:?}", s.text());
+    }
+}
+
+#[test]
+fn the_persistent_shell_does_not_show_what_brash_types_to_it() {
+    for shell in ["/bin/bash", "/usr/bin/zsh", "/bin/zsh"] {
+        if !std::path::Path::new(shell).exists() {
+            continue;
+        }
+        let s = Session::start("echoes", "[system]\npersistent_shell = 1\n", &[], &[("SHELL", shell)]);
+        wait_ready(&s);
+        s.clear();
+        // (one that leaves the terminal without echo, too)
+        for (line, want) in [("export QQ=a$((40+2))\r", ""), ("stty -echo\r", ""), ("echo $QQ-b\r", "a42-b"), ("stty -a | tr ' ' '\\n' | grep -x -e echo -e -echo | sed s/^/is:/\r", "is:echo")] {
+            s.send(line.as_bytes());
+            assert!(want.is_empty() || s.wait_for(want, Duration::from_secs(10)), "{shell} {line}: {:?}", s.text());
+            std::thread::sleep(Duration::from_millis(400));
+        }
+        assert!(!s.text().contains("brash-shell-"), "{shell}: {:?}", s.text());
     }
 }
 
@@ -1069,7 +1194,7 @@ fn what_is_copied_is_what_was_under_the_drag_without_scrolling_first() {
 
 #[test]
 fn holding_the_drag_at_the_edge_scrolls_by_itself_and_the_selection_follows() {
-    let s = Session::start("sel-auto", "[system]\nselection = 1\n", &[], &[]);
+    let s = Session::start("sel-edge", "[system]\nselection = 1\n", &[], &[]);
     wait_ready(&s);
     s.send(b"seq -f 'L%g' 1 120\r");
     assert!(s.wait_for("L120", Duration::from_secs(10)));

@@ -114,6 +114,8 @@ impl App {
     /// Text pasted with the terminal's bracketed paste: it goes on the line (or to the running
     /// program) and is **never run by itself**: you read it, then press Enter.
     pub fn handle_paste(&mut self, text: &str) {
+        // (what was typed before it goes before it)
+        self.stop_waiting();
         if self.is_running() {
             // (what was typed before it goes before it)
             self.release_keys();
@@ -174,6 +176,9 @@ impl App {
             if !self.queue_key(key) && !self.hold_key(key) {
                 self.forward_key_to_pty(key);
             }
+            return false;
+        }
+        if self.key_while_asking(&key) {
             return false;
         }
         if self.ed.search.is_some() {

@@ -743,7 +743,18 @@ impl App {
                     _ => std::env::var(k).ok(),
                 };
                 let terminal = crate::doctor::terminal_report(&env, (self.term_cols, self.term_rows), self.config.fixed_bar, self.own_selection);
-                Ok(crate::executor::shell_report().into_iter().chain([format!("persistent:  {}", if self.config.persistent_shell { "on" } else { "off" })]).chain(terminal).collect())
+                // (Tab was not used yet: it is asked now, but not waited for long)
+                let from = self.config.completion_from;
+                if !crate::timings::known("tab") && from != crate::external::Source::None {
+                    let (tx, rx) = std::sync::mpsc::channel();
+                    let cwd = self.cwd.clone();
+                    std::thread::spawn(move || {
+                        crate::external::ask(from, "git che", "che", &cwd);
+                        let _ = tx.send(());
+                    });
+                    let _ = rx.recv_timeout(std::time::Duration::from_millis(1500));
+                }
+                Ok(crate::executor::shell_report().into_iter().chain([format!("persistent:  {}", if self.config.persistent_shell { "on" } else { "off" })]).chain(terminal).chain(crate::timings::report()).collect())
             }
             "brash-trust" => match self.project_in_use.clone() {
                 None => Err("there is no .brash here or above".to_string()),
@@ -805,7 +816,7 @@ impl App {
                 }
             }
             "brash-stats" => {
-                let runs: Vec<_> = self.history_store().meta().load().iter().filter_map(|l| crate::recall::Run::parse(l)).collect();
+                let runs = self.history_store().meta().runs();
                 Ok(crate::stats::report(&runs))
             }
             "brash-timer" => self.timer_command(rest),

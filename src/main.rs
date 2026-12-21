@@ -1,5 +1,6 @@
 mod actions;
 mod app;
+mod timings;
 mod autostart;
 mod banner;
 mod blocks;
@@ -38,6 +39,7 @@ mod notify;
 mod keymap;
 mod hosts;
 mod aliases;
+mod asking;
 mod ask;
 mod sessions;
 mod look;
@@ -2094,9 +2096,12 @@ fn run_loop(
         });
 
         app.tick_queue();
-        if app.tick_held() {
+        // (what these change is shown in the next turn, which must not wait then)
+        let waited = app.waits_for();
+        if app.tick_asking() || app.tick_held() {
             app.leave(0);
         }
+        let shows_now = waited != app.waits_for();
 
         // Full-screen program detected: hand the terminal over, relay its raw output
         if app.relay.starting {
@@ -2177,7 +2182,9 @@ fn run_loop(
         if app.panel_level().is_some() || app.progress_moving() || app.glitch_state().is_some() || app.sweep_state().is_some() {
             poll_ms = poll_ms.min(16);
         }
-        if app.holds_keys() {
+        if shows_now {
+            poll_ms = 0;
+        } else if app.holds_keys() {
             poll_ms = poll_ms.min(10);
         }
         if !app.relay.active && app.config.fixed_bar && autoscroll(terminal, app)? {

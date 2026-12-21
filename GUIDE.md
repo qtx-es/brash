@@ -507,7 +507,8 @@ a sign, press `Backspace` first; to stick letters on a proposal (`file1` to `fil
 **Options, subcommands and the like** (`git che` → `checkout`, `ls --col` → `--color`, branches,
 packages) are asked to **fish** if it is installed, which also says what each one is, in the list;
 otherwise to **bash-completion** (the `bash-completion` package). Only asked: your commands still
-run in your shell. Where they know nothing, brash completes file names. `completion_from` in
+run in your shell. They are asked apart: if they take long, the files are listed meanwhile and you can
+go on writing. Where they know nothing, brash completes file names. `completion_from` in
 `[style]` chooses: `auto` (the default), `fish`, `bash` or `none`. The faint preview after the
 cursor does not ask them.
 
@@ -544,7 +545,7 @@ the command; the `terminal` theme uses the terminal's dark gray, dimmed).
 When the configured shell is **fish** (`[system] shell = "fish"` or `$SHELL`), brash asks fish
 itself (`complete -C`), so you get fish's completions: subcommands (`git ch` → `checkout`,
 `cherry-pick`), options, branches, hosts, packages, and whatever you have in
-`~/.config/fish/completions` or in `config.fish`. If fish does not answer within 2 seconds, or has
+`~/.config/fish/completions` or in `config.fish`. If fish does not answer within 5 seconds, or has
 nothing to offer, brash falls back to its own completion. For other shells (bash, zsh...) brash
 uses its own: their programmable completion cannot be asked for in the same way.
 
@@ -2285,7 +2286,8 @@ needs `Enter` twice while it is there (`danger_confirm = 0` turns that off).
 A right click on a path, a web address, an IP or a commit hash in the output shows what can be done with it.
 `Tab` lists show a few lines of the one chosen (the log of a branch, a container or a pod). `Ctrl+O` in the
 search (`Alt+/`) turns it into `brash-grep`, which lists only the matching lines of the session, command by
-command. `brash-stats` tells how you use the shell; `brash-doctor` what your terminal does.
+command. `brash-stats` tells how you use the shell; `brash-doctor` what your terminal does, and how long your shell, `git`, `Tab`
+and each segment of the bar took the last time (the slowest first, with what to do if it is slow).
 
 ## Looks: borders, gradient, stripes, icons
 

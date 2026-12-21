@@ -39,7 +39,8 @@ pub struct Candidate {
 
 /// The most that are taken.
 const MOST: usize = 2000;
-const TIMEOUT: Duration = Duration::from_secs(2);
+/// (Nobody waits for it: `Tab` is asked apart, see `App::find`.)
+const TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Run in bash: load the completion of the command of `$1` (a line), call it as bash would, and
 /// print what it offers. `$2` is bash-completion itself.
@@ -153,6 +154,7 @@ fn read(output: &str, word: &str, cwd: &str) -> Vec<Candidate> {
 
 /// What completes `word`, the last of `line` (the line up to the cursor). Empty if nobody knows.
 pub fn ask(source: Source, line: &str, word: &str, cwd: &str) -> Vec<Candidate> {
+    let start = std::time::Instant::now();
     let fish = || {
         let mut c = Command::new("fish");
         c.args(["-c", "complete -C $argv[1]", line]);
@@ -171,6 +173,9 @@ pub fn ask(source: Source, line: &str, word: &str, cwd: &str) -> Vec<Candidate> 
         Source::Auto if on_path("fish") => fish(),
         Source::Auto => bash(),
     };
+    if output.is_some() || source != Source::None {
+        crate::timings::note("tab", start.elapsed());
+    }
     output.map_or_else(Vec::new, |o| read(&o, word, cwd))
 }
 

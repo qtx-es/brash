@@ -91,7 +91,7 @@ dependencies = [
 
 [[package]]
 name = "brash-cli"
-version = "0.1.56"
+version = "0.1.57"
 dependencies = [
  "crossterm",
  "dirs",

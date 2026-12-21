@@ -5,9 +5,13 @@
 //! does not grow without end, and a command typed with a space before it is not recorded.
 
 use std::fs::OpenOptions;
-use std::io::Write;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+use std::collections::BTreeMap;
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use crate::recall::Run;
 
 /// How many commands are kept when `[system] history_size` does not say.
 const DEFAULT_SIZE: usize = 2000;
@@ -48,6 +52,22 @@ impl Store {
         }
     }
 
+    /// What is known of each run (this is `meta()`), oldest first. Kept in memory: only what was added to the
+    /// file since the last time is read, by this window or by another.
+    pub fn runs(&self) -> Arc<Vec<Run>> {
+        let Some(path) = self.path.as_ref().filter(|_| self.size > 0) else { return Default::default() };
+        let mut kept = RUNS.lock().unwrap_or_else(|e| e.into_inner());
+        let known = kept.entry(path.clone()).or_default();
+        if !known.read_more(path) || known.runs.len() > 2 * self.size {
+            // another file, or one that was written again (`load` also shortens it)
+            let lines = self.load();
+            *known = Known::default();
+            known.begin(path);
+            known.runs = Arc::new(lines.iter().filter_map(|l| Run::parse(l)).collect());
+        }
+        known.runs.clone()
+    }
+
     /// When the file changed and how long it is: another window of brash that wrote to it changes this.
     pub fn stamp(&self) -> Option<(std::time::SystemTime, u64)> {
         let m = std::fs::metadata(self.path.as_ref()?).ok()?;
@@ -60,6 +80,57 @@ impl Store {
                 append_to(p, cmd);
             }
         }
+    }
+}
+
+static RUNS: Mutex<BTreeMap<PathBuf, Known>> = Mutex::new(BTreeMap::new());
+
+/// How much of the end of what was read is compared, to know that the file only grew.
+const TAIL: u64 = 64;
+
+/// A file of runs, as far as it was read.
+#[derive(Default)]
+struct Known {
+    runs: Arc<Vec<Run>>,
+    inode: u64,
+    upto: u64,
+    /// the last bytes before `upto`
+    tail: Vec<u8>,
+}
+
+impl Known {
+    /// Everything there is now counts as read.
+    fn begin(&mut self, path: &Path) {
+        let Ok(text) = std::fs::read(path) else { return };
+        self.inode = std::fs::metadata(path).map_or(0, |m| m.ino());
+        // (a line that another window is still writing is for the next time)
+        let whole = text.iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1);
+        self.upto = whole as u64;
+        self.tail = text[whole.saturating_sub(TAIL as usize)..whole].to_vec();
+    }
+
+    /// Read what was added. False: it is not the file that was read, with more at the end.
+    fn read_more(&mut self, path: &Path) -> bool {
+        let Ok(mut file) = std::fs::File::open(path) else { return false };
+        let Ok(meta) = file.metadata() else { return false };
+        if self.inode == 0 || meta.ino() != self.inode || meta.len() < self.upto {
+            return false;
+        }
+        let mut text = Vec::new();
+        let from = self.upto - self.tail.len() as u64;
+        if file.seek(SeekFrom::Start(from)).is_err() || file.read_to_end(&mut text).is_err() || !text.starts_with(&self.tail) {
+            return false;
+        }
+        let new = &text[self.tail.len()..];
+        let whole = new.iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1);
+        if whole > 0 {
+            let added = String::from_utf8_lossy(&new[..whole]);
+            Arc::make_mut(&mut self.runs).extend(added.lines().filter_map(|l| Run::parse(&crate::multiline::restored(l))));
+            self.upto += whole as u64;
+            let end = self.tail.len() + whole;
+            self.tail = text[end.saturating_sub(TAIL as usize)..end].to_vec();
+        }
+        true
     }
 }
 
@@ -150,6 +221,41 @@ mod tests {
         assert!(should_record("ls", Some("ls -l")));
         assert!(!should_record("", None));
         assert!(!should_record("   ", None));
+    }
+
+    #[test]
+    fn the_runs_are_read_once_and_then_only_what_is_new() {
+        let d = dir("runs");
+        let f = d.join("h.meta");
+        let store = Store { path: Some(f.clone()), size: 5 };
+        let line = |n: u64| Run { at: n, code: 0, ms: 1, branch: String::new(), cwd: "/".into(), command: format!("c{n}\nsecond line") }.line().unwrap();
+        let seen = |s: &Store| s.runs().iter().map(|r| r.at).collect::<Vec<_>>();
+        assert!(seen(&store).is_empty());
+        store.append(&line(1));
+        assert_eq!(seen(&store), [1]);
+        store.append(&line(2));
+        assert_eq!(seen(&store), [1, 2]);
+        assert_eq!(*store.runs(), store.load().iter().filter_map(|l| Run::parse(l)).collect::<Vec<_>>(), "as if it were read whole");
+        // a line half written is read when it is whole
+        let text = crate::multiline::kept(&line(3));
+        let (a, b) = text.split_at(4);
+        let mut w = OpenOptions::new().append(true).open(&f).unwrap();
+        w.write_all(a.as_bytes()).unwrap();
+        assert_eq!(seen(&store), [1, 2]);
+        writeln!(w, "{b}").unwrap();
+        assert_eq!(seen(&store), [1, 2, 3]);
+        // written again, longer than before, or gone
+        std::fs::write(&f, (10..16).map(|n| crate::multiline::kept(&line(n)) + "\n").collect::<String>()).unwrap();
+        assert_eq!(seen(&store), [11, 12, 13, 14, 15]);
+        // and it does not grow without end
+        for n in 16..40 {
+            store.append(&line(n));
+            assert!(store.runs().len() <= 10);
+        }
+        assert_eq!(seen(&store).last(), Some(&39));
+        std::fs::remove_file(&f).unwrap();
+        assert!(seen(&store).is_empty());
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

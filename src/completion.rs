@@ -274,6 +274,23 @@ pub fn complete_with(chars: &[char], cursor: usize, cwd: &str, anywhere: bool) -
         .collect()
 }
 
+/// Is another program asked what goes there (which can take its time)?
+pub fn asks_others(chars: &[char], cursor: usize, from: crate::external::Source) -> bool {
+    if is_fish(&crate::executor::shell()) {
+        return true;
+    }
+    let start = get_word_boundary(chars, cursor);
+    from != crate::external::Source::None && !command_goes(&chars[..start].iter().collect::<String>()) && !chars[start..cursor].starts_with(&['"']) && !chars[start..cursor].starts_with(&['\'']) && !chars[start..cursor].starts_with(&['~'])
+}
+
+/// The files alone, for while the others do not answer (none if it is fish who knows of files too).
+pub fn files_meanwhile(chars: &[char], cursor: usize, cwd: &str, anywhere: bool) -> Vec<String> {
+    if is_fish(&crate::executor::shell()) {
+        return Vec::new();
+    }
+    complete_with(chars, cursor, cwd, anywhere)
+}
+
 /// What `Tab` offers: the arguments of a program as `from` knows them (with what each one is),
 /// and where it knows nothing, or for the name of a command, what `complete_with` finds.
 pub fn complete_for_tab(chars: &[char], cursor: usize, cwd: &str, anywhere: bool, from: crate::external::Source) -> (Vec<String>, std::collections::HashMap<String, String>) {
@@ -354,7 +371,7 @@ fn is_fish(shell: &str) -> bool {
 }
 
 /// What `fish` itself would complete for `line` (`complete -C`): one candidate per line, with
-/// an optional description after a tab. `None` if fish fails or takes longer than 2 seconds.
+/// an optional description after a tab. `None` if fish fails or takes too long.
 fn fish_complete(line: &str, cwd: &str) -> Option<Vec<String>> {
     let mut c = std::process::Command::new(crate::executor::shell());
     c.args(["-c", "complete -C $argv[1]", line]);

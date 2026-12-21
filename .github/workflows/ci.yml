@@ -39,6 +39,10 @@ jobs:
             done
             exit 1
           }
+      # (what no other test sees: everything works, but late)
+      - name: Latency
+        if: runner.os == 'Linux'
+        run: python3 scripts/latency.py --check target/debug/brash
       - name: Test log
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

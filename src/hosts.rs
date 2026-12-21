@@ -139,7 +139,7 @@ pub fn by_use(hosts: Vec<(String, String)>, used: &std::collections::HashMap<Str
 
 /// All the hosts: the ones used first (the latest first), then the config, then the ones known.
 pub fn known() -> Vec<(String, String)> {
-    let runs: Vec<crate::recall::Run> = crate::history::Store::new(None, None).meta().load().iter().filter_map(|l| crate::recall::Run::parse(l)).collect();
+    let runs = crate::history::Store::new(None, None).meta().runs();
     by_use(known_unsorted(), &last_used(&runs), crate::recall::now())
 }
 

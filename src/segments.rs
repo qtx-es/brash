@@ -128,7 +128,7 @@ pub fn value(name: &str, cwd: &str) -> String {
         e.fetching = true;
         let (name, command, cwd) = (e.name.clone(), e.command.clone(), cwd.to_string());
         std::thread::spawn(move || {
-            let found = run(&command, &cwd, TIMEOUT);
+            let found = crate::timings::of(&format!("segment {name}"), || run(&command, &cwd, TIMEOUT));
             let mut r = REGISTRY.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(e) = r.entries.iter_mut().find(|e| e.name == name) {
                 e.value = found.unwrap_or_default();

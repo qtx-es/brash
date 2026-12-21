@@ -4,7 +4,7 @@ use std::time::Instant;
 use ratatui::text::Line;
 
 use crate::builtins::{handle_builtin, BuiltinResult};
-use crate::completion::{common_prefix, complete_for_tab, get_word_boundary, warm_command_cache};
+use crate::completion::{common_prefix, get_word_boundary, warm_command_cache};
 use crate::executor::{needs_passthrough, spawn_command, PtyHandle};
 use crate::history::should_record;
 use crate::line_buffer::{LineBuffer, Output};
@@ -241,11 +241,12 @@ pub struct App {
     /// what all the matches begin with: it stays on the line when the proposal is taken away
     completion_common: Vec<char>,
     /// what is known of past runs, read when the list opens (to order it)
-    completion_runs: Vec<crate::recall::Run>,
     /// what each completion is, when it is known
     pub completion_notes: std::collections::HashMap<String, String>,
     /// the last answer, and the line it was for: writing more of a word only narrows it
-    completion_pool: Option<(String, Vec<String>)>,
+    pub(crate) completion_pool: Option<(String, Vec<String>)>,
+    /// what other programs are asked for `Tab`
+    pub(crate) asking: crate::asking::Asking,
     /// `Alt+/`: searching the output
     pub find: Option<crate::find::Find>,
     /// how far along the running command says it is, and the lines printed since it said so
@@ -650,9 +651,9 @@ impl App {
             completion_base: 0,
             completion_typed: Vec::new(),
             completion_common: Vec::new(),
-            completion_runs: Vec::new(),
             completion_notes: Default::default(),
             completion_pool: None,
+            asking: Default::default(),
             completion_chosen: false,
             completion_live: false,
             recall: None,
@@ -765,6 +766,7 @@ impl App {
         let (slot, gens, cwd) = (self.git_info.clone(), self.git_gen.clone(), self.cwd.clone());
         // what is known stays until what replaces it comes (`set_cwd` clears it when the repository is another)
         let base = self.git_info();
+        let repository = self.git_branch.is_some();
         std::thread::spawn(move || {
             let wanted = || gens.load(Ordering::SeqCst) == gen;
             // a newer request makes this one pointless: stop between two `git` calls
@@ -774,7 +776,11 @@ impl App {
                     crate::wake::wake();
                 }
             };
+            let start = Instant::now();
             let info = crate::git::gather_progressive(&cwd, &wanted, base, &publish);
+            if repository && wanted() {
+                crate::timings::note("git", start.elapsed());
+            }
             publish(&info);
         });
     }
@@ -890,9 +896,14 @@ impl App {
         }
     }
 
+    /// How much is waited for: the keys kept, and an answer for `Tab`.
+    pub fn waits_for(&self) -> (usize, usize, bool) {
+        (self.held_keys.len(), self.asking.keys.len(), self.asking.open())
+    }
+
     /// Something kept waits for the command to end, or to go on.
     pub fn holds_keys(&self) -> bool {
-        !self.held_keys.is_empty()
+        !self.held_keys.is_empty() || self.awaits_answer()
     }
 
     /// The command ended: what was kept is typed on the line. It goes on: it is for the program. True: brash
@@ -1374,7 +1385,7 @@ impl App {
     }
 
     pub fn open_recall(&mut self) {
-        let runs = self.history_store().meta().load().iter().filter_map(|l| crate::recall::Run::parse(l)).collect();
+        let runs = self.history_store().meta().runs().to_vec();
         let repo = std::path::Path::new(&self.cwd).ancestors().find(|d| d.join(".git").exists()).map(|d| d.to_string_lossy().to_string());
         let saved = (self.input_chars.clone(), self.input_cursor);
         self.dismiss_completions();
@@ -1455,8 +1466,22 @@ impl App {
         if start != base || self.input_cursor == 0 {
             return; // another word: that list is over
         }
-        (self.completion_live, self.completion_base) = (true, base);
-        let found = self.matches(start);
+        match self.find(start, false) {
+            Some(found) => self.show_list(start, found),
+            // until the answer comes, those of the last one that still go on from the word (all, after a Backspace)
+            None => {
+                let word: String = self.input_chars[start..self.input_cursor].iter().collect();
+                let left = self.completion_pool.iter().flat_map(|p| &p.1).filter(|c| c.starts_with(&word)).cloned().collect();
+                self.show_list(start, left);
+            }
+        }
+    }
+
+    /// Open the list with `found`, with nothing of it on the line.
+    pub(crate) fn show_list(&mut self, start: usize, found: Vec<String>) {
+        self.dismiss_completions();
+        (self.completion_live, self.completion_base) = (true, start);
+        let found = self.arranged(start, found);
         let word: String = self.input_chars[start..self.input_cursor].iter().collect();
         // (offering what is already written is offering nothing)
         if found.is_empty() || found == [word.as_str()] {
@@ -1468,28 +1493,10 @@ impl App {
     }
 
     /// What completes the word that begins at `start`, what you use first.
-    fn matches(&mut self, start: usize) -> Vec<String> {
-        let line: String = self.input_chars[..self.input_cursor].iter().collect();
+    fn arranged(&self, start: usize, mut found: Vec<String>) -> Vec<String> {
         let word: String = self.input_chars[start..self.input_cursor].iter().collect();
-        // more letters of the same word: no need to ask again
-        let narrowed = self.completion_pool.as_ref().and_then(|(asked, pool)| {
-            let more = line.strip_prefix(asked.as_str()).filter(|more| more.chars().all(char::is_alphanumeric))?;
-            let begun = asked.chars().count() > start && !asked.ends_with(['/', '=']);
-            let left: Vec<String> = pool.iter().filter(|c| c.starts_with(&word)).cloned().collect();
-            (begun && !more.is_empty() && !left.is_empty()).then_some(left)
-        });
-        let mut found = match narrowed {
-            Some(left) => left,
-            None => {
-                let c = &self.config;
-                let (found, notes) = complete_for_tab(&self.input_chars, self.input_cursor, &self.cwd, c.completion_anywhere, c.completion_from);
-                self.completion_notes = notes;
-                self.completion_pool = Some((line, found.clone()));
-                found
-            }
-        };
         let command = crate::completion::command_goes(&self.input_chars[..start].iter().collect::<String>());
-        crate::rank::order(&mut found, command, &self.cmd_history, &self.completion_runs, &self.cwd);
+        crate::rank::order(&mut found, command, &self.cmd_history, &self.history_store().meta().runs(), &self.cwd);
         // what the program is for goes ahead of what you used (the order by use stays inside each group)
         if !command {
             let before: String = self.input_chars[..start].iter().collect();
@@ -1981,11 +1988,10 @@ impl App {
         let local: std::collections::HashSet<String> = self
             .history_store()
             .meta()
-            .load()
+            .runs()
             .iter()
-            .filter_map(|l| crate::recall::Run::parse(l))
             .filter(|r| std::path::Path::new(&r.cwd).starts_with(&root))
-            .map(|r| r.command)
+            .map(|r| r.command.clone())
             .collect();
         if local.is_empty() {
             return all.collect();
@@ -2067,8 +2073,14 @@ impl App {
         }
         let word_start = get_word_boundary(&self.input_chars, self.input_cursor);
         self.completion_pool = None;
-        self.completion_runs = self.history_store().meta().load().iter().filter_map(|l| crate::recall::Run::parse(l)).collect();
-        let found = self.matches(word_start);
+        if let Some(found) = self.find(word_start, true) {
+            self.offer(word_start, found);
+        }
+    }
+
+    /// `Tab` found these: the first one is proposed on the line, and the list opens.
+    pub(crate) fn offer(&mut self, word_start: usize, found: Vec<String>) {
+        let found = self.arranged(word_start, found);
         let before: String = self.input_chars[..word_start].iter().collect();
         let found = crate::completion::bare_if_nothing_inside(found, &before, &self.cwd);
         let word: String = self.input_chars[word_start..self.input_cursor].iter().collect();
@@ -2394,7 +2406,7 @@ impl App {
         if plain {
             return Some(Ok(format!("cd{rest}")));
         }
-        let runs: Vec<_> = self.history_store().meta().load().iter().filter_map(|l| crate::recall::Run::parse(l)).collect();
+        let runs = self.history_store().meta().runs();
         Some(match crate::jump::best(&words, &runs, &self.cwd) {
             Some(dir) => Ok(format!("cd {}", crate::executor::shell_quote(&dir))),
             None => Err(format!("z: no directory like \"{}\" among those you have used", words.join(" "))),
@@ -2404,6 +2416,7 @@ impl App {
     /// A command starts in `handle`: its line is printed and the bar shows it running.
     fn begin_run(&mut self, handle: PtyHandle, command: String, prev_last: Option<LastRun>, old_git: GitInfo) {
         self.pty_handle = Some(handle);
+        self.forget_answers();
         self.running_command = command;
         self.running_cwd = self.cwd.clone();
         self.running_branch = self.git_branch.clone();
@@ -2429,7 +2442,7 @@ impl App {
         self.in_diff = false;
         self.running_start = Instant::now();
         self.usual = if self.config.progress {
-            let runs: Vec<_> = self.history_store().meta().load().iter().filter_map(|l| crate::recall::Run::parse(l)).collect();
+            let runs = self.history_store().meta().runs();
             crate::recall::usual(&runs, &self.running_command, &self.cwd)
         } else {
             None
@@ -2497,6 +2510,7 @@ impl App {
             Some(shell) => shell.queued = Some(line),
             None => {
                 handle.discard_input();
+                handle.show_typed();
                 handle.write_input(&line);
             }
         }
@@ -2566,10 +2580,14 @@ impl App {
         }
         crate::session::set_jobs(done.jobs);
         if !started {
+            if let Some(shell) = &self.session {
+                crate::timings::note("shell", shell.since.elapsed());
+            }
             // the first mark: the startup files are done, and a command that was waiting is typed now
             let queued = self.session.as_mut().and_then(|s| s.queued.take());
             if let (Some(line), Some(handle)) = (queued, self.pty_handle.as_mut()) {
                 handle.discard_input();
+                handle.show_typed();
                 handle.write_input(&line);
             }
             return;

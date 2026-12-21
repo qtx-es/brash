@@ -593,6 +593,20 @@ impl PtyHandle {
         Some((t.c_lflag & libc::ICANON != 0, t.c_lflag & libc::ECHO != 0))
     }
 
+    /// What is typed is shown, whatever the last program left: so a program finds its terminal, and so the
+    /// session knows what the line it types will look like.
+    pub fn show_typed(&self) {
+        let Some(fd) = self.master.as_raw_fd() else { return };
+        // SAFETY: `fd` is the open master of this terminal, and `termios` plain data that `tcgetattr` fills in
+        unsafe {
+            let mut t: libc::termios = std::mem::zeroed();
+            if libc::tcgetattr(fd, &mut t) == 0 && t.c_lflag & libc::ECHO == 0 {
+                t.c_lflag |= libc::ECHO;
+                libc::tcsetattr(fd, libc::TCSANOW, &t);
+            }
+        }
+    }
+
     pub fn resize(&self, cols: u16, rows: u16) {
         let _ = self.master.resize(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 });
     }
