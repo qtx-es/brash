@@ -149,6 +149,80 @@ pub fn memory() -> String {
     std::fs::read_to_string("/proc/meminfo").map(|t| memory_from(&t)).unwrap_or_default()
 }
 
+/// `used/total` of the video memory, from the two numbers in MiB (`None` with no total).
+pub fn vram_text(used_mib: u64, total_mib: u64) -> Option<String> {
+    (total_mib > 0).then(|| format!("{}/{}", format_kib(used_mib.min(total_mib) * 1024), format_kib(total_mib * 1024)))
+}
+
+/// `(used, total)` in MiB, added up over the cards, from the text of
+/// `nvidia-smi --query-gpu=memory.used,memory.total --format=csv,noheader,nounits`.
+pub fn parse_nvidia(text: &str) -> Option<(u64, u64)> {
+    let mut sum = (0, 0);
+    let mut any = false;
+    for line in text.lines() {
+        let mut f = line.split(',').map(|v| v.trim().parse::<u64>());
+        if let (Some(Ok(used)), Some(Ok(total))) = (f.next(), f.next()) {
+            sum = (sum.0 + used, sum.1 + total);
+            any = true;
+        }
+    }
+    any.then_some(sum)
+}
+
+/// The cards of AMD (and Intel Arc) tell it in sysfs, in bytes: cheap, read each time.
+fn vram_sysfs() -> Option<(u64, u64)> {
+    let mut sum = (0u64, 0u64);
+    for e in std::fs::read_dir("/sys/class/drm").ok()?.flatten() {
+        let name = e.file_name().to_string_lossy().to_string();
+        if !name.starts_with("card") || name.contains('-') {
+            continue;
+        }
+        let read = |f: &str| std::fs::read_to_string(e.path().join("device").join(f)).ok()?.trim().parse::<u64>().ok();
+        if let (Some(used), Some(total)) = (read("mem_info_vram_used"), read("mem_info_vram_total")) {
+            sum = (sum.0 + used / (1024 * 1024), sum.1 + total / (1024 * 1024));
+        }
+    }
+    (sum.1 > 0).then_some(sum)
+}
+
+/// NVIDIA has to be asked (`nvidia-smi` takes a while): in the background, and the last answer is used.
+fn vram_nvidia() -> Option<(u64, u64)> {
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+    struct Ask {
+        at: Option<Instant>,
+        value: Option<(u64, u64)>,
+        asking: bool,
+    }
+    static ASK: Mutex<Ask> = Mutex::new(Ask { at: None, value: None, asking: false });
+    let mut g = ASK.lock().unwrap_or_else(|e| e.into_inner());
+    let stale = g.at.is_none_or(|t| t.elapsed() > Duration::from_secs(5));
+    // `cargo test` must not run programs of the machine
+    if stale && !g.asking && !cfg!(test) {
+        g.asking = true;
+        std::thread::spawn(|| {
+            let out = std::process::Command::new("nvidia-smi")
+                .args(["--query-gpu=memory.used,memory.total", "--format=csv,noheader,nounits"])
+                .stdin(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .output()
+                .ok()
+                .filter(|o| o.status.success())
+                .and_then(|o| parse_nvidia(&String::from_utf8_lossy(&o.stdout)));
+            let mut g = ASK.lock().unwrap_or_else(|e| e.into_inner());
+            g.value = out;
+            g.at = Some(Instant::now());
+            g.asking = false;
+        });
+    }
+    g.value
+}
+
+/// `1.2G/8.0G`: the video memory in use out of the total (empty without a card that tells it).
+pub fn vram() -> String {
+    vram_sysfs().or_else(vram_nvidia).and_then(|(u, t)| vram_text(u, t)).unwrap_or_default()
+}
+
 /// How many processors the machine has online.
 /// The load of the last minute, from the text of `/proc/loadavg`: `0.42`.
 pub fn parse_loadavg(text: &str) -> Option<f64> {
@@ -495,6 +569,16 @@ mod tests {
     }
 
     const MEMINFO: &str = "MemTotal:       16384000 kB\nMemFree:         2000000 kB\nMemAvailable:    8192000 kB\nBuffers: 1 kB\nCached: 2 kB\n";
+
+    #[test]
+    fn the_video_memory_is_used_out_of_total() {
+        assert_eq!(parse_nvidia("1024, 8192\n512, 8192\n"), Some((1536, 16384)));
+        assert_eq!(parse_nvidia("N/A, N/A\n"), None);
+        assert_eq!(parse_nvidia(""), None);
+        assert_eq!(vram_text(1536, 8192).as_deref(), Some("1.5G/8.0G"));
+        assert_eq!(vram_text(300, 512).as_deref(), Some("300M/512M"));
+        assert_eq!(vram_text(1, 0), None);
+    }
 
     #[test]
     fn memory_is_used_out_of_total() {

@@ -1598,6 +1598,7 @@ bar_command = "\W (\g) \$ "     # → project (main) $
 |---|---|---|
 | `\k` | how long the machine has been on: 3d4h, 2h15m, 12m | `uptime` |
 | `\F` | memory in use out of the total: 3.2G/15.5G (what the system could not give back, like free's "used") | `memory` |
+| `\F{vram}` | the same for the video card: 1.2G/8.0G (AMD, from sysfs; NVIDIA, asking `nvidia-smi` in the background every 5 s; empty without a card that tells it) | `memory` |
 | `\Q` | how many processors the machine has: 8 | `cpus` |
 | `\P` | how busy the processors are right now: 12% (empty for the first second, while it measures) | `cpu` |
 | `\Y` | network traffic per second, received and sent, of the interface of the default route: ↓1.2M ↑30K (empty for the first second) | `net` |

@@ -2138,6 +2138,9 @@ fn the_result_goes_at_the_right_of_the_command_when_asked() {
     let ask = |conf: &str, tag: &str| {
         let s = Session::start(tag, conf, &[], &[]);
         wait_ready(&s);
+        // (a short directory: the temporary one of macOS is so long that the result would not fit, and goes below, as it should)
+        s.send(b"cd /\r");
+        std::thread::sleep(Duration::from_millis(800));
         s.send(b"echo hello_there\r");
         assert!(s.wait_for("hello_there", Duration::from_secs(20)), "{:?}", s.text());
         std::thread::sleep(Duration::from_millis(800));

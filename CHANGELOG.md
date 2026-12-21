@@ -3,6 +3,11 @@
 `brash-update` prints the entries of the versions after yours before it offers to update.
 The headings are the version numbers (`## 0.1.5`); keep them that way.
 
+## 0.1.52
+
+- **New:** `\F{vram}` in a prompt: the video memory in use out of the total (`1.2G/8.0G`), for AMD cards and for NVIDIA ones with `nvidia-smi`.
+  It is empty without a card that tells it. It has the color of `\F`.
+
 ## 0.1.51
 
 - **New:** `result_right = 1` in `[style]` puts the result of a command (`✓  3ms`) at the right end of its line, joined to the command by a

@@ -342,7 +342,7 @@ pub const PROMPT_TOKENS: &[(&str, &str, Role, &str)] = &[
     ("Git", "\\L", Role::Tag, "the nearest tag, like git describe: v1.2 or v1.2-3-g5c3d8e2  [brash]"),
     ("Git", "\\o", Role::Remote, "the remote: github.com/user/repo  [brash]"),
     ("System", "\\k", Role::Uptime, "how long the machine has been on: 3d4h, 2h15m, 12m  [brash]"),
-    ("System", "\\F", Role::Memory, "memory in use out of the total: 3.2G/15.5G (what the system could not give back, like free's \"used\")  [brash]"),
+    ("System", "\\F", Role::Memory, "memory in use out of the total: 3.2G/15.5G (what the system could not give back, like free's \"used\"); \\F{vram}: the same for the video card (AMD, or NVIDIA with nvidia-smi), empty without one  [{vram}: brash]"),
     ("System", "\\Q", Role::Cpus, "how many processors the machine has: 8  [brash]"),
     ("System", "\\P", Role::CpuUsage, "how busy the processors are right now: 12% (empty for the first second, while it measures)  [brash]"),
     ("System", "\\q", Role::Load, "the load average of the last minute: 0.42  [brash]"),
@@ -622,7 +622,16 @@ pub fn check_format(fmt: &str, allow_command: bool, segments: &[String]) -> Vec<
                 match e {
                     'u' | 'h' | 'H' | 'W' | 'g' | 'G' | 'i' | 'I' | '$' | 's' | 'v' | 'V' | 'j' | 'l' | '!' | '#'
                     | 't' | 'T' | '@' | 'A' | 'd' | 'n' | '\\' | '_' | '[' | ']' | 'm' | 'M' | '?' | 'E' | 'R'
-                    | 'p' | 'b' | 'S' | 'C' | 'U' | 'Z' | 'O' | 'N' | 'f' | 'L' | 'o' | 'y' | 'z' | 'k' | 'B' | 'K' | 'F' | 'Q' | 'P' | 'Y' => {}
+                    | 'p' | 'b' | 'S' | 'C' | 'U' | 'Z' | 'O' | 'N' | 'f' | 'L' | 'o' | 'y' | 'z' | 'k' | 'B' | 'K' | 'Q' | 'P' | 'Y' => {}
+                    'F' => {
+                        // \F, or \F{vram} for the video card
+                        if chars.get(i) == Some(&'{') {
+                            match brace_arg(&chars, i) {
+                                Some((arg, next)) if arg == "vram" => i = next,
+                                _ => out.push("\\F{what}: the only one is \\F{vram}".to_string()),
+                            }
+                        }
+                    }
                     'w' => {
                         // \w, or \w{3} for the last three components
                         if chars.get(i) == Some(&'{') {
@@ -887,7 +896,14 @@ fn expand_with(fmt: &str, ctx: &PromptCtx, banner: bool) -> Prompt {
             'y' => b.push(&crate::sysinfo::pyenv(), Role::PyEnv),
             'z' => b.push(&crate::sysinfo::ssh(), Role::Ssh),
             'k' => b.push(&crate::sysinfo::uptime(), Role::Uptime),
-            'F' => b.push(&crate::sysinfo::memory(), Role::Memory),
+            'F' => match brace_arg(&chars, i) {
+                // \F{vram}: the memory of the video card
+                Some((arg, next)) if arg == "vram" => {
+                    b.push(&crate::sysinfo::vram(), Role::Memory);
+                    i = next;
+                }
+                _ => b.push(&crate::sysinfo::memory(), Role::Memory),
+            },
             'Q' => {
                 let n = crate::sysinfo::cpu_count();
                 b.push(&if n > 0 { n.to_string() } else { String::new() }, Role::Cpus);
@@ -1306,6 +1322,15 @@ mod tests {
         assert_eq!(plain(&expand_prompt("[\\b\\S\\C\\U\\Z\\O\\N\\f\\L\\o\\g\\G]", &out)), "[]");
         let clean = PromptCtx { git: GitInfo { state: GitState::Clean, repo: Some("r".into()), ..Default::default() }, ..PromptCtx::default() };
         assert_eq!(plain(&expand_prompt("<\\S\\C\\U\\Z>\\N", &clean)), "<>r");
+    }
+
+    #[test]
+    fn the_video_memory_is_a_form_of_the_memory() {
+        assert!(check_format("\\F \\F{vram}", false, &[]).is_empty());
+        assert_eq!(check_format("\\F{ram}", false, &[]).len(), 1);
+        // it is the text that goes after it that is not eaten
+        let t = |f: &str| plain(&expand_prompt(f, &PromptCtx::default()));
+        assert!(t("[\\F{vram}]x").ends_with("]x"));
     }
 
     #[test]
