@@ -311,7 +311,7 @@ fn slow_fish(tag: &str, wait: &str) -> PathBuf {
 fn what_is_typed_after_tab_waits_a_moment_for_the_answer() {
     let d = slow_fish("quickfish", "0.05");
     let path = format!("{}:{}", d.display(), std::env::var("PATH").unwrap());
-    let s = Session::start("quickfish", "completion_from = fish\n", &[], &[("PATH", &path)]);
+    let s = Session::start("quickfish", "completion_from = fish\ncompletion_keep = 0\n", &[], &[("PATH", &path)]);
     wait_ready(&s);
     s.send(b"echo al\t\r");
     assert!(s.wait_for("alpha-one\r\n", Duration::from_secs(10)) || s.text().matches("alpha-one").count() > 1, "{:?}", s.text());
@@ -334,7 +334,7 @@ fn what_is_typed_after_tab_waits_a_moment_for_the_answer() {
 fn a_slow_answer_to_tab_stops_nobody() {
     let d = slow_fish("slowfish", "2");
     let path = format!("{}:{}", d.display(), std::env::var("PATH").unwrap());
-    let s = Session::start("slowfish", "completion_from = fish\ncommand_preview = 0\n", &[], &[("PATH", &path)]);
+    let s = Session::start("slowfish", "completion_from = fish\ncompletion_keep = 0\ncommand_preview = 0\n", &[], &[("PATH", &path)]);
     std::fs::write(s.home.join("alligator"), "").unwrap();
     std::fs::write(s.home.join("almond"), "").unwrap();
     wait_ready(&s);
@@ -368,7 +368,7 @@ fn a_slow_answer_to_tab_stops_nobody() {
 fn the_doctor_says_how_long_things_took() {
     let d = slow_fish("doctorfish", "0.3");
     let path = format!("{}:{}", d.display(), std::env::var("PATH").unwrap());
-    let conf = "completion_from = fish\nbar_above_left = \"\\x{slug}\"\n[segments]\nslug = \"sleep 0.1; echo SLUG\"\n[system]\npersistent_shell = 1\n";
+    let conf = "completion_from = fish\ncompletion_keep = 0\nbar_above_left = \"\\x{slug}\"\n[segments]\nslug = \"sleep 0.1; echo SLUG\"\n[system]\npersistent_shell = 1\n";
     let s = Session::start("doctor", conf, &[], &[("PATH", &path), ("SHELL", "/bin/bash")]);
     wait_ready(&s);
     assert!(s.wait_for("SLUG", Duration::from_secs(10)), "{:?}", s.text());
@@ -2516,6 +2516,139 @@ fn the_window_says_how_a_long_command_went_when_it_ended_out_of_sight() {
         std::thread::sleep(Duration::from_millis(100));
     }
     assert!(name.contains("✓ sleep"), "the name of the window: {name:?}");
+}
+
+impl Tmux {
+    /// What the terminal of `target` shows now.
+    fn screen(&self, target: &str) -> String {
+        self.run(&["-u", "capture-pane", "-p", "-t", target]).unwrap_or_default()
+    }
+
+    /// Another window with brash, configured like the first.
+    fn another(&self) {
+        let start = self.run(&["display-message", "-p", "-t", "bt:0", "#{pane_start_command}"]).unwrap();
+        self.run(&["new-window", "-d", "-t", "bt:", start.trim().trim_matches('"')]).unwrap();
+    }
+
+    fn line(&self, target: &str, line: &str) {
+        self.run(&["send-keys", "-t", target, "-l", line]);
+        self.run(&["send-keys", "-t", target, "Enter"]);
+    }
+
+    fn until(&self, what: impl Fn() -> bool) -> bool {
+        for _ in 0..200 {
+            if what() {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        false
+    }
+}
+
+#[test]
+fn the_bar_has_the_windows_of_tmux_and_goes_to_them() {
+    let Some(t) = Tmux::start("bar", "tmux_windows = above_right\ntmux_windows_every = 0.3\ntmux_windows_states = \"RUNS DONE FAILED\"\n") else { return };
+    assert!(t.wait_for("bt:0", "0 brash"), "{}", t.screen("bt:0"));
+    t.another();
+    assert!(t.wait_for("bt:0", "0 brash · 1 brash"), "{}", t.screen("bt:0"));
+    assert!(t.wait_for("bt:1", "────"));
+    t.line("bt:1", "sh -c 'sleep 2; exit 3'");
+    assert!(t.wait_for("bt:0", "RUNS"), "{}", t.screen("bt:0"));
+    assert!(t.wait_for("bt:0", "1 brash FAILED"), "{}", t.screen("bt:0"));
+    let front = || t.run(&["display-message", "-p", "-t", "bt", "#{window_index}"]).unwrap_or_default().trim().to_string();
+    assert_eq!(front(), "0");
+    t.run(&["send-keys", "-t", "bt:0", "M-1"]);
+    assert!(t.until(|| front() == "1"), "Alt+1 did not go to the window 1");
+    // a click on the first one, in the bar of the second
+    assert!(t.wait_for("bt:1", "0 brash"), "{}", t.screen("bt:1"));
+    let screen = t.screen("bt:1");
+    let (y, line) = screen.lines().enumerate().filter(|(_, l)| l.contains("0 brash ·")).last().unwrap();
+    let x = line[..line.find("0 brash ·").unwrap()].chars().count();
+    t.run(&["send-keys", "-t", "bt:1", "-l", &format!("\x1b[<0;{};{}M\x1b[<0;{};{}m", x + 2, y + 1, x + 2, y + 1)]);
+    assert!(t.until(|| front() == "0"), "the click did not go to the window 0: {screen}");
+}
+
+#[test]
+fn brash_panes_lists_the_others_and_goes_to_one() {
+    let Some(t) = Tmux::start("panes", "") else { return };
+    assert!(t.wait_for("bt:0", "────"));
+    t.another();
+    assert!(t.wait_for("bt:1", "────"));
+    t.line("bt:1", "sh -c 'echo x | cat; exit 4'");
+    assert!(t.until(|| t.run(&["show-options", "-pqv", "-t", "bt:1", "@brash_state"]).is_some_and(|s| s.contains("|4|"))), "the pane says nothing");
+    t.line("bt:0", "brash-panes");
+    assert!(t.wait_for("bt:0", "exit 4"), "{}", t.screen("bt:0"));
+    let screen = t.screen("bt:0");
+    assert!(screen.contains("bt:1.0") && screen.contains("echo x | cat"), "{screen}");
+    t.run(&["send-keys", "-t", "bt:0", "Enter"]);
+    assert!(t.until(|| t.run(&["display-message", "-p", "-t", "bt", "#{window_index}"]).is_some_and(|w| w.trim() == "1")), "{}", t.screen("bt:0"));
+    // and one that leaves says nothing any more
+    t.run(&["set-option", "-t", "bt", "remain-on-exit", "on"]);
+    t.line("bt:1", "exit");
+    assert!(t.until(|| t.run(&["show-options", "-pqv", "-t", "bt:1", "@brash_state"]).is_none_or(|s| s.trim().is_empty())));
+}
+
+#[test]
+fn a_line_runs_beside_and_its_result_comes_back() {
+    let Some(t) = Tmux::start("beside", "tmux_beside_tell = both\n") else { return };
+    assert!(t.wait_for("bt:0", "────"));
+    let panes = || t.run(&["list-panes", "-t", "bt:0"]).map_or(0, |l| l.lines().count());
+    // with the key, and the variables of this brash; its pane is closed when it goes well
+    t.line("bt:0", "export WORD=hello");
+    t.run(&["send-keys", "-t", "bt:0", "-l", "test $WORD = hello && sleep 1;"]);
+    t.run(&["send-keys", "-t", "bt:0", "M-x"]);
+    assert!(t.until(|| panes() == 2), "no pane: {}", t.screen("bt:0.0"));
+    assert!(t.wait_for("bt:0.0", "beside: ✓ test $WORD"), "{}", t.screen("bt:0.0"));
+    assert!(t.until(|| panes() == 1), "its pane did not close");
+    // one that fails stays, until Enter
+    t.line("bt:0", "brash-beside echo so$((40+2)); exit 5");
+    assert!(t.wait_for("bt:0.0", "exit 5"), "{}", t.screen("bt:0.0"));
+    assert!(t.wait_for("bt:0.1", "so42"), "{}", t.screen("bt:0.1"));
+    assert_eq!(panes(), 2);
+    t.run(&["send-keys", "-t", "bt:0.1", "Enter"]);
+    assert!(t.until(|| panes() == 1), "{}", t.screen("bt:0.1"));
+    // Ctrl+C is for what runs, and what it was is still told
+    t.line("bt:0", "brash-beside sleep 60");
+    assert!(t.wait_for("bt:0.1", "❯ sleep 60"), "{}", t.screen("bt:0.1"));
+    std::thread::sleep(Duration::from_millis(500));
+    t.run(&["send-keys", "-t", "bt:0.1", "C-c"]);
+    assert!(t.wait_for("bt:0.0", "exit 130"), "{}", t.screen("bt:0.0"));
+    t.run(&["send-keys", "-t", "bt:0.1", "Enter"]);
+    assert!(t.until(|| panes() == 1));
+    // a pane closed by hand
+    t.line("bt:0", "brash-beside sleep 61");
+    assert!(t.wait_for("bt:0.1", "❯ sleep 61"));
+    t.run(&["kill-pane", "-t", "bt:0.1"]);
+    assert!(t.wait_for("bt:0.0", "its pane was closed"), "{}", t.screen("bt:0.0"));
+}
+
+#[test]
+fn brash_grab_brings_the_output_of_another_pane() {
+    let Some(t) = Tmux::start("grab", "") else { return };
+    assert!(t.wait_for("bt:0", "────"));
+    t.another();
+    assert!(t.wait_for("bt:1", "────"));
+    t.line("bt:1", "seq 1000 1300");
+    assert!(t.wait_for("bt:1", "1300"));
+    t.line("bt:1", "echo last$((50+5))");
+    assert!(t.wait_for("bt:1", "last55"));
+    t.line("bt:0", "brash-grab 1.0");
+    assert!(t.wait_for("bt:0", "last55"), "{}", t.screen("bt:0"));
+    // all of the one before, also what is off its screen; and a filter works on what was brought
+    t.line("bt:0", "brash-grab 1.0 2");
+    assert!(t.wait_for("bt:0", "1300"), "{}", t.screen("bt:0"));
+    t.line("bt:0", "| head -n 1 | sed s/^/first:/");
+    assert!(t.wait_for("bt:0", "first:1000"), "{}", t.screen("bt:0"));
+    // a pane without brash: its screen
+    t.run(&["new-window", "-d", "-t", "bt:", "echo plain$((60+6)); sleep 100"]);
+    assert!(t.wait_for("bt:2", "plain66"));
+    t.line("bt:0", "brash-grab 2.0");
+    assert!(t.wait_for("bt:0", "plain66"), "{}", t.screen("bt:0"));
+    t.line("bt:0", "brash-grab 0.0");
+    assert!(t.wait_for("bt:0", "that is this pane"), "{}", t.screen("bt:0"));
+    t.line("bt:0", "brash-grab nowhere:9.9");
+    assert!(t.wait_for("bt:0", "there is no pane nowhere:9.9"), "{}", t.screen("bt:0"));
 }
 
 #[test]

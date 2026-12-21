@@ -31,10 +31,14 @@ pub enum Action {
     /// `↑` through the commands that begin like what is written
     HistoryUp,
     HistoryDown,
+    /// the panes of tmux with brash (`brash-panes`)
+    Panes,
+    /// the line, in a pane beside (`brash-beside`)
+    Beside,
 }
 
 /// Every action: its name in `[keys]`, and its key if the file says nothing.
-pub const ACTIONS: [(Action, &str, &str); 8] = [
+pub const ACTIONS: [(Action, &str, &str); 10] = [
     (Action::CdBack, "cd_back", "alt+left"),
     (Action::CdForward, "cd_forward", "alt+right"),
     (Action::Variables, "variables", "alt+v"),
@@ -43,6 +47,8 @@ pub const ACTIONS: [(Action, &str, &str); 8] = [
     (Action::Recipes, "recipes", "alt+r"),
     (Action::HistoryUp, "history_up", "alt+up"),
     (Action::HistoryDown, "history_down", "alt+down"),
+    (Action::Panes, "panes", "alt+w"),
+    (Action::Beside, "beside", "alt+x"),
 ];
 
 /// A key as it is compared: letters lowercase, with shift told apart only where it means

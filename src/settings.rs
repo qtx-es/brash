@@ -118,6 +118,7 @@ const RUNNING: &str = "While it runs";
 const HISTORY: &str = "History";
 const OUTPUT: &str = "Output";
 const PROJECTS: &str = "Projects";
+const TMUX: &str = "tmux";
 const NOTIFY: &str = "Notifications";
 const SAFETY: &str = "Care";
 const EDITOR: &str = "Editor";
@@ -240,6 +241,9 @@ fn rows(config: &Config) -> Vec<Row> {
         list.push(("none", "none"));
         row(KEYS, name, "keys", true, title, about, default, &list, &config.keymap.text_of(name))
     };
+    let tmux = |name: &'static str, quoted: bool, title: &'static str, about: &'static str, default: &'static str, options: &[(&str, &str)]| {
+        row(TMUX, name, "style", quoted, title, about, default, options, &config.tmux.text(name))
+    };
     vec![
         with_options(PROFILE, "profile", "", true, "Profile", "Several settings at once: choose one and the ones it sets change below (you can still change each one). Nothing is written until you save. The ones you keep with brash-config export NAME are here too.", "", profiles, ""),
         row(LOOK, "icons", "style", true, "Icons", "Icons before files in the Tab lists, and before each kind of command in the history. Nerd needs a Nerd Font in your terminal: if you see squares or blanks in the example, it has none, and emoji is the one to choose.", "none", &[("none", "off"), ("nerd", "Nerd Font"), ("emoji", "emoji")], icons),
@@ -270,6 +274,7 @@ fn rows(config: &Config) -> Vec<Row> {
         row(TYPING, "highlight", "style", false, "Colors as you type", "The line you type in colors: a command that does not exist, a path, a string.", "1", ON_OFF, b(config.highlight)),
         row(TYPING, "history_expand", "style", false, "!! and !$", "!!, !$, !git and ^old^new are written out when you press Enter, and a second Enter runs them.", "1", ON_OFF, b(config.history_expand)),
         row(TYPING, "completion_anywhere", "style", false, "Tab by the middle", "If no name begins with the word, Tab offers those that have it anywhere in the name.", "0", ON_OFF, b(config.completion_anywhere)),
+        row(TYPING, "completion_keep", "style", false, "fish stays for Tab", "The fish that Tab asks for options and subcommands stays open, so it answers sooner the first time too. Read when brash starts.", "1", ON_OFF, b(config.completion_keep)),
         row(RUNNING, "animations", "style", false, "Animations", "The spinner, the effect of the logo and the fades. Off leaves everything still (a slow connection, or you prefer it so).", "1", ON_OFF, b(config.animations)),
         row(RUNNING, "breathe", "style", false, "Glow while it runs", "The lines of the bar glow slowly while a command runs for more than two seconds.", "1", ON_OFF, b(look.breathe)),
         row(RUNNING, "run_timer", "style", false, "Time running", "How long the command has been running, at the right of the bar's top line.", "1", ON_OFF, b(look.run_timer)),
@@ -284,6 +289,24 @@ fn rows(config: &Config) -> Vec<Row> {
         row(OUTPUT, "mark_copyable", "style", false, "Mark copyable", "Paths, addresses, IPs and hashes in the output have the color of the theme's path key.", "1", ON_OFF, b(config.mark_copyable)),
         row(OUTPUT, "link_menu", "style", false, "Right-click menu", "A right click on a path, an address, an IP or a hash shows what can be done with it.", "1", ON_OFF, b(config.link_menu)),
         row(PROJECTS, "project_file", "style", false, ".brash of each project", "A .brash file in a directory gives it its own aliases and segments, after you trust it (brash-trust).", "1", ON_OFF, b(config.project_file)),
+        row(TMUX, "tmux_title", "style", false, "Name of the window", "Inside tmux, the window has the name of the program brash is running.", "1", ON_OFF, b(config.tmux_title)),
+        row(TMUX, "tmux_mark", "style", true, "…its mark", "What goes before that name, to tell that the window is in brash.", "◆", &[("◆", "◆"), ("❯", "❯"), ("", "nothing")], &config.tmux_mark),
+        row(TMUX, "tmux_done", "style", false, "…how it went", "A long command that ends while its window is out of sight puts ✓ or ✗ in the name, until you are back.", "1", ON_OFF, b(config.tmux_done)),
+        tmux("tmux_windows", true, "Windows on the bar", "The windows of the session, the current one highlighted, with those that run something or have failed. It is the place of the bar where they go.", "0", &[("0", "off"), ("above_left", "above, left"), ("above_center", "above, center"), ("above_right", "above, right"), ("under_left", "under, left"), ("under_center", "under, center"), ("under_right", "under, right"), ("top_center", "top line"), ("bottom_center", "bottom line")]),
+        tmux("tmux_windows_format", true, "…each as", "How each window is written: {index}, {name} and {state}.", "{index} {name} {state}", &[("{index} {name} {state}", "number, name and state"), ("{index} {state}", "number and state"), ("{name} {state}", "name and state")]),
+        tmux("tmux_windows_separator", true, "…between them", "What goes between two windows.", " · ", &[(" · ", "·"), (" │ ", "│"), ("  ", "spaces")]),
+        tmux("tmux_windows_states", true, "…their states", "What says that a window runs something, that it ended well while you were away, and that it failed.", "⏳ ✓ ✗", &[("⏳ ✓ ✗", "⏳ ✓ ✗"), ("… ✓ ✗", "… ✓ ✗"), ("* + !", "* + !"), ("- - ✗", "only ✗")]),
+        tmux("tmux_windows_max", false, "…at most", "How many are written, around the current one.", "9", &[("5", "5"), ("9", "9"), ("0", "all")]),
+        tmux("tmux_windows_every", false, "…looked at every", "Seconds between two looks at them.", "2", &[("1", "1 s"), ("2", "2 s"), ("5", "5 s"), ("15", "15 s")]),
+        tmux("tmux_windows_click", false, "…go with a click", "A click on one goes to it.", "1", ON_OFF),
+        tmux("tmux_windows_keys", true, "Go to a window with", "What is held with a number to go to the window of that number.", "alt", &[("alt", "Alt"), ("ctrl+alt", "Ctrl+Alt"), ("none", "nothing")]),
+        tmux("tmux_state", false, "Tell the other panes", "Each brash says in its pane what it runs and how it went: the windows on the bar and brash-panes are made of it. Read when brash starts.", "1", ON_OFF),
+        tmux("tmux_panes_all", false, "Panes without brash", "brash-panes has the panes without brash too.", "0", ON_OFF),
+        tmux("tmux_beside", true, "Run beside", "Where a line that is run beside goes (brash-beside, or its key).", "right", &[("right", "right"), ("left", "left"), ("below", "below"), ("above", "above"), ("window", "a window")]),
+        tmux("tmux_beside_size", true, "…its size", "How much of the pane it takes: a percentage, or columns or rows.", "40%", &[("30%", "30%"), ("40%", "40%"), ("50%", "50%"), ("15", "15 cells")]),
+        tmux("tmux_beside_keep", true, "…it stays", "When its pane stays open after the command, until Enter.", "failed", &[("failed", "if it failed"), ("always", "always"), ("never", "never")]),
+        tmux("tmux_beside_tell", true, "…it is told", "Where you are told how it went: on the bar, with the output, or in both.", "bar", &[("bar", "on the bar"), ("output", "with the output"), ("both", "in both")]),
+        tmux("tmux_grab_lines", false, "Lines of other panes", "How many lines above the screen brash-grab brings of a pane without brash (of one with brash, all the output of its last command).", "200", &[("0", "the screen"), ("200", "200"), ("2000", "2000")]),
         row(NOTIFY, "notify", "system", true, "Tell me when it ends", "A command that takes long and ends while the terminal is not in front: the bell, or a desktop notification (kitty, WezTerm, iTerm2, Ghostty...).", "bell", &[("bell", "bell"), ("osc", "desktop"), ("command", "my command"), ("0", "off")], notify),
         row(NOTIFY, "notify_after", "system", false, "…after how long", "The seconds that make a command long enough to be told.", "30", &[("10", "10 s"), ("30", "30 s"), ("60", "1 min"), ("120", "2 min"), ("0", "never")], &config.notify_after.to_string()),
         row(NOTIFY, "notify_when", "system", true, "…when", "Only if the terminal is not the window in front, or always.", "away", &[("away", "when away"), ("always", "always")], if config.notify_always { "always" } else { "away" }),
@@ -292,11 +315,14 @@ fn rows(config: &Config) -> Vec<Row> {
         row(SAFETY, "suggest", "style", false, "Did you mean…", "After a command that failed, the empty line offers what you may have meant (a typo, or the same with sudo): → takes it.", "1", ON_OFF, b(config.suggest)),
         row(SAFETY, "paste_check", "style", false, "Careful with pastes", "A paste with something dangerous (rm -rf, curl | sh, sudo...) says so and needs Enter twice.", "1", ON_OFF, b(config.paste_check)),
         row(SYSTEM, "persistent_shell", "system", false, "One shell for all", "One bash or zsh runs every command, so variables, functions and virtualenvs stay from one to the next. Read when brash starts.", "1", ON_OFF, b(config.persistent_shell)),
+        row(SYSTEM, "shell_ready", "system", false, "A shell ready", "With a shell for each command (One shell for all off, or fish), the next one is opened while you type, so the command starts at once. Read when brash starts.", "1", ON_OFF, b(config.shell_ready)),
         row(SYSTEM, "fixed_bar", "system", false, "Fixed bar", "The mouse wheel scrolls the output by itself, and the bar stays where it is. Read when brash starts.", "1", ON_OFF, b(config.fixed_bar)),
         with_options(EDITOR, "editor", "system", true, "Editor", "What Ctrl+X Ctrl+E, Alt+E and e on a block open. It is run by your shell, so an alias of yours works too.", "", editors(config.editor.as_deref().unwrap_or("")), config.editor.as_deref().unwrap_or("")),
         key("cd_back", "Back a directory", "The directory before this one, on an empty line.", "alt+left", &[("ctrl+alt+left", "Ctrl+Alt+←"), ("alt+[", "Alt+[")]),
         key("cd_forward", "Forward a directory", "The directory after, if you came back.", "alt+right", &[("ctrl+alt+right", "Ctrl+Alt+→"), ("alt+]", "Alt+]")]),
         key("variables", "Variables", "An environment variable on the line.", "alt+v", &[("ctrl+alt+v", "Ctrl+Alt+V"), ("f4", "F4")]),
+        key("panes", "tmux panes", "The panes of tmux with brash, to go to one (brash-panes).", "alt+w", &[("ctrl+alt+w", "Ctrl+Alt+W"), ("f7", "F7")]),
+        key("beside", "Run beside", "The line runs in a tmux pane beside this one (brash-beside).", "alt+x", &[("ctrl+alt+x", "Ctrl+Alt+X"), ("f8", "F8")]),
         key("recipes", "Recipes", "The recipes you keep (recipe add NAME command with {{holes}}), to choose one and fill it in.", "alt+r", &[("ctrl+alt+r", "Ctrl+Alt+R"), ("f6", "F6")]),
         key("sudo", "Sudo", "sudo before what is written, or taken off if it is there; on an empty line, the last command with sudo, to see before it runs.", "alt+s", &[("ctrl+alt+s", "Ctrl+Alt+S"), ("f3", "F3")]),
         key("jobs", "Jobs", "The jobs in the background: bring one back, send it behind, end it.", "alt+j", &[("ctrl+alt+j", "Ctrl+Alt+J"), ("f2", "F2")]),
@@ -966,6 +992,56 @@ impl Screen {
                 lines.push(Line::from(vec![prompt(), Span::raw("cd ~/api")]));
                 lines.push(said(on, "  .brash found: 1 alias, 1 segment. brash-trust shows it", "  .brash files are ignored"));
             }
+            "tmux_title" | "tmux_mark" | "tmux_done" => {
+                let mark = if r.key == "tmux_mark" { v } else { "◆" };
+                let name = |t: &str| Line::from(vec![Span::raw("  0:zsh  "), Span::styled(format!("1:{t}*"), Style::default().fg(th.success)), Span::raw("  2:logs")]);
+                lines.push(match r.key {
+                    "tmux_done" => name(if on { "◆ ✓ make" } else { "◆ brash" }),
+                    "tmux_title" if !on => name("brash"),
+                    _ => name(format!("{mark} make").trim_start()),
+                });
+                lines.push(said(true, "(the line of tmux)", ""));
+            }
+            k if k.starts_with("tmux_windows") => {
+                let mut o = crate::tmux::Options::default();
+                let _ = o.set(k, v);
+                lines.push(Line::from(crate::ui::prompt_spans(&crate::tmux::example(&o))));
+                lines.push(match k {
+                    "tmux_windows" => said(v != "0", &format!("on the bar: {}", v.replace('_', ", ")), "not on the bar (\\F{windows} puts them in a prompt)"),
+                    "tmux_windows_keys" => said(v != "none", &format!("{v}+3 goes to the window 3"), "no key goes to a window"),
+                    "tmux_windows_click" => said(on, "a click on one goes to it", "a click does nothing"),
+                    _ => said(true, "(you are in the window 1)", ""),
+                });
+            }
+            "tmux_state" | "tmux_panes_all" => {
+                lines.push(Line::from("▸ work:2.1  ⏳ make -j8      ~/api   1m12s"));
+                lines.push(Line::from("  work:3.1  ✗ cargo test    ~/brash exit 1 · 9s"));
+                if r.key == "tmux_panes_all" && on {
+                    lines.push(Line::from("  mail:1.1    mutt          ~       no brash"));
+                }
+                lines.push(said(r.key != "tmux_state" || on, "(brash-panes)", "nothing is told: brash-panes is empty"));
+            }
+            k if k.starts_with("tmux_beside") => {
+                lines.push(Line::from(vec![prompt(), Span::raw("make test     (Alt+X)")]));
+                lines.push(match k {
+                    "tmux_beside" => said(true, &format!("  it runs in {}", if v == "window" { "a window behind".to_string() } else { format!("a pane, {v}") }), ""),
+                    "tmux_beside_size" => said(true, &format!("  its pane takes {v}"), ""),
+                    "tmux_beside_keep" => said(v != "never", &format!("  its pane stays: {v}"), "  its pane is closed when it ends"),
+                    _ => ok("  beside: ✓ make test · 12s"),
+                });
+            }
+            "tmux_grab_lines" => {
+                lines.push(Line::from(vec![prompt(), Span::raw("brash-grab 2.1")]));
+                lines.push(said(true, &format!("  its screen and {v} lines above it"), ""));
+            }
+            "shell_ready" => {
+                lines.push(Line::from(vec![prompt(), Span::raw("ls")]));
+                lines.push(said(on, "  the shell was open already: 2 ms", "  a shell is opened for it: 4 ms"));
+            }
+            "completion_keep" => {
+                lines.push(Line::from(vec![prompt(), Span::raw("git chec⇥")]));
+                lines.push(said(on, "  the fish that stays answers: 17 ms", "  a fish is started for each Tab: 47 ms"));
+            }
             "notify" => {
                 lines.push(Line::from(vec![prompt(), Span::raw("make release")]));
                 lines.push(ok("  ✓  1m40s   (you are in another window)"));
@@ -1357,6 +1433,14 @@ pub fn apply_to(config: &mut Config, changes: &[Edit]) {
             "mark_copyable" => config.mark_copyable = on,
             "fast_output" => config.fast_output = on,
             "scrollback_lines" => config.scrollback_lines = v.parse().unwrap_or(config.scrollback_lines),
+            "tmux_title" => config.tmux_title = on,
+            "tmux_mark" => config.tmux_mark = v.to_string(),
+            "tmux_done" => config.tmux_done = on,
+            k if crate::tmux::Options::KEYS.contains(&k) => {
+                let _ = config.tmux.set(k, v);
+            }
+            "shell_ready" => config.shell_ready = on,
+            "completion_keep" => config.completion_keep = on,
             "notify" => config.notify = crate::notify::How::parse(v).unwrap_or(config.notify),
             "notify_after" => config.notify_after = v.parse().unwrap_or(config.notify_after),
             "notify_when" => config.notify_always = v == "always",

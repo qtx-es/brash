@@ -375,7 +375,7 @@ fn is_fish(shell: &str) -> bool {
 fn fish_complete(line: &str, cwd: &str) -> Option<Vec<String>> {
     let mut c = std::process::Command::new(crate::executor::shell());
     c.args(["-c", "complete -C $argv[1]", line]);
-    crate::external::output_of(c, cwd).map(|out| parse_fish_output(&out))
+    crate::external::kept_fish(&crate::executor::shell(), line, cwd).or_else(|| crate::external::output_of(c, cwd)).map(|out| parse_fish_output(&out))
 }
 
 /// The candidates of `complete -C` output: the text before the tab, each once, at most 500.

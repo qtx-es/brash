@@ -3,6 +3,20 @@
 `brash-update` prints the entries of the versions after yours before it offers to update.
 The headings are the version numbers (`## 0.1.5`); keep them that way.
 
+## 0.1.58
+
+- **New (tmux):** the windows of the session on the bar, the current one highlighted, with those that run something or have failed:
+  `tmux_windows = under_center` (off by default), or `\F{windows}` in a prompt. A click or `Alt+number` goes to one.
+- **New (tmux):** `brash-panes` (`Alt+W`) lists the panes with brash of all the sessions, what each runs and how it went; `Enter` goes to one.
+- **New (tmux):** `brash-beside COMMAND` (`Alt+X`, with the line you have written) runs it in a pane beside, and how it went comes back to your bar.
+- **New (tmux):** `brash-grab TARGET` brings the output of the last command of another pane, to search it, compare it or filter it with `|`.
+- **New (tmux):** all of it is set in `[style]` and in `brash-config`: places, format, marks, keys, sizes, when a pane stays...
+- **Faster:** the fish that `Tab` asks stays open: the first `git chec` + `Tab` takes about a third (`completion_keep = 0` turns it off).
+- **Faster:** with a shell for each command (`persistent_shell = 0`, or fish), the next one is opened while you type, and a short command ends in about
+  half the time (`shell_ready = 0` turns it off).
+- **Faster:** a flood of output is read in bigger pieces and with less work for each line: from 20 to 40% less time.
+- **Fixed:** `brash-send` lost a `;` at the end of the text.
+
 ## 0.1.57
 
 - **Faster:** `Tab` no longer stops the bar while fish or bash-completion are asked. If they take long, the files are listed meanwhile, you can go on

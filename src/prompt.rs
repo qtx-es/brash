@@ -99,6 +99,8 @@ pub enum Role {
     RootSymbol,
     /// `\s`
     Shell,
+    /// a window of `\F{windows}`: its id in tmux, and how it is
+    Window(u32, crate::tmux::Look),
     /// `\v`
     Version,
     /// `\V`
@@ -206,6 +208,11 @@ impl Role {
             Role::Symbol => "symbol",
             Role::RootSymbol => "root",
             Role::Shell => "shell",
+            Role::Window(_, crate::tmux::Look::Here) => "shell",
+            Role::Window(_, crate::tmux::Look::Running) => "jobs",
+            Role::Window(_, crate::tmux::Look::Done) => "exit_ok",
+            Role::Window(_, crate::tmux::Look::Failed) => "exit_fail",
+            Role::Window(_, crate::tmux::Look::Quiet) => "path_short",
             Role::Version => "version",
             Role::VersionFull => "version_full",
             Role::Jobs => "jobs",
@@ -342,7 +349,7 @@ pub const PROMPT_TOKENS: &[(&str, &str, Role, &str)] = &[
     ("Git", "\\L", Role::Tag, "the nearest tag, like git describe: v1.2 or v1.2-3-g5c3d8e2  [brash]"),
     ("Git", "\\o", Role::Remote, "the remote: github.com/user/repo  [brash]"),
     ("System", "\\k", Role::Uptime, "how long the machine has been on: 3d4h, 2h15m, 12m  [brash]"),
-    ("System", "\\F", Role::Memory, "memory in use out of the total: 3.2G/15.5G (what the system could not give back, like free's \"used\"); \\F{vram}: the same for the video card (AMD, or NVIDIA with nvidia-smi), \\F{swap} for the swap, \\F{disk} for the disk of the current directory, \\F{tmux} for the session and window of tmux (work:2, in the color of the shell name); empty where there is none  [{vram}, {swap}, {disk}, {tmux}: brash]"),
+    ("System", "\\F", Role::Memory, "memory in use out of the total: 3.2G/15.5G (what the system could not give back, like free's \"used\"); \\F{vram}: the same for the video card (AMD, or NVIDIA with nvidia-smi), \\F{swap} for the swap, \\F{disk} for the disk of the current directory, \\F{tmux} for the session and window of tmux (work:2, in the color of the shell name), \\F{windows} for all the windows of the session, each with how it is (a click goes to one); empty where there is none  [{vram}, {swap}, {disk}, {tmux}, {windows}: brash]"),
     ("System", "\\Q", Role::Cpus, "how many processors the machine has: 8  [brash]"),
     ("System", "\\P", Role::CpuUsage, "how busy the processors are right now: 12% (empty for the first second, while it measures)  [brash]"),
     ("System", "\\q", Role::Load, "the load average of the last minute: 0.42  [brash]"),
@@ -627,8 +634,8 @@ pub fn check_format(fmt: &str, allow_command: bool, segments: &[String]) -> Vec<
                         // \F, or \F{vram} for the video card
                         if chars.get(i) == Some(&'{') {
                             match brace_arg(&chars, i) {
-                                Some((arg, next)) if matches!(arg.as_str(), "vram" | "swap" | "disk" | "tmux") => i = next,
-                                _ => out.push("\\F{what}: it is vram, swap, disk or tmux".to_string()),
+                                Some((arg, next)) if matches!(arg.as_str(), "vram" | "swap" | "disk" | "tmux" | "windows") => i = next,
+                                _ => out.push("\\F{what}: it is vram, swap, disk, tmux or windows".to_string()),
                             }
                         }
                     }
@@ -898,10 +905,17 @@ fn expand_with(fmt: &str, ctx: &PromptCtx, banner: bool) -> Prompt {
             'k' => b.push(&crate::sysinfo::uptime(), Role::Uptime),
             'F' => match brace_arg(&chars, i) {
                 // \F{vram}: the memory of the video card; \F{swap}; \F{disk}: the filesystem of the directory
-                Some((arg, next)) if matches!(arg.as_str(), "vram" | "swap" | "disk" | "tmux") => {
+                Some((arg, next)) if matches!(arg.as_str(), "vram" | "swap" | "disk" | "tmux" | "windows") => {
                     let text = match arg.as_str() {
                         "vram" => crate::sysinfo::vram(),
                         "swap" => crate::sysinfo::swap(),
+                        "windows" => {
+                            for s in crate::tmux::windows() {
+                                b.push(&s.text, s.role);
+                            }
+                            i = next;
+                            continue;
+                        }
                         "tmux" => {
                             b.push(&crate::tmux::place(), Role::Shell);
                             i = next;

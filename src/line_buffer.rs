@@ -39,7 +39,19 @@ pub struct LineBuffer {
 impl LineBuffer {
     pub fn process(&mut self, chunk: &[u8]) -> Vec<Output> {
         let mut out = Vec::new();
-        for ch in String::from_utf8_lossy(chunk).chars() {
+        let text = String::from_utf8_lossy(chunk);
+        let mut rest = &text[..];
+        while let Some(ch) = rest.chars().next() {
+            // what has nothing special in it goes in one piece
+            if self.escape.is_empty() {
+                let plain = rest.bytes().position(|b| matches!(b, b'\x1b' | b'\r' | b'\n')).unwrap_or(rest.len());
+                if plain > 0 {
+                    self.write(&rest[..plain]);
+                    rest = &rest[plain..];
+                    continue;
+                }
+            }
+            rest = &rest[ch.len_utf8()..];
             if !self.escape.is_empty() {
                 self.escape_char(ch, &mut out);
                 continue;
@@ -48,7 +60,7 @@ impl LineBuffer {
                 '\x1b' => self.escape.push(ch),
                 '\r' => self.at_start = true,
                 '\n' => self.new_line(&mut out),
-                _ => self.write(ch),
+                _ => {}
             }
         }
         self.tell(&mut out);
@@ -66,12 +78,12 @@ impl LineBuffer {
         }
     }
 
-    fn write(&mut self, ch: char) {
+    fn write(&mut self, text: &str) {
         if std::mem::take(&mut self.at_start) {
             let colors = std::mem::take(&mut self.colors);
             *self.current() = colors;
         }
-        self.current().push(ch);
+        self.current().push_str(text);
     }
 
     fn new_line(&mut self, out: &mut Vec<Output>) {
@@ -118,7 +130,7 @@ impl LineBuffer {
             // it is for the terminal, not for the text (oh-my-zsh sets the title after every command);
             // only a hyperlink goes on, for whoever shows the line
             if ended && seq.starts_with("\x1b]8;") {
-                seq.chars().for_each(|c| self.write(c));
+                self.write(&seq);
             }
             return;
         }
@@ -227,5 +239,43 @@ mod tests {
         let mut b = LineBuffer::default();
         assert_eq!(b.process(b"\x1b[9Fx"), []);
         assert_eq!(b.partial(), "x");
+    }
+}
+
+#[cfg(test)]
+mod pieces {
+    use super::*;
+
+    /// However it is cut, what is read is the same.
+    #[test]
+    fn the_same_in_one_piece_or_in_many() {
+        let text = "plain text\nwith \x1b[31mcolor\x1b[0m\ta tab\r\n10%\r20%\rdone\nñ ◆ €\n\x1b]0;title\x07x\n\x1b[1Aup\nlast";
+        let whole = {
+            let mut b = LineBuffer::default();
+            let mut screen = Vec::new();
+            for o in b.process(text.as_bytes()) {
+                apply(&mut screen, o);
+            }
+            (screen, b.partial().to_string())
+        };
+        assert!(whole.0.contains(&"done".to_string()) && whole.0.contains(&"ñ ◆ €".to_string()), "{whole:?}");
+        let mut b = LineBuffer::default();
+        let mut screen = Vec::new();
+        for c in text.chars() {
+            for o in b.process(c.to_string().as_bytes()) {
+                apply(&mut screen, o);
+            }
+        }
+        assert_eq!((screen, b.partial().to_string()), whole);
+    }
+
+    fn apply(screen: &mut Vec<String>, o: Output) {
+        match o {
+            Output::Line(l) => screen.push(l),
+            Output::Rewrite { back, line } => {
+                let i = screen.len() - back;
+                screen[i] = line;
+            }
+        }
     }
 }

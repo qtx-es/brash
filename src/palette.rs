@@ -18,6 +18,8 @@ pub enum Action {
     Run(String),
     /// put this in the clipboard
     Copy(String),
+    /// go to this pane of tmux
+    Pane(String),
 }
 
 #[derive(Debug)]
@@ -79,6 +81,9 @@ fn entries(recipes: &[crate::recipes::Recipe], keys: &crate::keymap::Keymap) -> 
         run("Keep the last output above the bar", "brash-pin"),
         run("Copy the last output to the clipboard", "brash-copy"),
         run("New tmux window in this directory", "brash-win"),
+        configured("See the tmux panes with brash, and go to one", crate::keymap::Action::Panes),
+        configured("Run the line in a tmux pane beside", crate::keymap::Action::Beside),
+        Entry { title: "Bring the output of another tmux pane".into(), how: "brash-grab".into(), action: Line("brash-grab ".into()) },
         Entry { title: "Send a command to another tmux pane".into(), how: "brash-send".into(), action: Line("brash-send ".into()) },
         run("Let go what is pinned", "brash-unpin"),
         Entry { title: "Save the session: script, Markdown or recording".into(), how: "brash-save".into(), action: Line("brash-save ".into()) },
@@ -195,6 +200,13 @@ impl Palette {
         Palette { query: String::new(), entries, shown, selected: 0, verb: "do it", preview: None }
     }
 
+    /// The panes of tmux, to go to one.
+    pub fn panes(all: &[crate::tmux::Row]) -> Palette {
+        let entries: Vec<Entry> = all.iter().map(|r| Entry { title: r.text.clone(), how: r.when.clone(), action: Action::Pane(r.pane.clone()) }).collect();
+        let shown = (0..entries.len()).collect();
+        Palette { query: String::new(), entries, shown, selected: 0, verb: "go there", preview: None }.with_preview(crate::chooser::Kind::Pane)
+    }
+
     /// The recipes you keep, to put one on the line (its `{{holes}}` are filled with Tab).
     pub fn recipes(all: &[crate::recipes::Recipe]) -> Palette {
         let entries: Vec<Entry> = all.iter().map(|r| Entry { title: r.name.clone(), how: r.command.clone(), action: Action::Line(crate::recipes::with_holes(&r.command)) }).collect();
@@ -217,7 +229,7 @@ impl Palette {
     /// The value that is chosen, if it is one to put on the line.
     pub fn chosen_value(&self) -> Option<&str> {
         match &self.entry(self.selected)?.action {
-            Action::Insert(v) => Some(v),
+            Action::Insert(v) | Action::Pane(v) => Some(v),
             _ => None,
         }
     }

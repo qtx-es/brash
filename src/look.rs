@@ -294,6 +294,15 @@ pub fn parse_zebra(s: &str) -> Option<Option<Color>> {
     }
 }
 
+/// The text of a line, without its colors (only copied if it is in several pieces).
+pub fn text_of<'a>(line: &'a ratatui::text::Line<'_>) -> std::borrow::Cow<'a, str> {
+    match &line.spans[..] {
+        [] => "".into(),
+        [one] => one.content.as_ref().into(),
+        many => many.iter().map(|s| s.content.as_ref()).collect::<String>().into(),
+    }
+}
+
 /// Put the color of its level on the word of a log line that says it (`ERROR`, `WARN`...), if the
 /// line has no color of its own.
 pub fn color_level(line: ratatui::text::Line<'static>) -> ratatui::text::Line<'static> {
@@ -301,8 +310,9 @@ pub fn color_level(line: ratatui::text::Line<'static>) -> ratatui::text::Line<'s
     if !get().log_colors || line.spans.iter().any(|s| s.style.fg.is_some()) {
         return line;
     }
-    let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
+    let text = text_of(&line);
     let Some(level) = level_of(&text) else { return line };
+    let text = text.into_owned();
     let word = match level {
         Level::Error => ["ERROR", "ERR", "FATAL", "CRITICAL", "PANIC", "SEVERE"].as_slice(),
         Level::Warn => ["WARNING", "WARN"].as_slice(),
@@ -336,7 +346,11 @@ pub fn syntax(line: ratatui::text::Line<'static>, in_diff: &mut bool) -> ratatui
     if !get().syntax || line.spans.iter().any(|s| s.style.fg.is_some()) {
         return line;
     }
-    let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
+    // (most lines are neither a key of JSON nor the beginning of a diff)
+    if !*in_diff && !text_of(&line).trim_start().starts_with(['"', 'd', '@', '+', 'I']) {
+        return line;
+    }
+    let text = text_of(&line).into_owned();
     if text.starts_with("diff --git ") || text.starts_with("@@ ") || text.starts_with("+++ ") || text.starts_with("Index: ") {
         *in_diff = true;
     }
@@ -663,7 +677,7 @@ pub enum Level {
 
 pub fn level_of(line: &str) -> Option<Level> {
     // the word that says it, near the start (after a time, a bracket...): not any "error" in a sentence
-    let head: String = line.chars().take(48).collect();
+    let head = &line[..line.char_indices().nth(48).map_or(line.len(), |(i, _)| i)];
     for word in head.split(|c: char| !c.is_ascii_alphabetic()).filter(|w| !w.is_empty()).take(4) {
         let found = match word {
             "ERROR" | "ERR" | "FATAL" | "CRITICAL" | "PANIC" | "SEVERE" => Level::Error,

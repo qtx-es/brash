@@ -185,6 +185,12 @@ pub struct App {
     /// Where the bar's prompts show something that a click copies (branch, remote, directory):
     /// the cells, and the text. Filled when the bar is drawn.
     pub copyable: std::cell::RefCell<Vec<(ratatui::layout::Rect, String)>>,
+    /// where on the bar the windows of tmux are, to go to one with a click
+    pub window_areas: std::cell::RefCell<Vec<(ratatui::layout::Rect, u32)>>,
+    /// the command that runs was typed with a space before it: it is not told
+    pub(crate) untold: bool,
+    /// how what ran beside went, to be written when nothing is running
+    pub(crate) beside_told: Vec<Line<'static>>,
     /// The last text brash copied: what the middle button pastes inside brash.
     pub last_copied: Option<String>,
     pub top_end: i64,
@@ -446,7 +452,7 @@ fn plain_lines(bytes: &[u8]) -> Vec<String> {
 /// the history that began like the line, or the first match.
 /// Empty when there is nothing to add.
 /// Where this brash is (to run it again with `--update`).
-fn own_path() -> String {
+pub(crate) fn own_path() -> String {
     std::env::current_exe().map(|p| p.to_string_lossy().to_string()).unwrap_or_else(|_| "brash".to_string())
 }
 
@@ -590,6 +596,9 @@ impl App {
             // an unknown name was already reported when the file was read
             Some(None) => crate::fx::Fx::None,
         };
+        crate::external::set_keep_fish(cfg.completion_keep);
+        crate::ready::set(cfg.shell_ready);
+        crate::tmux::use_options(&cfg.tmux, &cfg.tmux_mark);
         let app = Self {
             config: cfg.clone(),
             cwd,
@@ -623,6 +632,9 @@ impl App {
             selecting: false,
             painted: None,
             copyable: Default::default(),
+            window_areas: Default::default(),
+            untold: false,
+            beside_told: Vec::new(),
             last_copied: None,
             top_end: 0,
             drag_at: None,
@@ -806,14 +818,14 @@ impl App {
     /// Rows just above the bar and just below it: left/center/right of each.
     pub fn bar_around(&self) -> [Option<Prompt>; 6] {
         let (c, x) = (&self.config, self.prompt_ctx());
-        [
+        self.with_windows(true, [
             title_prompt(&c.bar_above_left, &x),
             title_prompt(&c.bar_above_center, &x),
             title_prompt(&c.bar_above_right, &x),
             title_prompt(&c.bar_under_left, &x),
             title_prompt(&c.bar_under_center, &x),
             title_prompt(&c.bar_under_right, &x),
-        ]
+        ])
     }
 
     /// How much of the bar is shown now: the configured `mode`, or less if the terminal is narrower than `compact_below`.
@@ -838,13 +850,33 @@ impl App {
     pub fn has_above_row(&self) -> bool {
         let c = &self.config;
         self.mode() != crate::config::Mode::Empty
-            && [&c.bar_above_left, &c.bar_above_center, &c.bar_above_right].iter().any(|p| p.as_deref().is_some_and(|s| !s.trim().is_empty()))
+            && (self.windows_in(true, 0..3) || [&c.bar_above_left, &c.bar_above_center, &c.bar_above_right].iter().any(|p| p.as_deref().is_some_and(|s| !s.trim().is_empty())))
     }
 
     pub fn has_under_row(&self) -> bool {
         let c = &self.config;
         self.mode() == crate::config::Mode::Full
-            && [&c.bar_under_left, &c.bar_under_center, &c.bar_under_right].iter().any(|p| p.as_deref().is_some_and(|s| !s.trim().is_empty()))
+            && (self.windows_in(true, 3..6) || [&c.bar_under_left, &c.bar_under_center, &c.bar_under_right].iter().any(|p| p.as_deref().is_some_and(|s| !s.trim().is_empty())))
+    }
+
+    /// Does `tmux_windows` put them in one of these places?
+    fn windows_in(&self, around: bool, places: std::ops::Range<usize>) -> bool {
+        self.config.tmux.windows.is_some_and(|s| s.around == around && places.contains(&s.at)) && crate::tmux::pane().is_some()
+    }
+
+    /// The prompts of the bar, with the windows of tmux after the one of their place (`tmux_windows`).
+    fn with_windows(&self, around: bool, mut all: [Option<Prompt>; 6]) -> [Option<Prompt>; 6] {
+        let Some(spot) = self.config.tmux.windows.filter(|s| s.around == around) else { return all };
+        let windows = crate::tmux::windows();
+        if !windows.is_empty() {
+            let space = |n| crate::prompt::Seg { text: " ".repeat(n), role: crate::prompt::Role::Plain };
+            let p = all[spot.at].get_or_insert_with(Vec::new);
+            // (on a line of the bar, a space at each side takes it apart from the line)
+            p.push(if around && p.is_empty() { space(1) } else { space(if around { 2 } else { 1 }) });
+            p.extend(windows);
+            p.push(space(1));
+        }
+        all
     }
 
     /// What goes at the right end of the line where you type.
@@ -855,14 +887,14 @@ impl App {
     /// Prompts on the bar's border lines: top left/center/right, bottom left/center/right.
     pub fn bar_titles(&self) -> [Option<Prompt>; 6] {
         let (c, x) = (&self.config, self.prompt_ctx());
-        [
+        self.with_windows(false, [
             title_prompt(&c.bar_top_left, &x),
             title_prompt(&c.bar_top_center, &x),
             title_prompt(&c.bar_top_right, &x),
             title_prompt(&c.bar_bottom_left, &x),
             title_prompt(&c.bar_bottom_center, &x),
             title_prompt(&c.bar_bottom_right, &x),
-        ]
+        ])
     }
 
     pub fn is_running(&self) -> bool {
@@ -1537,7 +1569,7 @@ impl App {
         self.input_cursor = base + len;
     }
 
-    fn push_cmd(&mut self, cmd: &str) {
+    pub(crate) fn push_cmd(&mut self, cmd: &str) {
         self.cmd_history.push(cmd.to_string());
         let store = crate::history::Store::new(self.config.history_file.as_deref(), self.config.history_size);
         store.append(cmd);
@@ -1552,6 +1584,7 @@ impl App {
             return;
         }
         self.history_looked = Instant::now();
+        crate::fish::let_go(false);
         // an alias that another window kept (or took away) is known here, and by the shell that stays
         let stamp = crate::aliases::stamp();
         if stamp != self.aliases_stamp {
@@ -1618,12 +1651,13 @@ impl App {
         // only a line that is written over, or not ended yet, says how far along it is: the `80%`
         // in the output of `df` is not progress
         let (mut said, mut ended) = (None, 0);
+        let zebra = crate::look::get().zebra;
         for out in self.running_line_buffer.process(before) {
             match out {
                 Output::Line(l) => {
                     let mut line = crate::look::syntax(crate::look::color_level(ansi_line(&l)), &mut self.in_diff);
                     // every other line of a command has a faint background (`zebra`)
-                    if let Some(bg) = crate::look::get().zebra.filter(|_| self.stripe) {
+                    if let Some(bg) = zebra.filter(|_| self.stripe) {
                         line.style = line.style.bg(bg);
                     }
                     self.stripe = !self.stripe;
@@ -1732,8 +1766,8 @@ impl App {
         // (not if the history was cut during the run: the count would be wrong)
         if self.config.run_summary && self.running_body >= self.blocks.base {
             let skip = self.running_body.saturating_sub(self.blocks.base);
-            let printed: Vec<String> = self.history.iter().chain(&self.scrollback).skip(skip).map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect()).collect();
-            if let (Some(text), Some(last)) = (crate::summary::of(&printed).text(), line.last_mut()) {
+            let printed = self.history.iter().chain(&self.scrollback).skip(skip).map(crate::look::text_of);
+            if let (Some(text), Some(last)) = (crate::summary::of(printed).text(), line.last_mut()) {
                 last.spans.push(ratatui::text::Span::styled(format!("  · {text}"), ratatui::style::Style::default().add_modifier(ratatui::style::Modifier::DIM)));
             }
         }
@@ -2198,6 +2232,7 @@ impl App {
         // a command typed with a space before it (a secret), or the same as the last, is not kept
         // what the history panel will know of this run (nothing of a command kept secret)
         self.progress = None;
+        self.untold = cmd.starts_with([' ', '\t']);
         self.pending_run = (!cmd.starts_with([' ', '\t'])).then(|| (trimmed.clone(), self.cwd.clone(), self.git_branch.clone()));
 
         if should_record(&cmd, self.cmd_history.last().map(String::as_str)) {
@@ -2451,7 +2486,7 @@ impl App {
 
     // ── the shell that stays (`persistent_shell`) ───────────────────────────
 
-    fn wants_session(&self) -> bool {
+    pub(crate) fn wants_session(&self) -> bool {
         self.config.persistent_shell && !self.session_failed && crate::session::Kind::of(&crate::executor::shell()).is_some()
     }
 

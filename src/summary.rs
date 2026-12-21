@@ -28,11 +28,18 @@ fn patterns() -> &'static (Regex, Regex, Regex) {
     })
 }
 
-pub fn of(lines: &[String]) -> Summary {
+/// Could it be a warning or an error? (Almost no line is, and this is much quicker to see than the patterns.)
+fn may_be(line: &str) -> bool {
+    line.as_bytes().windows(3).any(|w| w[2] | 32 == b'r' && matches!([w[0] | 32, w[1] | 32], [b'e', b'r'] | [b'w', b'a']))
+}
+
+pub fn of<S: AsRef<str>>(lines: impl Iterator<Item = S>) -> Summary {
     let (warning, error, total) = patterns();
-    let mut s = Summary { lines: lines.iter().filter(|l| !l.trim().is_empty()).count(), ..Summary::default() };
+    let mut s = Summary::default();
     for line in lines {
-        if total.is_match(line) {
+        let line = line.as_ref();
+        s.lines += usize::from(!line.trim().is_empty());
+        if !may_be(line) || total.is_match(line) {
             continue;
         }
         if error.is_match(line) {
@@ -73,19 +80,19 @@ mod tests {
     #[test]
     fn it_counts_warnings_and_errors() {
         let out = "   Compiling x v0.1.0\nwarning: unused variable: `a`\n --> src/a.rs:3:5\nsrc/b.c:4:2: warning: implicit declaration\nerror[E0432]: unresolved import\n  --> src/c.rs:1:1\nerror: could not compile `x` due to 1 previous error; 2 warnings emitted\nwarning: `x` generated 2 warnings\nnpm ERR! code 1\n";
-        let s = of(&lines(out));
+        let s = of(lines(out).iter());
         assert_eq!((s.warnings, s.errors), (2, 2), "{s:?}");
         assert_eq!(s.lines, 9);
     }
 
     #[test]
     fn only_what_is_worth_saying() {
-        assert_eq!(of(&lines("hello\nworld")).text(), None);
+        assert_eq!(of(lines("hello\nworld").iter()).text(), None);
         let many: Vec<String> = (0..40).map(|i| format!("line {i}")).collect();
-        assert_eq!(of(&many).text().as_deref(), Some("40 lines"));
-        assert_eq!(of(&lines("error: boom")).text().as_deref(), Some("1 line · 1 error"));
-        assert_eq!(of(&lines("a\nwarning: x\nwarning: y")).text().as_deref(), Some("3 lines · 2 warnings"));
+        assert_eq!(of(many.iter()).text().as_deref(), Some("40 lines"));
+        assert_eq!(of(lines("error: boom").iter()).text().as_deref(), Some("1 line · 1 error"));
+        assert_eq!(of(lines("a\nwarning: x\nwarning: y").iter()).text().as_deref(), Some("3 lines · 2 warnings"));
         // a word is not a warning
-        assert_eq!(of(&lines("this is a warning to you\nno errors found")).text(), None);
+        assert_eq!(of(lines("this is a warning to you\nno errors found").iter()).text(), None);
     }
 }

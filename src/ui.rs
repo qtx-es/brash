@@ -57,6 +57,10 @@ const MAX_ESCAPE: usize = 4096;
 /// anything here: cursor movements, modes (`?25l`, `?2004h`), window titles, hyperlinks and the
 /// like are dropped without leaving a trace in the text.
 pub fn ansi_spans(s: &str, style: &mut Style) -> Vec<Span<'static>> {
+    // (almost every line: text and nothing else. `\u{80}`-`\u{9f}`, the other control characters, begin with C2)
+    if !s.bytes().any(|b| b < b' ' || b == 0x7f || b == 0xc2) {
+        return if s.is_empty() { Vec::new() } else { vec![Span::styled(s.to_string(), *style)] };
+    }
     let mut spans: Vec<Span<'static>> = Vec::new();
     let mut text = String::new();
     let mut chars = s.chars().peekable();
@@ -362,11 +366,13 @@ fn sudo_style(base: Style) -> Style {
     st
 }
 
-fn prompt_spans(p: &[crate::prompt::Seg]) -> Vec<Span<'static>> {
+pub(crate) fn prompt_spans(p: &[crate::prompt::Seg]) -> Vec<Span<'static>> {
     p.iter()
         .map(|s| {
             let style = if s.role == crate::prompt::Role::Command && is_sudo(&s.text) {
                 sudo_style(role_style(s.role))
+            } else if matches!(s.role, crate::prompt::Role::Window(_, crate::tmux::Look::Here)) {
+                role_style(s.role).add_modifier(Modifier::BOLD)
             } else {
                 role_style(s.role)
             };
@@ -689,6 +695,7 @@ fn copy_value(app: &App, seg: &crate::prompt::Seg) -> Option<String> {
 
 pub fn render(frame: &mut Frame, app: &App) {
     app.copyable.borrow_mut().clear();
+    app.window_areas.borrow_mut().clear();
     let area = frame.area();
     // rows, top to bottom: [pinned], output/prompt head, [above], the bar, [under], [margin]
     let (has_above, has_under) = (app.has_above_row(), app.has_under_row());
@@ -820,6 +827,12 @@ fn draw_prompts(frame: &mut Frame, app: &App, area: Rect, items: &[(Option<crate
         let mut at = x;
         for seg in text {
             let sw = Line::from(seg.text.clone()).width() as u16;
+            if let crate::prompt::Role::Window(id, _) = seg.role {
+                let visible = sw.min((x + w).saturating_sub(at));
+                if visible > 0 && app.config.tmux.click {
+                    app.window_areas.borrow_mut().push((Rect::new(at, y, visible, 1), id));
+                }
+            }
             if let Some(value) = copy_value(app, seg) {
                 let visible = sw.min((x + w).saturating_sub(at));
                 if visible > 0 {

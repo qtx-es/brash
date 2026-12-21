@@ -1,5 +1,9 @@
 mod actions;
 mod app;
+mod beside;
+mod fish;
+mod grab;
+mod ready;
 mod timings;
 mod autostart;
 mod banner;
@@ -837,6 +841,7 @@ fn show_settings(terminal: &mut Term, app: &mut App, ask: &str) -> io::Result<()
             Ok(_) => {
                 // what can be seen at once is given to the running brash; the rest is read by the next one
                 settings::apply_to(&mut app.config, &changes);
+                tmux::use_options(&app.config.tmux, &app.config.tmux_mark);
                 app.show_toast(format!("saved {} in brash.conf: in use now", if changes.len() == 1 { "1 setting".to_string() } else { format!("{} settings", changes.len()) }));
             }
             Err(e) => app.show_toast(e),
@@ -1355,6 +1360,12 @@ fn handle_mouse(terminal: &mut Term, app: &mut App, m: crossterm::event::MouseEv
                 }
             }
         }
+        // a window of tmux on the bar
+        MouseEventKind::Down(MouseButton::Left) if m.row >= avail && app.window_at(m.column, m.row).is_some() => {
+            if let Some(id) = app.window_at(m.column, m.row) {
+                tmux::go(&format!("@{id}"));
+            }
+        }
         MouseEventKind::Down(MouseButton::Left) if m.row >= avail && app.own_selection => {
             let hit = app.copyable.borrow().iter().find(|(r, _)| m.column >= r.x && m.column < r.x + r.width && m.row == r.y).map(|(_, t)| t.clone());
             if let Some(text) = hit {
@@ -1658,6 +1669,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         cli::Invocation::Ui { login } => login,
         cli::Invocation::Own => false,
     };
+    if os_args.get(1).is_some_and(|a| a == "--beside") {
+        std::process::exit(beside::main(&os_args.get(2).map(|f| f.to_string_lossy().into_owned()).unwrap_or_default()));
+    }
     if std::env::args().any(|a| a == "--help" || a == "-h") {
         print!("{}", HELP);
         return Ok(());
@@ -1806,7 +1820,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     app.start_session();
     let result = run_loop(&mut terminal, &mut app, &pty_rx);
+    fish::let_go(true);
+    ready::let_go();
     app.end_session();
+    session::forget_private_dir();
 
     // Cleanup
     mouse_reporting(false);
@@ -1928,7 +1945,7 @@ fn run_loop(
     let mut pending_resize: Option<std::time::Instant> = None;
     let mut relay_top: u16 = 0; // where the bar was when a full-screen program took over
     let mut relay_resized = false;
-    let mut title = tmux::Title::new(app.config.tmux_title, &app.config.tmux_mark);
+    let mut title = tmux::Title::new(app.config.tmux_title, app.config.tmux.state, &app.config.tmux_mark);
     let shows_progress = progress::terminal_shows_it(&|k| std::env::var(k).ok());
     let mut sent_progress: Option<u8> = None;
     // (debug builds only) lets the tests see what happens when brash fails
@@ -1963,6 +1980,7 @@ fn run_loop(
         // Handle pending passthrough before drawing
         if let Some(p) = app.pending_passthrough.take() {
             title.show(Some(&p.exec));
+            title.state(Some(&app.told_command(&p.command)), None, &app.cwd);
             let start = std::time::Instant::now();
             let exit_code = in_the_terminal(terminal, app, &mut fill_row, &p.exec, &p.run_cwd)?;
             let duration_ms = start.elapsed().as_millis();
@@ -1971,6 +1989,8 @@ fn run_loop(
         }
 
         title.show(app.is_running().then_some(app.running_command.as_str()));
+        app.tell_state(&mut title);
+        app.tick_tmux();
         if let Some((ok, command)) = app.ended_mark.take() {
             title.ended(ok, &command);
         }

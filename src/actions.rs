@@ -21,7 +21,8 @@ pub struct Pin {
 }
 
 fn own(command: &str) -> bool {
-    command.starts_with("brash-") || command.starts_with("recipe")
+    // (what `brash-grab` brings is output like any other)
+    (command.starts_with("brash-") && !command.starts_with("brash-grab ")) || command.starts_with("recipe")
 }
 
 /// What to add after sharing, if something was hidden.
@@ -212,16 +213,167 @@ impl App {
             let n = if text.is_empty() { 1 } else { text.parse::<usize>().ok().filter(|n| *n > 0).ok_or(USAGE)? };
             let i = (0..self.blocks.len()).rev().filter(|&i| self.blocks.get(i).is_some_and(|b| !own(&b.command))).nth(n - 1).ok_or("there is no such command")?;
             let out = self.blocks.output(i, &self.history).ok_or("that command left no output")?;
-            crate::tmux::tmux(&["set-buffer", "-b", "brash-send", "--", &out]).ok_or_else(failed)?;
+            crate::tmux::tmux(&["set-buffer", "-b", "brash-send", "--", &crate::tmux::argument(&out)]).ok_or_else(failed)?;
             crate::tmux::tmux(&["paste-buffer", "-b", "brash-send", "-d", "-t", target]).ok_or_else(failed)?;
         } else {
-            crate::tmux::tmux(&["send-keys", "-t", target, "-l", "--", text]).ok_or_else(failed)?;
+            crate::tmux::tmux(&["send-keys", "-t", target, "-l", "--", &crate::tmux::argument(text)]).ok_or_else(failed)?;
             if enter {
                 crate::tmux::tmux(&["send-keys", "-t", target, "Enter"]).ok_or_else(failed)?;
             }
         }
         self.show_toast(format!("sent to {target}"));
         Ok(())
+    }
+
+    /// `Alt+3`: to the window 3 of tmux (`tmux_windows_keys`). False: the key is not that.
+    pub(crate) fn window_key(&mut self, key: &KeyEvent) -> bool {
+        let KeyCode::Char(c @ '0'..='9') = key.code else { return false };
+        if self.config.tmux.keys != Some(key.modifiers) || self.relay.active || crate::tmux::pane().is_none() {
+            return false;
+        }
+        if !crate::tmux::go(&format!(":{c}")) {
+            self.show_toast(format!("there is no window {c}"));
+        }
+        true
+    }
+
+    /// The window of tmux at that place of the bar.
+    pub(crate) fn window_at(&self, x: u16, y: u16) -> Option<u32> {
+        self.window_areas.borrow().iter().find(|(r, _)| x >= r.x && x < r.x + r.width && y == r.y).map(|w| w.1)
+    }
+
+    /// A command as the other panes are told of it: without what looks like a password, and only its program if it was typed to be kept out of the history.
+    pub(crate) fn told_command(&self, command: &str) -> String {
+        self.told(command, self.untold)
+    }
+
+    fn told(&self, command: &str, secret: bool) -> String {
+        if secret {
+            return crate::executor::program_name(command).unwrap_or("command").to_string();
+        }
+        crate::secrets::Hider::new(self.config.hide_secrets).text(&crate::multiline::one_line(command))
+    }
+
+    /// What this brash does, for the other panes (`tmux_state`).
+    pub(crate) fn tell_state(&self, title: &mut crate::tmux::Title) {
+        if self.config.tmux.state {
+            let running = self.is_running().then(|| self.told_command(&self.running_command));
+            title.state(running.as_deref(), self.last.map(|l| (l.code, l.ms as u64)), &self.cwd);
+        }
+    }
+
+    /// `brash-panes`: the panes of tmux with brash, what each runs and how it went.
+    fn open_panes(&mut self) -> Result<(), String> {
+        let rows = crate::tmux::panes(&self.config.tmux)?;
+        if rows.is_empty() {
+            return Err("no pane says what it does (tmux_state = 1 in [style], and brash in them)".into());
+        }
+        self.chooser_saved = Some((self.input_chars.clone(), self.input_cursor));
+        self.palette = Some(crate::palette::Palette::panes(&rows));
+        Ok(())
+    }
+
+    /// `brash-beside COMMAND`: in a pane of tmux beside this one, and its result comes back here.
+    fn run_beside(&mut self, line: &str) -> Result<(), String> {
+        if crate::tmux::pane().is_none() {
+            return Err("brash-beside works inside tmux".into());
+        }
+        if line.trim().is_empty() {
+            return Err("brash-beside COMMAND: run it in a tmux pane beside, and tell here how it went".into());
+        }
+        let shown = self.told(line.trim(), line.starts_with([' ', '\t']));
+        crate::beside::run(line, &shown, &self.cwd, &self.config.tmux, &crate::app::own_path())?;
+        self.show_toast(format!("beside: {}", shown.chars().take(60).collect::<String>()));
+        Ok(())
+    }
+
+    /// `brash-grab TARGET [N]`: what the last command of another pane printed.
+    fn grab(&mut self, args: &str) -> Result<Vec<String>, String> {
+        const USAGE: &str = "brash-grab TARGET [N]: the output of the last command of another tmux pane (N: the one N-1 before)";
+        let own_pane = crate::tmux::pane().ok_or("brash-grab works inside tmux")?;
+        let mut words = args.split_whitespace();
+        let target = words.next().filter(|t| !t.starts_with('-')).ok_or(USAGE)?;
+        let n = words.next().map_or(Ok(1), |w| w.parse::<usize>().ok().filter(|n| *n > 0).ok_or(USAGE))?;
+        if words.next().is_some() {
+            return Err(USAGE.into());
+        }
+        let (pane, state) = crate::tmux::pane_of(target).ok_or_else(|| format!("there is no pane {target} (like %3, 1.2 or work:2.1)"))?;
+        if pane == own_pane {
+            return Err("that is this pane: its output is here already".into());
+        }
+        let lines = |text: &str| text.lines().map(str::to_string).collect::<Vec<_>>();
+        if let Some(said) = state.filter(|s| !s.socket.is_empty()).and_then(|s| crate::grab::ask(&s.socket, n)) {
+            let (command, output) = said?;
+            self.show_toast(format!("from {target}: {}", command.chars().take(60).collect::<String>()));
+            return Ok(lines(&output));
+        }
+        if n > 1 {
+            return Err(format!("{target} has no brash that answers: only what is on its screen can be brought"));
+        }
+        let from = format!("-{}", self.config.tmux.grab_lines);
+        let text = crate::tmux::tmux(&["-u", "capture-pane", "-p", "-J", "-S", &from, "-t", &pane]).ok_or("tmux does not say what is there")?;
+        let text = text.lines().map(str::trim_end).collect::<Vec<_>>().join("\n");
+        if text.trim().is_empty() {
+            return Err(format!("there is nothing on {target}"));
+        }
+        self.show_toast(format!("from the screen of {target}"));
+        Ok(lines(text.trim_matches('\n')))
+    }
+
+    /// The output another pane asks for: of the last command (also of the one that runs, as far as it goes) or of one before.
+    fn output_to_give(&self, n: usize) -> Result<(String, String), String> {
+        let mut n = n;
+        let runs = self.is_running() && !self.relay.active;
+        if runs {
+            if n == 1 {
+                let skip = self.running_body.saturating_sub(self.blocks.base);
+                let text: Vec<String> = self.history.iter().chain(&self.scrollback).skip(skip).map(|l| crate::look::text_of(l).trim_end().to_string()).collect();
+                return Ok((self.told_command(&self.running_command), text.join("\n")));
+            }
+            n -= 1;
+        }
+        let last = self.blocks.len().saturating_sub(usize::from(self.is_running()));
+        let i = (0..last).rev().filter(|&i| self.blocks.get(i).is_some_and(|b| !own(&b.command))).nth(n - 1).ok_or("there is no such command there")?;
+        let command = self.blocks.get(i).map(|b| b.command.clone()).unwrap_or_default();
+        let output = self.blocks.output(i, &self.history).ok_or_else(|| format!("{command} left no output"))?;
+        Ok((command, output))
+    }
+
+    /// What the other panes ask, and how what ran beside went.
+    pub(crate) fn tick_tmux(&mut self) {
+        // (what was just printed is not in the history yet: in the next turn)
+        if self.scrollback.is_empty() || self.is_running() {
+            for q in crate::grab::questions() {
+                let said = self.output_to_give(q.n);
+                q.answer(said);
+            }
+        }
+        for e in crate::beside::ended() {
+            let short: String = e.shown.chars().take(60).collect();
+            let (ok, text) = match e.result {
+                Some((0, ms)) => (true, format!("✓ {short} · {}", crate::progress::time(ms))),
+                Some((code, ms)) => (false, format!("✗ {short} · exit {code} · {}", crate::progress::time(ms))),
+                None => (false, format!("✗ {short} · its pane was closed")),
+            };
+            if let (Some((code, ms)), Some(command)) = (e.result, e.command) {
+                let run = crate::recall::Run { at: crate::recall::now(), code, ms, branch: String::new(), cwd: e.cwd, command };
+                if let Some(line) = run.line() {
+                    self.history_store().meta().append(&line);
+                }
+            }
+            let tell = self.config.tmux.tell;
+            if tell != crate::tmux::Tell::Output {
+                self.show_toast(format!("beside: {text}"));
+            }
+            if tell != crate::tmux::Tell::Bar {
+                let th = crate::theme::colors();
+                let style = ratatui::style::Style::default().fg(if ok { th.success } else { th.error });
+                self.beside_told.push(ratatui::text::Line::from(ratatui::text::Span::styled(format!("beside: {text}"), style)));
+            }
+        }
+        if !self.is_running() && !self.beside_told.is_empty() {
+            self.scrollback.append(&mut self.beside_told);
+        }
     }
 
     /// `brash-copy [-c] [N]`: the output (or with `-c` the command) of the last command, or of the one N-1 before it, to the clipboard.
@@ -608,6 +760,28 @@ impl App {
                 self.dismiss_completions();
                 self.open_jobs();
             }
+            // (outside tmux the key does what it always did)
+            A::Panes | A::Beside if crate::tmux::pane().is_none() => return false,
+            A::Panes => {
+                self.dismiss_completions();
+                if let Err(e) = self.open_panes() {
+                    self.show_toast(e);
+                }
+            }
+            A::Beside => {
+                self.dismiss_completions();
+                let line: String = self.input_chars.iter().collect();
+                match self.run_beside(&line) {
+                    Ok(()) => {
+                        let line = line.trim();
+                        if crate::history::should_record(line, self.cmd_history.last().map(String::as_str)) {
+                            self.push_cmd(line);
+                        }
+                        self.take_command("");
+                    }
+                    Err(e) => self.show_toast(e),
+                }
+            }
             A::Recipes => {
                 self.dismiss_completions();
                 let all = crate::recipes::path().map(|p| crate::recipes::load(&p)).unwrap_or_default();
@@ -940,6 +1114,15 @@ impl App {
                 Ok(()) => return true,
                 Err(e) => Err(e),
             },
+            "brash-panes" if rest.is_empty() => match self.open_panes() {
+                Ok(()) => return true,
+                Err(e) => Err(e),
+            },
+            "brash-beside" => match self.run_beside(rest) {
+                Ok(()) => return true,
+                Err(e) => Err(e),
+            },
+            "brash-grab" => self.grab(rest),
             "brash-copy" => match self.copy_block(rest) {
                 Ok(()) => return true,
                 Err(e) => Err(e),
@@ -1179,6 +1362,11 @@ impl App {
                         }
                     }
                     Action::Run(command) => self.run_command(command),
+                    Action::Pane(pane) => {
+                        if !crate::tmux::go(&pane) {
+                            self.show_toast("that pane is gone");
+                        }
+                    }
                     Action::Copy(text) => self.clipboard = Some(("it", text)),
                     Action::Insert(thing) => self.insert_thing(&thing),
                     Action::Edit => self.edit = Some(crate::editor::Edit::Line),

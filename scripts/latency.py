@@ -36,7 +36,7 @@ class Brash:
         self.home = tempfile.mkdtemp(prefix="brash-latency-")
         os.makedirs(f"{self.home}/cfg/brash")
         with open(f"{self.home}/cfg/brash/brash.conf", "w") as f:
-            f.write(f"[style]\nshow_banner = 0\nanimations = 0\ncompletion_from = fish\n[system]\npersistent_shell = {persistent}\n")
+            f.write(f"[style]\nshow_banner = 0\nanimations = 0\ncompletion_from = fish\ncompletion_keep = 0\n[system]\npersistent_shell = {persistent}\n")
         with open(f"{self.home}/full.py", "w") as f:
             f.write(FULL_SCREEN)
         # (a program to complete, and a fish that answers at once)

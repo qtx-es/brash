@@ -271,6 +271,8 @@ pub struct Config {
     pub history_local: bool,
     /// `[style] completion_from`: who `Tab` asks for the arguments of programs.
     pub completion_from: crate::external::Source,
+    /// `[style] completion_keep` (default 1): the fish that `Tab` asks stays, ready for the next time.
+    pub completion_keep: bool,
     /// `[style] tmux_title` (default 1): inside tmux, name the window after the running program.
     pub tmux_title: bool,
     /// `[style] tmux_mark` (default `◆`): what goes before that name.
@@ -278,6 +280,8 @@ pub struct Config {
     /// `[style] tmux_done` (default 1): inside tmux, a long command that ends while its window is not the one in front marks the name of the window (`◆ ✓ make`)
     /// until you come back to it.
     pub tmux_done: bool,
+    /// The rest of what `[style] tmux_...` says (see `tmux::Options`).
+    pub tmux: crate::tmux::Options,
     /// `[style] compact_below` (default 0: never): the bar takes the `compact_mode` when the terminal is narrower than this many columns.
     pub compact_below: u16,
     /// `[style] compact_mode` (default `simple`): what the bar shows when it is that narrow (it never shows more than `mode`).
@@ -297,6 +301,8 @@ pub struct Config {
     /// `[system] persistent_shell` (default 1): one bash or zsh runs every command (see `session`); 0 runs
     /// each one apart.
     pub persistent_shell: bool,
+    /// `[system] shell_ready` (default 1): with a shell for each command, the next one is opened while you type (see `ready`).
+    pub shell_ready: bool,
     /// `[system] hide_secrets` (default 1): what looks like a password or a token is hidden in
     /// what is made to share.
     pub hide_secrets: bool,
@@ -405,6 +411,8 @@ impl Default for Config {
             history_expand: true,
             history_local: true,
             completion_from: Default::default(),
+            completion_keep: true,
+            tmux: Default::default(),
             tmux_title: true,
             tmux_done: true,
             compact_below: 0,
@@ -418,6 +426,7 @@ impl Default for Config {
             startup_cmd: None,
             fixed_bar: true,
             persistent_shell: true,
+            shell_ready: true,
             hide_secrets: true,
             choosers: true,
             choosers_skip: Vec::new(),
@@ -548,7 +557,7 @@ impl Config {
     }
 }
 
-fn parse_bool_opt(v: &str) -> Option<bool> {
+pub(crate) fn parse_bool_opt(v: &str) -> Option<bool> {
     match v.to_lowercase().as_str() {
         "0" | "false" | "no" | "off" => Some(false),
         "1" | "true" | "yes" | "on" => Some(true),
@@ -807,6 +816,10 @@ pub fn parse_full(text: &str) -> (Config, Vec<String>) {
                     Some(b) => cfg.hide_secrets = b,
                     None => warn(format!("hide_secrets must be 0 or 1, not \"{}\"", value)),
                 },
+                "shell_ready" => match parse_bool_opt(&value) {
+                    Some(b) => cfg.shell_ready = b,
+                    None => warn(format!("shell_ready must be 0 or 1, not \"{}\"", value)),
+                },
                 "persistent_shell" => match parse_bool_opt(&value) {
                     Some(b) => cfg.persistent_shell = b,
                     None => warn(format!("persistent_shell must be 0 or 1, not \"{}\"", value)),
@@ -863,10 +876,10 @@ pub fn parse_full(text: &str) -> (Config, Vec<String>) {
                         cfg.startup_cmd = Some(value.trim().to_string());
                     }
                 }
-                "banner" | "show_banner" | "mode" | "cycle" | "shift_tab_mode" | "command_preview" | "history_panel" | "highlight" | "suggest" | "progress" | "choosers" | "choosers_skip" | "paste_check" | "minimap" | "border" | "gradient" | "icons" | "zebra" | "log_colors" | "block_bar" | "block_time" | "result_right" | "fade" | "breathe" | "run_timer" | "indent_guides" | "syntax_colors" | "block_gap" | "cursor_style" | "cursor_blink" | "long_run_mark" | "idle_fx" | "idle_after" | "idle_color" | "idle_density" | "idle_lock" | "error_glitch" | "cd_sweep" | "audit_log" | "fast_output" | "link_menu" | "chooser_preview" | "history_live" | "project_file" | "danger_confirm" | "mark_copyable" | "run_summary" | "animations" | "ask_bar" | "completion_accept" | "completion_anywhere" | "history_expand" | "history_scope" | "completion_from" | "tmux_title" | "tmux_mark" | "tmux_done" | "compact_below" | "compact_mode" | "ssh_border" | "theme" | "logo_fx" | "logo_fx_ms" | "bottom_margin" | "command_history" => {
+                "banner" | "show_banner" | "mode" | "cycle" | "shift_tab_mode" | "command_preview" | "history_panel" | "highlight" | "suggest" | "progress" | "choosers" | "choosers_skip" | "paste_check" | "minimap" | "border" | "gradient" | "icons" | "zebra" | "log_colors" | "block_bar" | "block_time" | "result_right" | "fade" | "breathe" | "run_timer" | "indent_guides" | "syntax_colors" | "block_gap" | "cursor_style" | "cursor_blink" | "long_run_mark" | "idle_fx" | "idle_after" | "idle_color" | "idle_density" | "idle_lock" | "error_glitch" | "cd_sweep" | "audit_log" | "fast_output" | "link_menu" | "chooser_preview" | "history_live" | "project_file" | "danger_confirm" | "mark_copyable" | "run_summary" | "animations" | "ask_bar" | "completion_accept" | "completion_anywhere" | "history_expand" | "history_scope" | "completion_from" | "completion_keep" | "tmux_title" | "tmux_mark" | "tmux_done" | "compact_below" | "compact_mode" | "ssh_border" | "theme" | "logo_fx" | "logo_fx_ms" | "bottom_margin" | "command_history" | "tmux_state" | "tmux_windows" | "tmux_windows_format" | "tmux_windows_separator" | "tmux_windows_states" | "tmux_windows_max" | "tmux_windows_every" | "tmux_windows_click" | "tmux_windows_keys" | "tmux_panes_all" | "tmux_beside" | "tmux_beside_size" | "tmux_beside_keep" | "tmux_beside_tell" | "tmux_grab_lines" => {
                     warn(format!("\"{}\" belongs in [style], not in [system]", key))
                 }
-                _ => warn(format!("unknown key \"{}\" in [system] (the keys are shell, fixed_bar, select_hint, auto_upgrade, update_notice, selection, scrollback_lines, history_file, history_size, persistent_shell, hide_secrets, notify, notify_after, notify_when, notify_command, editor and cmd)", key)),
+                _ => warn(format!("unknown key \"{}\" in [system] (the keys are shell, fixed_bar, select_hint, auto_upgrade, update_notice, selection, scrollback_lines, history_file, history_size, persistent_shell, shell_ready, hide_secrets, notify, notify_after, notify_when, notify_command, editor and cmd)", key)),
             }
             continue;
         }
@@ -1058,6 +1071,10 @@ pub fn parse_full(text: &str) -> (Config, Vec<String>) {
                 Some(b) => cfg.history_panel = b,
                 None => warn(format!("history_panel must be 0 or 1, not \"{}\"", value)),
             },
+            "completion_keep" => match parse_bool_opt(&value) {
+                Some(b) => cfg.completion_keep = b,
+                None => warn(format!("completion_keep must be 0 or 1, not \"{}\"", value)),
+            },
             "tmux_title" => match parse_bool_opt(&value) {
                 Some(b) => cfg.tmux_title = b,
                 None => warn(format!("tmux_title must be 0 or 1, not \"{}\"", value)),
@@ -1067,6 +1084,11 @@ pub fn parse_full(text: &str) -> (Config, Vec<String>) {
                 Some(b) => cfg.tmux_done = b,
                 None => warn(format!("tmux_done must be 0 or 1, not \"{}\"", value)),
             },
+            k if crate::tmux::Options::KEYS.contains(&k) => {
+                if let Err(e) = cfg.tmux.set(k, &value) {
+                    warn(e);
+                }
+            }
             "ssh_border" => match parse_bool_opt(&value) {
                 Some(b) => cfg.ssh_border = b,
                 None => warn(format!("ssh_border must be 0 or 1, not \"{}\"", value)),

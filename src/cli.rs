@@ -37,6 +37,8 @@ pub const OWN_OPTIONS: &[&str] = &[
     "--list-result-tokens",
     "--list-logo-fx",
     "--update",
+    // (what `brash-beside` runs in the other pane)
+    "--beside",
     "--autostart",
     "--no-autostart",
 ];

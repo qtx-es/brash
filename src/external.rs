@@ -74,6 +74,37 @@ cur=${COMP_WORDS[COMP_CWORD]}
 ((${#COMPREPLY[@]})) && printf '%s\n' "${COMPREPLY[@]}"
 "#;
 
+/// `[style] completion_keep` (default 1): the fish that `Tab` asks stays for the next time.
+static KEEP_FISH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_keep_fish(on: bool) {
+    KEEP_FISH.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn keep_fish() -> bool {
+    KEEP_FISH.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// What the fish that stays says, if there is one to ask.
+pub(crate) fn kept_fish(program: &str, line: &str, cwd: &str) -> Option<String> {
+    keep_fish().then(|| crate::fish::complete(program, line, cwd, TIMEOUT)).flatten()
+}
+
+/// Something is being written: the fish that will be asked gets ready, if there is one to ask.
+pub fn get_ready(source: Source) {
+    static DONE: std::sync::Once = std::sync::Once::new();
+    if keep_fish() {
+        DONE.call_once(|| {
+            let shell = crate::executor::shell();
+            if shell.ends_with("/fish") {
+                crate::fish::warm(shell);
+            } else if matches!(source, Source::Auto | Source::Fish) && on_path("fish") {
+                crate::fish::warm("fish".to_string());
+            }
+        });
+    }
+}
+
 fn on_path(program: &str) -> bool {
     std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(program).is_file()))
 }
@@ -156,6 +187,9 @@ fn read(output: &str, word: &str, cwd: &str) -> Vec<Candidate> {
 pub fn ask(source: Source, line: &str, word: &str, cwd: &str) -> Vec<Candidate> {
     let start = std::time::Instant::now();
     let fish = || {
+        if let Some(said) = kept_fish("fish", line, cwd) {
+            return Some(said);
+        }
         let mut c = Command::new("fish");
         c.args(["-c", "complete -C $argv[1]", line]);
         output_of(c, cwd)

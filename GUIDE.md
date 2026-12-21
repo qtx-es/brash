@@ -384,6 +384,7 @@ commands: each command is a fresh `shell -c`, unless you turn on the
 | `brash-diff`, `brash-share`, `brash-watch` | [compare, share or watch](#compare-share-and-watch) what ran |
 | `brash-every [TIME] COMMAND` | [run it again and again](#running-a-command-again-and-again), saying what changed |
 | `brash-stats`, `brash-grep`, `brash-trust`, `brash-doctor` | what the history says of you; lines of the output that match; a project's `.brash`; what the terminal does |
+| `brash-win`, `brash-send`, `brash-panes`, `brash-beside`, `brash-grab` | [windows and panes of tmux](#tmux) |
 | `brash-alias`, `brash-notify` | [short names](#short-names-for-long-commands) and [being told](#telling-you-when-a-command-ends) |
 | `recipe` | your [commands with holes](#recipes) |
 | `brash-themes` | the [gallery of themes](#choosing-one-and-base16-schemes) |
@@ -940,8 +941,46 @@ Where brash runs in tmux it works with it:
   pastes the output of the last command (or of the Nth). `Tab` lists the panes, with what runs in each.
 - `Tab` after `tmux ... -t` (or `-s`) lists the sessions, windows or panes that the command takes: `select-window`, `kill-window`,
   `move-window`, `select-pane`, `kill-pane`, `send-keys`, `capture-pane`, `swap-pane`...
-- `\F{tmux}` in a prompt writes `session:window`.
+- **The windows on the bar.** `tmux_windows = under_center` (or another place: see below) writes the windows of the session on the bar, the
+  current one highlighted: `1 brash · 2 make ⏳ · 3 test ✗`. `⏳` says that something is running there, `✗` that its last command failed, and `✓` that a
+  long one ended well while you were in another window. A click goes to a window, and `Alt+3` goes to the window 3. Off by default, because
+  tmux has a line of its own (`set -g status off` in `tmux.conf` hides it).
+- **`brash-panes`** (`Alt+W`) lists the panes of all the sessions that have brash: what each runs and for how long, or how its last command went and
+  when. The last lines of the one chosen are shown below; `Enter` goes to it, and typing filters.
+- **`brash-beside COMMAND`** (`Alt+X`, with the line you have written) runs it in a pane beside, with your aliases, your exported variables and this
+  directory, and brash goes on with other things. How it went comes back to your bar (`beside: ✓ make test · 12s`). The pane closes if it went well
+  and stays if it failed, until `Enter`.
+- **`brash-grab TARGET [N]`** brings the output of the last command (or of the Nth) of another pane, as if it had been printed here: to
+  search it, compare it (`brash-side`) or filter it (`| grep x`). All of it comes, also what is off its screen. Of a pane without brash, what is on its
+  screen and some lines above it.
+- `\F{tmux}` in a prompt writes `session:window`, and `\F{windows}` the windows, wherever you want them.
 - In narrow panes, `compact_below = 80` makes the bar smaller by itself.
+
+For the other panes to know, each brash leaves in its own pane (the option `@brash_state`) the command that runs, its directory and how it went. What
+looks like a password is hidden in it, and of a command typed with a space before it only the program is told. `tmux_state = 0` tells nothing.
+
+All of it is set in `[style]` (or with `brash-config tmux`):
+
+| key | default | what it does |
+|-----|---------|--------------|
+| `tmux_title`, `tmux_mark`, `tmux_done` | `1`, `◆`, `1` | the name of the window, what goes before it, and `✓` or `✗` in it when a long command ends out of sight |
+| `tmux_state` | `1` | tell the other panes what this one does |
+| `tmux_windows` | `0` | where the windows go on the bar: `above_`, `under_`, `top_` or `bottom_` with `left`, `center` or `right` (after what is there already); `0`: nowhere |
+| `tmux_windows_format` | `{index} {name} {state}` | how each is written |
+| `tmux_windows_separator` | `" · "` | what goes between two |
+| `tmux_windows_states` | `⏳ ✓ ✗` | running, ended well, failed (`-`: nothing) |
+| `tmux_windows_max` | `9` | how many at most, around the current one (`0`: all) |
+| `tmux_windows_every` | `2` | seconds between two looks at them |
+| `tmux_windows_click` | `1` | a click goes to a window |
+| `tmux_windows_keys` | `alt` | what is held with a number to go to that window: `alt`, `ctrl+alt` or `none` |
+| `tmux_panes_all` | `0` | `1`: `brash-panes` has the panes without brash too |
+| `tmux_beside` | `right` | where a line runs beside: `right`, `left`, `below`, `above` or `window` |
+| `tmux_beside_size` | `40%` | how big its pane is (or a number of columns or rows) |
+| `tmux_beside_keep` | `failed` | its pane stays if it `failed`, `always` or `never` |
+| `tmux_beside_tell` | `bar` | where you are told how it went: `bar`, `output` or `both` |
+| `tmux_grab_lines` | `200` | lines above the screen that `brash-grab` takes of a pane without brash |
+
+The keys are `panes` and `beside` in [`[keys]`](#keys-of-brash).
 
 ### Running a command again and again
 
@@ -994,6 +1033,8 @@ variables = "alt+v"
 jobs = "alt+j"
 history_up = "alt+up"                             # ↑ through the commands that begin like the line ("up": the arrow alone)
 history_down = "alt+down"
+panes = "alt+w"                                   # the panes of tmux with brash (only inside tmux)
+beside = "alt+x"                                  # run the line in a pane beside (only inside tmux)
 ```
 
 A key is its modifiers (`ctrl`, `alt`, `shift`) and a name, joined with `+`: `alt+left`, `ctrl+shift+k`,
@@ -1179,6 +1220,7 @@ Rules:
 |---|---|---|
 | `shell` | `$SHELL` | The shell commands run with: a path (`/bin/zsh`) or a name found in the `PATH` (`fish`). `~` is expanded. |
 | `persistent_shell` | `1` | `1` or `0`: with bash or zsh (other shells run each command apart), [one shell runs every command](#the-persistent-shell-and-its-jobs): variables, functions and jobs stay. |
+| `shell_ready` | `1` | `0` or `1`: when each command runs in a shell of its own (`persistent_shell = 0`, or fish), the next one is opened while you type, so the command starts in about half the time. |
 | `hide_secrets` | `1` | `0` or `1`: [hide what looks like a password or a token](#hidden-secrets) in what is made to share. |
 | `notify` | `bell` | How a [long command that ends](#telling-you-when-a-command-ends) elsewhere is told: `bell`, `osc`, `command` or `0`. |
 | `notify_after` | `30` | Seconds that make a command long; `0` never. |
@@ -1214,11 +1256,13 @@ is `\x{kube}`), `ttl` (seconds a result is reused) and `copy` (the segments a cl
 | `tmux_title` | `1` | `0` or `1`: inside tmux, name the window after the program brash is running (`◆ emacs`, and `◆ brash` while it waits). tmux must have `automatic-rename` on, as it has by default, so a window you named keeps its name. |
 | `tmux_mark` | `◆` | What goes before that name, to tell that the window is in brash. `""` for nothing. |
 | `tmux_done` | `1` | `0` or `1`: inside tmux, a command that takes longer than `notify_after` and ends while its window is not the one in front puts how it went in the name of the window (`◆ ✓ make`, `◆ ✗ make`) until you are back in it (any key, or the window in front again). |
+| `tmux_state`, `tmux_windows...`, `tmux_panes_all`, `tmux_beside...`, `tmux_grab_lines` | | The rest of what brash does with tmux: they are in [their own table](#tmux). |
 | `compact_below` | `0` | Columns. In a terminal or tmux pane narrower than this the bar takes `compact_mode` (it is the whole again when it grows). `0`: never. |
 | `compact_mode` | `simple` | What the bar shows when it is that narrow: `simple`, `minimal` or `empty` (never more than `mode` says). |
 | `ssh_border` | `0` | `0` or `1`: the lines of the bar are in the warning color while brash runs in an SSH session (`$SSH_CONNECTION` or `$SSH_TTY`), so that you can tell the machine at a glance. |
 | `history_panel` | `1` | `0` or `1`: `Ctrl+R` opens the [history panel](#the-history-panel); `0` keeps the incremental search of readline. |
 | `completion_from` | `auto` | Who [`Tab`](#completing-with-tab) asks for options and subcommands: `auto` (fish if installed, else bash-completion), `fish`, `bash` or `none`. |
+| `completion_keep` | `1` | `0` or `1`: the fish that `Tab` asks stays open for the next time (about 15 MB of memory), so it answers sooner. |
 | `completion_anywhere` | `0` | `0` or `1`: if no name begins with the word, [`Tab`](#completing-with-tab) offers those that have it inside. |
 | `completion_accept` | all but letters and numbers | The characters that [take a proposed completion](#completing-with-tab); `none` for none. |
 | `highlight` | `1` | `0` or `1`: [colors as you type](#colors-as-you-type). |
@@ -1628,6 +1672,7 @@ bar_command = "\W (\g) \$ "     # → project (main) $
 | `\F{swap}` | the swap in use out of the total: 0.5G/4.0G (empty without swap) | `memory` |
 | `\F{disk}` | the space in use out of the total in the filesystem of the current directory: 120G/500G | `memory` |
 | `\F{tmux}` | the session and the window of tmux: `work:2` (empty outside tmux) | `shell` |
+| `\F{windows}` | the [windows of tmux](#tmux), each with how it is: `1 brash · 2 make ⏳` (a click goes to one) | `shell` the current one, `jobs`, `exit_ok`, `exit_fail` by how it is, `path_short` the rest |
 | `\F{vram}` | the same for the video card: 1.2G/8.0G (AMD, from sysfs; NVIDIA, asking `nvidia-smi` in the background every 5 s; empty without a card that tells it) | `memory` |
 | `\Q` | how many processors the machine has: 8 | `cpus` |
 | `\P` | how busy the processors are right now: 12% (empty for the first second, while it measures) | `cpu` |
@@ -2257,7 +2302,10 @@ python3 scripts/demo.py target/release/brash blocks output   # some of them
 | `src/config.rs` | `brash.conf` |
 | `src/executor.rs`, `src/builtins.rs` | running commands, interactive programs, built-ins |
 | `src/banner.rs`, `src/fx.rs` | the logo and its animations |
-| `src/tmux.rs` | the name of the tmux window |
+| `src/tmux.rs` | tmux: the name of the window, what each pane says of itself, the windows on the bar, the list of panes |
+| `src/beside.rs`, `src/grab.rs` | a line run in another pane; the output of another pane |
+| `src/fish.rs` | the fish that stays to be asked by `Tab` |
+| `src/ready.rs` | the shell that waits for the next command, without the persistent shell |
 | `src/session.rs` | the persistent shell |
 | `src/highlight.rs`, `src/suggest.rs`, `src/jump.rs` | colors as you type, what you meant, `z` |
 | `src/actions.rs`, `src/palette.rs`, `src/recipes.rs` | brash's commands on what ran, the palette, recipes |

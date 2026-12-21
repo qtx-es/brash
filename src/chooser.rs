@@ -7,6 +7,8 @@ use std::time::{Duration, Instant};
 
 #[derive(Debug, PartialEq, Clone)]
 pub enum Kind {
+    /// a pane of tmux (only its preview: what is on its screen)
+    Pane,
     Branch(Scope),
     Process,
     /// `all`: also those that are not running
@@ -399,7 +401,7 @@ pub fn kind(before: &str) -> Option<Kind> {
         "python" | "python3" | "py" if last == Some("-m") => Some(Kind::Local(Local::Modules)),
         "source" | "." if !given(rest) => Some(Kind::Local(Local::Venvs)),
         "tmux" if matches!(last, Some("-t" | "-s")) => tmux_target(rest),
-        "brash-send" if !rest.iter().any(|w| !w.starts_with('-')) => tmux_panes(),
+        "brash-send" | "brash-grab" if !rest.iter().any(|w| !w.starts_with('-')) => tmux_panes(),
         "gh" => gh(rest),
         _ => None,
     }
@@ -473,6 +475,8 @@ pub fn preview_argv(kind: &Kind, value: &str, cwd: &str) -> Option<Vec<String>> 
         // (a branch that is only in a remote has no name here yet)
         Kind::Branch(Scope::Switch) => sh("git log --oneline --decorate --color=never -n 8 \"$1\" -- 2>/dev/null || git log --oneline --decorate --color=never -n 8 --remotes=\"*/$1\" --", value),
         Kind::Branch(_) => s(&["git", "log", "--oneline", "--decorate", "--color=never", "-n", "8", value, "--"]),
+        // (the last lines with something: the bar of brash is at the bottom of the screen, and it is of no use here)
+        Kind::Pane => sh("bar=0; [ -n \"$(tmux show-options -pqv -t \"$1\" @brash_state)\" ] && bar=4; tmux -u capture-pane -p -t \"$1\" | awk -v b=$bar 'NF { l[++n] = $0 } END { for (i = n - b - 7; i <= n - b; i++) if (i > 0) print l[i] }'", value),
         Kind::Process => s(&["ps", "-o", "pid=,user=,etime=,pcpu=,pmem=,args=", "-p", value]),
         Kind::Container { program, .. } => sh(&format!("{program} logs --tail 8 \"$1\" 2>&1"), value),
         Kind::Query(q) if q.argv.first().map(String::as_str) == Some("kubectl") && q.argv.iter().any(|a| a == "pods" || a == "pod") => sh("kubectl logs --tail=8 \"$1\" 2>&1", value),
@@ -508,6 +512,7 @@ pub fn preview_run(argv: &[String], cwd: &str, n: usize, timeout: Duration) -> V
 
 pub fn list(kind: &Kind, cwd: &str) -> Vec<(String, String)> {
     let command = match kind {
+        Kind::Pane => return Vec::new(),
         Kind::Branch(scope) => {
             let mut c = Command::new("git");
             c.args(["for-each-ref", "--sort=-creatordate", "--format=%(HEAD)\t%(refname)\t%(creatordate:relative)\t%(upstream)\t%(upstream:track,nobracket)\t%(subject)"]);
@@ -764,7 +769,7 @@ fn read(kind: &Kind, output: &str, own: u32) -> Vec<(String, String)> {
                 Some((clean(name), clean(&f.collect::<Vec<_>>().join(" · "))))
             }
             Kind::Query(q) => read_query(q.parse, line),
-            Kind::Local(_) | Kind::Env => None,
+            Kind::Local(_) | Kind::Env | Kind::Pane => None,
         })
         .take(1000)
         .collect();

@@ -129,6 +129,26 @@ fn base() -> PathBuf {
     std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).filter(|d| d.is_dir()).unwrap_or_else(std::env::temp_dir)
 }
 
+static PRIVATE_DIR: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+
+/// A directory of this brash that only its user can read, for pipes and sockets. It goes away with it (`forget_private_dir`).
+pub(crate) fn private_dir() -> Option<PathBuf> {
+    PRIVATE_DIR.get_or_init(|| {
+        use std::os::unix::fs::DirBuilderExt;
+        sweep(&base());
+        // (a new one: nobody else's is used)
+        let dir = base().join(format!("brash-shell-{}-{}", std::process::id(), &secret()[..8]));
+        std::fs::DirBuilder::new().mode(0o700).create(&dir).ok().map(|()| dir)
+    })
+    .clone()
+}
+
+pub(crate) fn forget_private_dir() {
+    if let Some(Some(dir)) = PRIVATE_DIR.get() {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
 /// Remove what was left by a brash that is no longer there (killed before it could).
 fn sweep(base: &std::path::Path) {
     use std::os::unix::fs::MetadataExt;

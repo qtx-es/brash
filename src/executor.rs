@@ -361,13 +361,13 @@ fn wrap_with_aliases(kind: ShellKind, aliases: &str, command: &str) -> String {
 }
 
 /// The aliases of the shell, and those that brash keeps.
-fn all_aliases() -> String {
+pub(crate) fn all_aliases() -> String {
     let mut defs = ALIASES.get_or_init(load_aliases).clone();
     defs.push_str(&crate::aliases::definitions(shell_kind(&shell()) == ShellKind::Fish));
     defs
 }
 
-fn with_aliases(command: &str) -> String {
+pub(crate) fn with_aliases(command: &str) -> String {
     wrap_with_aliases(shell_kind(&shell()), &all_aliases(), command)
 }
 
@@ -619,10 +619,42 @@ pub fn spawn_command(
     rows: u16,
     tx: SyncSender<BrashEvent>,
 ) -> Result<PtyHandle, Box<dyn std::error::Error>> {
+    let opened = match crate::ready::take(command, cwd, cols, rows) {
+        Some(o) => o,
+        None => open_pty(shell_apart(&[with_aliases(command)], cwd), cols, rows)?,
+    };
+    follow(opened, tx, false, BrashEvent::PtyOutput, BrashEvent::PtyExit)
+}
+
+/// A shell that waits for a line in the pipe `fifo` and runs it as `spawn_command` would. `None`: not with this shell.
+pub(crate) fn open_waiting(fifo: &str, cwd: &str, cols: u16, rows: u16) -> Option<Opened> {
+    let kind = shell_kind(&shell());
+    let aliases = all_aliases();
+    // (the variable is taken away before the line runs, and the clock of the shell begins then)
+    let script = match kind {
+        ShellKind::Bash | ShellKind::Zsh => {
+            let first = if kind == ShellKind::Bash && !aliases.is_empty() { "shopt -s expand_aliases 2>/dev/null; " } else { "" };
+            format!("{first}{aliases} IFS= read -r -d '' __brash_line <\"$1\"; shift; SECONDS=0; eval \"unset __brash_line; $__brash_line\"")
+        }
+        ShellKind::Fish => format!("{aliases}\nread --null --global __brash_line <$argv[1]; set -e argv; eval \"set -eg __brash_line; $__brash_line\""),
+        _ => return None,
+    };
+    let mut args = vec![script];
+    if kind != ShellKind::Fish {
+        args.push(shell()); // `$0`
+    }
+    args.push(fifo.to_string());
+    open_pty(shell_apart(&args, cwd), cols, rows).ok()
+}
+
+/// The shell with `-c` and these arguments, as every command that is not of the shell that stays has it.
+fn shell_apart(args: &[String], cwd: &str) -> CommandBuilder {
     let shell = shell();
     let mut cmd = CommandBuilder::new(&shell);
     cmd.arg("-c");
-    cmd.arg(with_aliases(command));
+    for a in args {
+        cmd.arg(a);
+    }
     cmd.cwd(cwd);
     for (k, v) in std::env::vars() {
         cmd.env(k, v);
@@ -644,8 +676,7 @@ pub fn spawn_command(
     ] {
         cmd.env(k, v);
     }
-
-    spawn_pty(cmd, cols, rows, tx, false, BrashEvent::PtyOutput, BrashEvent::PtyExit)
+    cmd
 }
 
 /// The shell that stays (`persistent_shell`, see `session`).
@@ -663,36 +694,80 @@ pub fn spawn_shell(args: &[String], variables: &[(&str, String)], cwd: &str, col
     for (name, value) in variables {
         cmd.env(name, value);
     }
-    spawn_pty(cmd, cols, rows, tx, true, BrashEvent::ShellOutput, BrashEvent::ShellExit)
+    follow(open_pty(cmd, cols, rows)?, tx, true, BrashEvent::ShellOutput, BrashEvent::ShellExit)
 }
 
-/// Run `cmd` in a pseudo-terminal of its own; what it prints, and how it ends, arrive as events.
+/// How many readings without a wait are a flood.
+const FLOOD: usize = 20;
+
+/// A program in a pseudo-terminal of its own that nobody reads yet.
+pub(crate) struct Opened {
+    master: Option<Box<dyn portable_pty::MasterPty + Send>>,
+    pub(crate) child: Option<Box<dyn portable_pty::Child + Send + Sync>>,
+}
+
+impl Opened {
+    /// Is it still there?
+    pub(crate) fn waits(&mut self) -> bool {
+        self.child.as_mut().is_some_and(|c| matches!(c.try_wait(), Ok(None)))
+    }
+
+    pub(crate) fn resize(&self, cols: u16, rows: u16) {
+        if let Some(m) = &self.master {
+            let _ = m.resize(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 });
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn reader(&self) -> Option<Box<dyn Read + Send>> {
+        self.master.as_ref()?.try_clone_reader().ok()
+    }
+
+    pub(crate) fn taken(&mut self) -> Opened {
+        Opened { master: self.master.take(), child: self.child.take() }
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn open_apart(command: &str, cwd: &str, cols: u16, rows: u16) -> Opened {
+    open_pty(shell_apart(&[with_aliases(command)], cwd), cols, rows).unwrap()
+}
+
+fn open_pty(cmd: CommandBuilder, cols: u16, rows: u16) -> Result<Opened, Box<dyn std::error::Error>> {
+    let pair = native_pty_system().openpty(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 })?;
+    let child = pair.slave.spawn_command(cmd)?;
+    Ok(Opened { master: Some(pair.master), child: Some(child) })
+}
+
+/// What `opened` prints, and how it ends, arrive as events.
 /// `apart`: it ends when the process does, even if others it left (jobs) still have the terminal.
-fn spawn_pty(
-    cmd: CommandBuilder,
-    cols: u16,
-    rows: u16,
+fn follow(
+    opened: Opened,
     tx: SyncSender<BrashEvent>,
     apart: bool,
     output: fn(Vec<u8>) -> BrashEvent,
     exit: fn(u32) -> BrashEvent,
 ) -> Result<PtyHandle, Box<dyn std::error::Error>> {
-    let pty_system = native_pty_system();
-    let pair = pty_system.openpty(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 })?;
-    let mut child = pair.slave.spawn_command(cmd)?;
-    drop(pair.slave);
-
-    let reader = pair.master.try_clone_reader()?;
-    let writer = pair.master.take_writer()?;
+    let (Some(master), Some(mut child)) = (opened.master, opened.child) else { return Err("there is no terminal".into()) };
+    let reader = master.try_clone_reader()?;
+    let writer = master.take_writer()?;
 
     let mut wait = move || child.wait().map(|s| pty_exit_code(&s)).unwrap_or(1);
     let read = move |tx: &SyncSender<BrashEvent>| {
         let mut reader = reader;
-        let mut buf = [0u8; 4096];
+        let mut buf = vec![0u8; 65536];
+        let mut in_a_row = 0;
         loop {
+            // A flood read as it comes is read in crumbs (60 bytes each), and the program waits for every one: a
+            // breath between two readings lets it write more, and all of it takes less. Never for what comes alone.
+            if in_a_row > FLOOD {
+                std::thread::sleep(std::time::Duration::from_micros(30));
+            }
+            let asked = std::time::Instant::now();
             match reader.read(&mut buf) {
                 Ok(0) | Err(_) => break,
                 Ok(n) => {
+                    in_a_row = if asked.elapsed() < std::time::Duration::from_millis(1) { in_a_row + 1 } else { 0 };
                     tx.send(output(buf[..n].to_vec())).ok();
                     crate::wake::wake();
                 }
@@ -717,7 +792,7 @@ fn spawn_pty(
         });
     }
 
-    Ok(PtyHandle { master: pair.master, writer })
+    Ok(PtyHandle { master, writer })
 }
 
 /// The exit status of a command run in the pseudo-terminal, as a shell reports it: the code, or
@@ -743,12 +818,12 @@ fn pty_exit_code(status: &portable_pty::ExitStatus) -> u32 {
 /// While a program has the real terminal, Ctrl+C and Ctrl+\ are signals sent to it and to brash
 /// alike: they are for the program, and brash lets them go by. With a handler that does nothing
 /// and not by ignoring them, because an ignored signal stays ignored in the programs brash starts.
-struct KeysAreForTheProgram([(libc::c_int, libc::sigaction); 2]);
+pub(crate) struct KeysAreForTheProgram([(libc::c_int, libc::sigaction); 2]);
 
 extern "C" fn let_it_go_by(_: libc::c_int) {}
 
 impl KeysAreForTheProgram {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self([libc::SIGINT, libc::SIGQUIT].map(|signal| unsafe {
             let mut old: libc::sigaction = std::mem::zeroed();
             libc::sigaction(signal, std::ptr::null(), &mut old);

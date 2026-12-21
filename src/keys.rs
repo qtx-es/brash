@@ -165,6 +165,9 @@ impl App {
     // Returns true if the app should exit.
     pub fn handle_key(&mut self, key: KeyEvent) -> bool {
         self.typed_at = std::time::Instant::now();
+        if self.window_key(&key) {
+            return false;
+        }
         if self.is_running() {
             // `Esc` ends brash-watch and brash-every even while a run is going: it is for them, not for
             // what runs (a full-screen program keeps every key)
@@ -177,6 +180,12 @@ impl App {
                 self.forward_key_to_pty(key);
             }
             return false;
+        }
+        if !self.is_running() && !self.wants_session() {
+            crate::ready::prepare(&self.cwd, self.term_cols, self.term_rows);
+        }
+        if matches!(key.code, KeyCode::Char(_)) {
+            crate::external::get_ready(self.config.completion_from);
         }
         if self.key_while_asking(&key) {
             return false;
