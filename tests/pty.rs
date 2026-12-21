@@ -2119,7 +2119,10 @@ fn a_command_that_pages_leaves_the_screen_alone_unless_it_is_long() {
     assert!(!took(&s), "it fitted, and the terminal was taken: {:?}", s.text());
     assert!(s.text().contains('4'), "{:?}", s.text());
 
-    // long: the pager has the screen, `q` gives it back
+    // long: the pager has the screen, `q` gives it back (the `less` of macOS is another one: there the diff is just printed)
+    if !cfg!(target_os = "linux") {
+        return;
+    }
     let long: String = (1..=300).map(|n| format!("{n}\n")).collect();
     std::fs::write(d.join("a"), long).unwrap();
     s.clear();
