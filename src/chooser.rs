@@ -235,6 +235,9 @@ fn docker(program: &'static str, rest: &[&str]) -> Option<Kind> {
     let more = rest.get(1..).unwrap_or(&[]);
     match *sub {
         "exec" | "attach" if !given(rest) => Some(Kind::Container { program, all: false }),
+        "stop" | "restart" | "kill" | "top" | "stats" | "pause" | "unpause" | "port" | "diff" | "rename" | "wait" | "export" | "commit" | "update" if !given(rest) => {
+            Some(Kind::Container { program, all: false })
+        }
         "stop" | "restart" | "kill" => Some(Kind::Container { program, all: false }),
         "logs" | "inspect" if !given(rest) => Some(Kind::Container { program, all: true }),
         "rm" | "start" => Some(Kind::Container { program, all: true }),
@@ -314,13 +317,37 @@ fn kube(program: &str, rest: &[&str]) -> Option<Kind> {
         }
     }
     let pods = || with(ns, ctx, &["get", "pods", "--no-headers"], Parse::Words);
+    // `kubectl get deploy NAME`, `kubectl rollout restart deploy NAME`, `kubectl scale deploy NAME`: the names of what is asked for
+    let named = |resource: &str| kube_resource(resource).and_then(|full| with(ns, ctx, &["get", full, "--no-headers"], Parse::Words));
     match (pos.first().copied()?, pos.get(1).copied(), pos.len()) {
+        ("get" | "describe" | "delete" | "edit" | "scale" | "autoscale" | "label" | "annotate" | "patch", Some(res), 2) if kube_resource(res).is_some() => named(res),
+        ("rollout", Some("restart" | "status" | "history" | "undo" | "pause" | "resume"), 3) => named(pos[2]),
+        ("top", Some("node" | "nodes" | "no"), 2) => with(ns, ctx, &["get", "nodes", "--no-headers"], Parse::Words),
         ("logs" | "exec" | "attach" | "port-forward", _, 1) => pods(),
         ("describe" | "delete" | "get" | "edit" | "top", Some("pod" | "pods" | "po"), 2) => pods(),
         ("describe" | "delete" | "get" | "edit", Some("ns" | "namespace" | "namespaces"), 2) => with(None, ctx, &["get", "namespaces", "--no-headers"], Parse::Words),
         ("config", Some("use-context" | "delete-context" | "rename-context"), 2) => with(None, None, &["config", "get-contexts", "--no-headers"], Parse::Contexts),
         _ => None,
     }
+}
+
+/// What `kubectl get` takes for the name of a kind of resource, written in full (`deploy` as `deployments`).
+fn kube_resource(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "deploy" | "deployment" | "deployments" => "deployments",
+        "svc" | "service" | "services" => "services",
+        "sts" | "statefulset" | "statefulsets" => "statefulsets",
+        "ds" | "daemonset" | "daemonsets" => "daemonsets",
+        "cm" | "configmap" | "configmaps" => "configmaps",
+        "secret" | "secrets" => "secrets",
+        "job" | "jobs" => "jobs",
+        "cronjob" | "cronjobs" | "cj" => "cronjobs",
+        "ing" | "ingress" | "ingresses" => "ingresses",
+        "no" | "node" | "nodes" => "nodes",
+        "pvc" | "persistentvolumeclaim" | "persistentvolumeclaims" => "persistentvolumeclaims",
+        "rs" | "replicaset" | "replicasets" => "replicasets",
+        _ => return None,
+    })
 }
 
 fn systemctl(rest: &[&str]) -> Option<Kind> {
@@ -1010,6 +1037,14 @@ mod tests {
         assert_eq!(q("kubens ").parse, Parse::Words);
         assert!(q("kubectl logs ").cached);
         assert_eq!(kind("kubectl logs web-1 "), None);
+        assert_eq!(q("kubectl get deploy ").argv, ["kubectl", "get", "deployments", "--no-headers"]);
+        assert_eq!(q("kubectl -n web describe svc ").argv, ["kubectl", "-n", "web", "get", "services", "--no-headers"]);
+        assert_eq!(q("kubectl rollout restart deployment ").argv, ["kubectl", "get", "deployments", "--no-headers"]);
+        assert_eq!(q("kubectl scale deploy ").argv[2], "deployments");
+        assert_eq!(kind("kubectl get deploy web "), None);
+        assert_eq!(kind("kubectl get "), None);
+        assert_eq!(kind("docker top "), Some(Kind::Container { program: "docker", all: false }));
+        assert_eq!(kind("docker pause web "), None);
         assert_eq!(kind("kubectl apply -f "), None);
     }
 

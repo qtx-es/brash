@@ -147,6 +147,30 @@ impl App {
     }
 
     /// `brash-save FILE`: the marked blocks, or every command that worked.
+    /// `brash-copy [-c] [N]`: the output (or with `-c` the command) of the last command, or of the one N-1 before it, to the clipboard.
+    fn copy_block(&mut self, args: &str) -> Result<(), String> {
+        const USAGE: &str = "brash-copy [-c] [N]: the output of the last command (-c: the command itself; N: the one N-1 before)";
+        let (mut command, mut n) = (false, 1usize);
+        for w in args.split_whitespace() {
+            match w {
+                "-c" | "--command" => command = true,
+                _ => match w.parse::<usize>() {
+                    Ok(k) if k > 0 => n = k,
+                    _ => return Err(USAGE.to_string()),
+                },
+            }
+        }
+        let i = (0..self.blocks.len()).rev().filter(|&i| self.blocks.get(i).is_some_and(|b| !own(&b.command))).nth(n - 1).ok_or("there is no such command")?;
+        if command {
+            let text = self.blocks.get(i).map(|b| b.command.clone()).unwrap_or_default();
+            self.clipboard = Some(("the command", text));
+        } else {
+            let text = self.blocks.output(i, &self.history).ok_or("that command left no output")?;
+            self.clipboard = Some(("the output", text));
+        }
+        Ok(())
+    }
+
     fn save_session(&mut self, file: &str) -> Result<Vec<String>, String> {
         let kind = std::path::Path::new(file).extension().and_then(|e| e.to_str()).unwrap_or("");
         if !matches!(kind, "sh" | "md" | "cast") {
@@ -816,6 +840,10 @@ impl App {
                 return true;
             }
             "brash-save" => self.save_session(rest),
+            "brash-copy" => match self.copy_block(rest) {
+                Ok(()) => return true,
+                Err(e) => Err(e),
+            },
             "brash-side" if rest.is_empty() => {
                 let last: Vec<usize> = (0..self.blocks.len()).rev().filter(|&i| self.blocks.get(i).is_some_and(|b| !own(&b.command))).take(2).collect();
                 match last[..] {

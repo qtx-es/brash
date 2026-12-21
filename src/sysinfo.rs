@@ -149,6 +149,40 @@ pub fn memory() -> String {
     std::fs::read_to_string("/proc/meminfo").map(|t| memory_from(&t)).unwrap_or_default()
 }
 
+/// `0.5G/8.0G`: the swap in use out of the total, from the text of `/proc/meminfo` (empty without swap).
+pub fn swap_from(meminfo: &str) -> String {
+    let field = |name: &str| {
+        meminfo.lines().find_map(|l| l.strip_prefix(name))?.trim_start_matches(':').split_whitespace().next()?.parse::<u64>().ok()
+    };
+    match (field("SwapTotal"), field("SwapFree")) {
+        (Some(total), Some(free)) if total > 0 => format!("{}/{}", format_kib(total - free.min(total)), format_kib(total)),
+        _ => String::new(),
+    }
+}
+
+pub fn swap() -> String {
+    std::fs::read_to_string("/proc/meminfo").map(|t| swap_from(&t)).unwrap_or_default()
+}
+
+/// `120G/500G`: the space in use out of the total, in the filesystem of `path` (empty if it cannot be asked).
+pub fn disk(path: &str) -> String {
+    let Ok(c) = std::ffi::CString::new(if path.is_empty() { "/" } else { path }) else { return String::new() };
+    // SAFETY: `c` is a valid C string and `st` is only read after statvfs filled it in
+    let st = unsafe {
+        let mut st: libc::statvfs = std::mem::zeroed();
+        if libc::statvfs(c.as_ptr(), &mut st) != 0 {
+            return String::new();
+        }
+        st
+    };
+    let unit = st.f_frsize as u64;
+    let (total, free) = (st.f_blocks as u64 * unit / 1024, st.f_bfree as u64 * unit / 1024);
+    if total == 0 {
+        return String::new();
+    }
+    format!("{}/{}", format_kib(total - free.min(total)), format_kib(total))
+}
+
 /// `used/total` of the video memory, from the two numbers in MiB (`None` with no total).
 pub fn vram_text(used_mib: u64, total_mib: u64) -> Option<String> {
     (total_mib > 0).then(|| format!("{}/{}", format_kib(used_mib.min(total_mib) * 1024), format_kib(total_mib * 1024)))
@@ -569,6 +603,17 @@ mod tests {
     }
 
     const MEMINFO: &str = "MemTotal:       16384000 kB\nMemFree:         2000000 kB\nMemAvailable:    8192000 kB\nBuffers: 1 kB\nCached: 2 kB\n";
+
+    #[test]
+    fn the_swap_and_the_disk_are_used_out_of_total() {
+        assert_eq!(swap_from("SwapTotal:  4194304 kB\nSwapFree:   3145728 kB\n"), "1.0G/4.0G");
+        assert_eq!(swap_from("SwapTotal: 0 kB\nSwapFree: 0 kB\n"), "");
+        assert_eq!(swap_from("MemTotal: 1 kB\n"), "");
+        let d = disk("/");
+        let (used, total) = d.split_once('/').expect("used/total");
+        assert!(used.ends_with(['G', 'M']) && total.ends_with(['G', 'M']), "{d}");
+        assert_eq!(disk("/no/such/place"), "");
+    }
 
     #[test]
     fn the_video_memory_is_used_out_of_total() {

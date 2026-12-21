@@ -342,7 +342,7 @@ pub const PROMPT_TOKENS: &[(&str, &str, Role, &str)] = &[
     ("Git", "\\L", Role::Tag, "the nearest tag, like git describe: v1.2 or v1.2-3-g5c3d8e2  [brash]"),
     ("Git", "\\o", Role::Remote, "the remote: github.com/user/repo  [brash]"),
     ("System", "\\k", Role::Uptime, "how long the machine has been on: 3d4h, 2h15m, 12m  [brash]"),
-    ("System", "\\F", Role::Memory, "memory in use out of the total: 3.2G/15.5G (what the system could not give back, like free's \"used\"); \\F{vram}: the same for the video card (AMD, or NVIDIA with nvidia-smi), empty without one  [{vram}: brash]"),
+    ("System", "\\F", Role::Memory, "memory in use out of the total: 3.2G/15.5G (what the system could not give back, like free's \"used\"); \\F{vram}: the same for the video card (AMD, or NVIDIA with nvidia-smi), \\F{swap} for the swap, \\F{disk} for the disk of the current directory; empty where there is none  [{vram}, {swap}, {disk}: brash]"),
     ("System", "\\Q", Role::Cpus, "how many processors the machine has: 8  [brash]"),
     ("System", "\\P", Role::CpuUsage, "how busy the processors are right now: 12% (empty for the first second, while it measures)  [brash]"),
     ("System", "\\q", Role::Load, "the load average of the last minute: 0.42  [brash]"),
@@ -627,8 +627,8 @@ pub fn check_format(fmt: &str, allow_command: bool, segments: &[String]) -> Vec<
                         // \F, or \F{vram} for the video card
                         if chars.get(i) == Some(&'{') {
                             match brace_arg(&chars, i) {
-                                Some((arg, next)) if arg == "vram" => i = next,
-                                _ => out.push("\\F{what}: the only one is \\F{vram}".to_string()),
+                                Some((arg, next)) if matches!(arg.as_str(), "vram" | "swap" | "disk") => i = next,
+                                _ => out.push("\\F{what}: it is vram, swap or disk".to_string()),
                             }
                         }
                     }
@@ -897,9 +897,14 @@ fn expand_with(fmt: &str, ctx: &PromptCtx, banner: bool) -> Prompt {
             'z' => b.push(&crate::sysinfo::ssh(), Role::Ssh),
             'k' => b.push(&crate::sysinfo::uptime(), Role::Uptime),
             'F' => match brace_arg(&chars, i) {
-                // \F{vram}: the memory of the video card
-                Some((arg, next)) if arg == "vram" => {
-                    b.push(&crate::sysinfo::vram(), Role::Memory);
+                // \F{vram}: the memory of the video card; \F{swap}; \F{disk}: the filesystem of the directory
+                Some((arg, next)) if matches!(arg.as_str(), "vram" | "swap" | "disk") => {
+                    let text = match arg.as_str() {
+                        "vram" => crate::sysinfo::vram(),
+                        "swap" => crate::sysinfo::swap(),
+                        _ => crate::sysinfo::disk(ctx.cwd),
+                    };
+                    b.push(&text, Role::Memory);
                     i = next;
                 }
                 _ => b.push(&crate::sysinfo::memory(), Role::Memory),
@@ -1326,7 +1331,7 @@ mod tests {
 
     #[test]
     fn the_video_memory_is_a_form_of_the_memory() {
-        assert!(check_format("\\F \\F{vram}", false, &[]).is_empty());
+        assert!(check_format("\\F \\F{vram} \\F{swap} \\F{disk}", false, &[]).is_empty());
         assert_eq!(check_format("\\F{ram}", false, &[]).len(), 1);
         // it is the text that goes after it that is not eaten
         let t = |f: &str| plain(&expand_prompt(f, &PromptCtx::default()));

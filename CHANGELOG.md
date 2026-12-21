@@ -3,6 +3,16 @@
 `brash-update` prints the entries of the versions after yours before it offers to update.
 The headings are the version numbers (`## 0.1.5`); keep them that way.
 
+## 0.1.54
+
+- **New:** `brash-copy` sends the output of the last command to the clipboard, without block mode; `brash-copy -c` its command, and a number
+  goes further back (`brash-copy 2`).
+- **New:** `\F{swap}` (swap in use out of the total) and `\F{disk}` (the filesystem of the current directory) for the prompts, in the color of `\F`.
+- **New:** `Tab` after `kubectl get|describe|delete|edit|scale` + a kind (`deploy`, `svc`, `sts`, `cm`, `secret`, `job`, `ing`, `node`...) and after
+  `kubectl rollout restart|status|undo` lists the names of that kind; `docker top|stats|pause|port|diff|rename...` lists the containers.
+- **New:** `Tab` after `ssh`, `scp`, `rsync`... puts the hosts you have connected to first, the latest first, and says how long ago.
+- **Changed:** `Ctrl+A` also leaves the history search (the panel of `Ctrl+R` and the incremental one), like `Esc`.
+
 ## 0.1.53
 
 - **New:** with `result_right = 1`, a command whose output does not fit the screen (so its line has gone off it) gets the result below the

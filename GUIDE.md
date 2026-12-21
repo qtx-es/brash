@@ -473,7 +473,7 @@ The bar is edited like bash's readline:
 | `Alt+<` / `Alt+>` | first / last entry of the history |
 | `Ctrl+R` | the [history panel](#the-history-panel) (with `history_panel = 0`, incremental search backwards) |
 | `Alt+/` | [search the output](#searching-the-output) |
-| `Ctrl+S` | incremental history search forwards (`Enter` accepts, `Esc` or `Ctrl+G` cancels) |
+| `Ctrl+S` | incremental history search forwards (`Enter` accepts, `Esc`, `Ctrl+G` or `Ctrl+A` cancels) |
 | `Tab` | [complete](#completing-with-tab): proposes a match on the line, with a list of them above it |
 | `Shift+Tab` | with those matches shown, back through them; otherwise the next [bar](#bars-of-your-own-and-shifttab) (`shift_tab_mode`) |
 
@@ -630,7 +630,7 @@ must all be there, in any order. A word matches as it is or as letters in order 
 | `Tab` | look everywhere, only in this repository, only in this directory |
 | `Enter` | put the command on the line (it is not run); the arrows `←` `→` do too, and move in it |
 | click on a command | copies it (it says `Copied ...` on the bar) and leaves the panel open on it |
-| `Esc`, `Ctrl+G` | close, leaving the line as it was |
+| `Esc`, `Ctrl+G`, `Ctrl+A` | close, leaving the line as it was |
 
 What the panel knows about each run is kept in a file beside the history
 (`~/.brash_history.meta`), private and as long as the history. Commands run before this
@@ -668,10 +668,11 @@ there has what you had written, `Tab` completes as always.
 | `git push`, `pull`, `fetch`, `remote remove`... | the remotes, with their address |
 | `git worktree remove`, `git submodule update` | the worktrees and the submodules |
 | `kill` | the processes: CPU, time and command |
-| `docker` or `podman` `exec`, `logs`, `stop`, `rm`... | the containers: image and state |
+| `docker` or `podman` `exec`, `logs`, `stop`, `rm`, `top`, `stats`, `pause`, `port`, `diff`... | the containers: image and state |
 | `docker rmi`, `run`, `image rm`; `volume rm`; `network rm` | images, volumes, networks |
 | `docker compose up`, `logs`, `restart`... (`docker-compose`) | the services of the compose file |
 | `kubectl logs`, `exec`, `describe pod`... | the pods, with their state (follows `-n` and `--context`) |
+| `kubectl get`, `describe`, `delete`, `edit`, `scale` + `deploy`, `svc`, `sts`, `ds`, `cm`, `secret`, `job`, `cronjob`, `ing`, `node`, `pvc`, `rs`; `kubectl rollout restart`, `status`, `undo`... + the kind | the names of that kind (follows `-n` and `--context`) |
 | `kubectl -n`, `kubens` | the namespaces |
 | `kubectl config use-context`, `--context`, `kubectx` | the contexts, the current one marked |
 | `systemctl restart`, `status`...; `journalctl -u` | the units, failed first (`--user` is followed) |
@@ -783,6 +784,12 @@ command gets the text without colors.
 `Alt+E` after it the next one (`Alt+Shift+E`: the one before). It knows `src/ui.rs:42:7`, the
 `File "x.py", line 3` of Python and `x.ts(3,4)`. Only files that exist count, seen from the
 directory you are in.
+
+### Copying without block mode
+
+`brash-copy` sends what the last command printed to the clipboard (through the terminal, like `c` on
+a block). `brash-copy -c` copies the command itself, and a number goes further back: `brash-copy 2` is
+the output of the command before the last one, `brash-copy -c 3` the command of the third.
 
 ### Pinning a block
 
@@ -917,7 +924,8 @@ shows `••••••`: you can still use it, but not read it.
 
 `Tab` after `ssh`, `mosh`, `sftp` or `ssh-copy-id` offers the hosts of your `~/.ssh/config` (with their
 user, address and port) and of `~/.ssh/known_hosts`; after `scp` and `rsync` it offers `host:` for a
-path. It works with `user@` written first, and after options that take a value (`ssh -p 22 `) only
+path. The hosts you have connected to come first, the latest first, with how long ago (`2d ago`);
+the rest follow as they are in the files. It works with `user@` written first, and after options that take a value (`ssh -p 22 `) only
 where a host goes.
 
 ### Running a command again and again
@@ -1598,6 +1606,8 @@ bar_command = "\W (\g) \$ "     # → project (main) $
 |---|---|---|
 | `\k` | how long the machine has been on: 3d4h, 2h15m, 12m | `uptime` |
 | `\F` | memory in use out of the total: 3.2G/15.5G (what the system could not give back, like free's "used") | `memory` |
+| `\F{swap}` | the swap in use out of the total: 0.5G/4.0G (empty without swap) | `memory` |
+| `\F{disk}` | the space in use out of the total in the filesystem of the current directory: 120G/500G | `memory` |
 | `\F{vram}` | the same for the video card: 1.2G/8.0G (AMD, from sysfs; NVIDIA, asking `nvidia-smi` in the background every 5 s; empty without a card that tells it) | `memory` |
 | `\Q` | how many processors the machine has: 8 | `cpus` |
 | `\P` | how busy the processors are right now: 12% (empty for the first second, while it measures) | `cpu` |

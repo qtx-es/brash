@@ -2188,3 +2188,44 @@ fn the_result_has_its_rule_also_when_the_command_has_gone_off_the_screen() {
     let (ok, last) = (where_is(&s, "✓").unwrap(), where_is(&s, "199").unwrap());
     assert!(ok.0 > last.0, "{ok:?} {last:?}");
 }
+
+#[test]
+fn ctrl_a_leaves_the_history_search_like_esc_does() {
+    for (tag, conf) in [("panel", ""), ("incremental", "[style]\nhistory_panel = 0\n")] {
+        let s = Session::start(&format!("ctrla-{tag}"), conf, &[], &[]);
+        wait_ready(&s);
+        s.send(b"echo first\r");
+        std::thread::sleep(Duration::from_millis(1000));
+        s.send(b"echo kee$((1+1))pme");
+        std::thread::sleep(Duration::from_millis(300));
+        s.send(b"\x12first");
+        std::thread::sleep(Duration::from_millis(500));
+        s.clear();
+        s.send(b"\x01");
+        std::thread::sleep(Duration::from_millis(500));
+        s.send(b"\r");
+        assert!(s.wait_for("kee2pme", Duration::from_secs(10)), "{tag}: the line was not as it was: {:?}", s.text());
+    }
+}
+
+#[test]
+fn brash_copy_sends_the_last_output_or_command_to_the_clipboard() {
+    let s = Session::start("copy", "", &[], &[]);
+    wait_ready(&s);
+    s.send(b"echo copy$((20+1))me\r");
+    assert!(s.wait_for("copy21me", Duration::from_secs(20)), "{:?}", s.text());
+    std::thread::sleep(Duration::from_millis(800));
+    s.clear();
+    s.send(b"brash-copy\r");
+    assert!(s.wait_for("the output to the clipboard", Duration::from_secs(10)), "{:?}", s.text());
+    // the text itself goes in an OSC 52 sequence, in base64
+    assert!(s.text().contains("Y29weTIxbWU"), "{:?}", s.text());
+    std::thread::sleep(Duration::from_millis(500));
+    s.clear();
+    s.send(b"brash-copy -c\r");
+    assert!(s.wait_for("the command to the clipboard", Duration::from_secs(10)), "{:?}", s.text());
+    std::thread::sleep(Duration::from_millis(500));
+    s.clear();
+    s.send(b"brash-copy x\r");
+    assert!(s.wait_for("brash-copy [-c] [N]", Duration::from_secs(10)), "{:?}", s.text());
+}

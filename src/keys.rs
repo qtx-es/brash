@@ -756,7 +756,7 @@ impl App {
             KeyCode::Char(c) if ctrl => match c.to_ascii_lowercase() {
                 'r' | 'p' => panel.step(true),
                 's' | 'n' => panel.step(false),
-                'g' | 'c' => self.close_recall(None),
+                'g' | 'c' | 'a' => self.close_recall(None),
                 'u' => {
                     panel.query.clear();
                     panel.search();
@@ -854,7 +854,7 @@ impl App {
 
         match key.code {
             KeyCode::Esc => self.cancel_search(),
-            KeyCode::Char(c) if ctrl && matches!(c.to_ascii_lowercase(), 'g' | 'c') => self.cancel_search(),
+            KeyCode::Char(c) if ctrl && matches!(c.to_ascii_lowercase(), 'g' | 'c' | 'a') => self.cancel_search(),
             KeyCode::Char(c) if ctrl && c.eq_ignore_ascii_case(&'r') => {
                 self.ed.search.as_mut().unwrap().forward = false;
                 let from = match found {

@@ -77,6 +77,7 @@ fn entries(recipes: &[crate::recipes::Recipe], keys: &crate::keymap::Keymap) -> 
         key("Open the next file:line of an error", "Alt+E", KeyCode::Char('e'), alt),
         Entry { title: "Give the last output to a command".into(), how: "| command".into(), action: Line("| ".into()) },
         run("Keep the last output above the bar", "brash-pin"),
+        run("Copy the last output to the clipboard", "brash-copy"),
         run("Let go what is pinned", "brash-unpin"),
         Entry { title: "Save the session: script, Markdown or recording".into(), how: "brash-save".into(), action: Line("brash-save ".into()) },
         run("Compare the last command with its run before", "brash-diff"),
