@@ -3097,13 +3097,16 @@ fn what_an_agent_changed_is_told_and_taken_back() {
 fn a_task_is_tried_apart_and_one_is_kept() {
     let (p, path) = pretend("tries");
     let (d, git) = small_repo("triesrepo");
-    let s = Session::start("tries", "", &[], &[("PATH", &path)]);
+    // (a space in it, as macOS has in the one it uses whatever this says)
+    let data = p.join("my data");
+    let s = Session::start("tries", "", &[], &[("PATH", &path), ("XDG_DATA_HOME", data.to_str().unwrap())]);
+    let data = if cfg!(target_os = "macos") { s.home.join("Library/Application Support") } else { data };
     wait_ready(&s);
     s.send(format!("cd {}\r", d.display()).as_bytes());
     std::thread::sleep(Duration::from_millis(600));
     s.send(b"brash-try claude count to two\r");
     assert!(s.wait_for("alone: it can change files", SOON), "{:?}", s.text());
-    let copy = std::fs::read_dir(s.home.join(".local/share/brash/tries")).unwrap().next().unwrap().unwrap().path().join("claude");
+    let copy = std::fs::read_dir(data.join("brash/tries")).unwrap().next().unwrap().unwrap().path().join("claude");
     until(&s, "it ends", || copy.with_file_name("claude.end").exists());
     assert_eq!(std::fs::read_to_string(d.join("one")).unwrap(), "1\n", "the repository is as it was");
     s.send(b"brash-try\r");
