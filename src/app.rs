@@ -267,6 +267,8 @@ pub struct App {
     pub panel_top: Option<u16>,
     /// the command being run: what it is, where and on which branch, to note how it ends
     pending_run: Option<(String, String, Option<String>)>,
+    /// when `Enter` was pressed, as the files have the time
+    entered_at: i64,
 
     // Running PTY state
     pub pty_handle: Option<PtyHandle>,
@@ -713,6 +715,7 @@ impl App {
             panel_sig: None,
             panel_top: None,
             pending_run: None,
+            entered_at: 0,
             find: None,
             progress: None,
             progress_shown: std::cell::Cell::new((0.0, Instant::now())),
@@ -1469,9 +1472,6 @@ impl App {
     /// The command noted when it was typed has ended.
     fn note_run(&mut self, code: i32, ms: u128) {
         let Some((command, cwd, branch)) = self.pending_run.take() else { return };
-        if self.config.extras.origins && ms > 0 {
-            crate::origin::note(command.clone(), cwd.clone(), code, ms as u64);
-        }
         let run = crate::recall::Run { at: crate::recall::now(), code, ms: ms as u64, branch: branch.unwrap_or_default(), cwd, command };
         if let Some(line) = run.line() {
             self.history_store().meta().append(&line);
@@ -1933,6 +1933,9 @@ impl App {
         self.suggest_resume(&parting);
         self.agent_ended();
         self.offer_recipe(ended.code);
+        if let Some((command, cwd, _)) = self.pending_run.as_ref().filter(|_| self.config.extras.origins) {
+            crate::origin::note(command.clone(), cwd.clone(), self.entered_at, ended.code, ended.ms as u64);
+        }
         self.note_run(ended.code, ended.ms);
         self.tell_ended(ended.code, ended.ms);
         self.offer_alias(ended.code);
@@ -2340,6 +2343,7 @@ impl App {
         // what the history panel will know of this run (nothing of a command kept secret)
         self.progress = None;
         self.untold = cmd.starts_with([' ', '\t']);
+        self.entered_at = crate::origin::now();
         self.pending_run = (!cmd.starts_with([' ', '\t'])).then(|| (trimmed.clone(), self.cwd.clone(), self.git_branch.clone()));
 
         if should_record(&cmd, self.cmd_history.last().map(String::as_str)) {

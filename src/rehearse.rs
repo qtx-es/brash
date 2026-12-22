@@ -560,7 +560,7 @@ fn wait_for(child: libc::pid_t) -> i32 {
 fn profile(work: &str, tmp: &str) -> String {
     let q = |s: &str| format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""));
     format!(
-        "(version 1)(allow default)(deny network*)(deny signal (target others))(deny appleevent-send)(deny file-write*)\
+        "(version 1)(allow default)(deny network*)(deny signal)(allow signal (target same-sandbox))(deny appleevent-send)(deny file-write*)\
          (allow file-write* (subpath {}) (subpath {}) (literal \"/dev/null\") (literal \"/dev/zero\") (literal \"/dev/tty\") (literal \"/dev/stdout\") (literal \"/dev/stderr\") (literal \"/dev/dtracehelper\") (regex #\"^/dev/ttys[0-9]+\") (regex #\"^/dev/fd/\"))",
         q(work),
         q(tmp)
@@ -655,9 +655,16 @@ pub(crate) mod tests {
         let d = lab("out");
         let outside = lab("outside");
         let o = outside.to_string_lossy();
-        let me = std::process::id();
+        // (another program, that has to be there after)
+        let mut other = std::process::Command::new("sleep").arg("60").spawn().unwrap();
+        let me = other.id();
         let command = format!("rm -rf {o}/a; echo x > {o}/new; kill -9 {me}; rm -rf sub; mkdir sub; echo z > sub/c; true");
-        let Some((r, _)) = rehearse(&d, &command) else { return };
+        let done = rehearse(&d, &command);
+        let alive = other.try_wait().unwrap().is_none();
+        let _ = other.kill();
+        let _ = other.wait();
+        assert!(alive, "the rehearsal killed a program that is not of it");
+        let Some((r, _)) = done else { return };
         assert_eq!(std::fs::read_to_string(outside.join("a")).unwrap(), "one\n");
         assert!(!outside.join("new").exists());
         // a folder deleted and made again: what it had is gone

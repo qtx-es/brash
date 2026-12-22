@@ -196,14 +196,18 @@ fn keep(b: &Birth) {
     }
 }
 
-/// A command has ended: see in the background what it left.
-pub fn note(command: String, cwd: String, code: i32, ms: u64) {
+/// The time, in nanoseconds, as the files have it.
+pub fn now() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as i64)
+}
+
+/// A command that began at `began` (see `now`) has ended: see in the background what it left.
+pub fn note(command: String, cwd: String, began: i64, code: i32, ms: u64) {
     if !may_write(&command, &cwd) {
         return;
     }
     // (the clock of the files goes in steps of some thousandths)
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as i64);
-    let began = now.saturating_sub((ms as i64 + 15).saturating_mul(1_000_000));
+    let began = began.saturating_sub(15_000_000);
     std::thread::spawn(move || {
         if let Some(b) = born(&command, &cwd, began, code, ms) {
             keep(&b);

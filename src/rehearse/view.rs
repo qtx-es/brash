@@ -94,7 +94,7 @@ impl View {
         }
         let kept = self.of.keep(&chosen);
         if let (Ok(_), Some(cwd)) = (&kept, &self.origin) {
-            crate::origin::note(self.of.command.clone(), cwd.clone(), self.code, 1000);
+            crate::origin::note(self.of.command.clone(), cwd.clone(), crate::origin::now() - 1_000_000_000, self.code, 1000);
         }
         Next::Leave(Some(match kept {
             Ok(left) if left.is_empty() => Out::Say(format!("done for real: {} change{}", chosen.len(), if chosen.len() == 1 { "" } else { "s" }), true),
