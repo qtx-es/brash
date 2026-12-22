@@ -118,6 +118,7 @@ const RUNNING: &str = "While it runs";
 const HISTORY: &str = "History";
 const OUTPUT: &str = "Output";
 const PROJECTS: &str = "Projects";
+const GIT: &str = "Git";
 const TMUX: &str = "tmux";
 const NOTIFY: &str = "Notifications";
 const SAFETY: &str = "Care";
@@ -241,6 +242,9 @@ fn rows(config: &Config) -> Vec<Row> {
         list.push(("none", "none"));
         row(KEYS, name, "keys", true, title, about, default, &list, &config.keymap.text_of(name))
     };
+    let extra = |group: &'static str, name: &'static str, quoted: bool, title: &'static str, about: &'static str, options: &[(&str, &str)]| {
+        row(group, name, "style", quoted, title, about, crate::extras::default_text(name), options, &config.extras.text(name))
+    };
     let tmux = |name: &'static str, quoted: bool, title: &'static str, about: &'static str, default: &'static str, options: &[(&str, &str)]| {
         row(TMUX, name, "style", quoted, title, about, default, options, &config.tmux.text(name))
     };
@@ -250,6 +254,10 @@ fn rows(config: &Config) -> Vec<Row> {
         with_options(LOOK, "theme", "style", true, "Theme", "The colors of the bar, the prompt and the lists. Move through them and the example takes them at once (brash-themes shows each on your own bar).", "default", themes, &theme),
         row(LOOK, "border", "style", true, "Border", "The lines of the boxes (the tour, the lists, panels) and of the bar.", "plain", &[("plain", "plain"), ("rounded", "rounded"), ("double", "double"), ("thick", "thick")], border),
         row(LOOK, "gradient", "style", true, "Gradient", "The lines of the bar go from one color to another: by default those of the theme (its accent to its path color), or two you choose.", "theme", &[("theme", "from the theme"), ("0", "off"), ("#ff5f87, #5f87ff", "pink → blue"), ("#f5a97f, #c6a0f6", "peach → violet"), ("#7dcfff, #bb9af7", "cyan → purple"), ("#a6e3a1, #89b4fa", "green → blue"), ("#f9e2af, #f38ba8", "yellow → rose")], &gradient_text(&look)),
+        extra(LOOK, "bar_shape", true, "Shape of the bar", "What is written around the bar goes in blocks of color: arrows (Powerline), rounded, slanted, flames, faded or plain blocks. The first four need a Nerd Font (or one with the Powerline signs).", &[("none", "text alone"), ("arrow", "arrows"), ("round", "rounded"), ("slant", "slanted"), ("flame", "flames"), ("fade", "faded"), ("block", "blocks")]),
+        extra(LOOK, "bar_shape_fill", true, "…filled with", "The colors of the blocks: whole, a dark shade with the text in the color, or from one color to another like the lines of the bar.", &[("solid", "the color"), ("soft", "a dark shade"), ("gradient", "a gradient")]),
+        extra(LOOK, "bar_shape_rows", true, "…in", "The rows above and under the bar, what is written on its lines, or both.", &[("around", "its rows"), ("lines", "on the lines"), ("all", "both")]),
+        extra(LOOK, "bar_shape_gap", false, "…set apart", "A space between the blocks, each with its own ends.", ON_OFF),
         row(LOOK, "block_gap", "style", true, "Between commands", "What goes before each command: an empty line, or a fine line.", "blank", &[("blank", "empty line"), ("rule", "fine line")], if look.gap == crate::look::Gap::Rule { "rule" } else { "blank" }),
         row(LOOK, "result_right", "style", false, "Result at the right", "How a command went (✓ 3ms) at the right end of its own line, instead of in a line of its own below the output. If the line has gone off the screen by the time it ends, it goes below as always.", "0", ON_OFF, b(look.result_right)),
         row(LOOK, "block_time", "style", false, "Time of each command", "The time of day it ended, faint, at the end of the line that says how it went.", "0", ON_OFF, b(look.block_time)),
@@ -275,6 +283,18 @@ fn rows(config: &Config) -> Vec<Row> {
         row(TYPING, "history_expand", "style", false, "!! and !$", "!!, !$, !git and ^old^new are written out when you press Enter, and a second Enter runs them.", "1", ON_OFF, b(config.history_expand)),
         row(TYPING, "completion_anywhere", "style", false, "Tab by the middle", "If no name begins with the word, Tab offers those that have it anywhere in the name.", "0", ON_OFF, b(config.completion_anywhere)),
         row(TYPING, "completion_keep", "style", false, "fish stays for Tab", "The fish that Tab asks for options and subcommands stays open, so it answers sooner the first time too. Read when brash starts.", "1", ON_OFF, b(config.completion_keep)),
+        extra(TYPING, "images", true, "Pictures", "An image chosen in the list of Tab is shown next to it: as it is in kitty, Ghostty, WezTerm and iTerm2 (inside tmux, with allow-passthrough on), and in blocks of color in the others.", &[("auto", "as the terminal can"), ("blocks", "always blocks"), ("kitty", "kitty's way"), ("iterm", "iTerm2's way"), ("0", "off")]),
+        extra(TYPING, "image_rows", false, "…rows at most", "How tall a picture may be.", &[("8", "8"), ("14", "14"), ("20", "20"), ("30", "30")]),
+        extra(TYPING, "impact", true, "See before running", "While you write rm, mv, cp, chmod and the like, how many files it touches, how big they are and which. Nothing is run to know it.", &[("panel", "the files, in a box"), ("line", "a few words"), ("0", "off")]),
+        extra(TYPING, "impact_rows", false, "…files shown", "How many files the box shows at most: what would be overwritten and the biggest go first.", &[("4", "4"), ("8", "8"), ("16", "16")]),
+        extra(TYPING, "impact_commands", true, "…of", "The commands it looks at.", &[("rm rmdir mv cp chmod chown chgrp shred truncate unlink git", "all"), ("rm rmdir shred truncate unlink git", "those that delete"), ("rm mv cp", "rm, mv and cp")]),
+        extra(TYPING, "impact_confirm", false, "…Enter twice from", "If it would take away this many files or more, Enter has to be pressed twice.", &[("0", "never"), ("1", "1 file"), ("10", "10 files"), ("100", "100 files")]),
+        extra(TYPING, "calc", false, "Sums on the line", "A line that begins with = is a sum: the result shows as you write. Sizes, times, speeds, lengths, hex and percentages too.", ON_OFF),
+        extra(TYPING, "calc_prefix", true, "…it begins with", "The sign that makes a line a sum.", &[("=", "="), (":", ":"), (":=", ":="), ("=?", "=?")]),
+        extra(TYPING, "calc_decimals", false, "…decimals", "At most how many.", &[("2", "2"), ("4", "4"), ("8", "8")]),
+        extra(TYPING, "calc_kb", false, "…a KB is", "1000 bytes (as disks and networks count) or 1024. A KiB is always 1024.", &[("1000", "1000 bytes"), ("1024", "1024 bytes")]),
+        extra(TYPING, "calc_copy", false, "…copy the result", "Enter puts the result in the clipboard too.", ON_OFF),
+        extra(TYPING, "clip_history", false, "Copies kept", "What you copy from brash is kept until it ends, to paste it again (brash-clips, or its key).", &[("0", "none"), ("20", "20"), ("50", "50"), ("200", "200")]),
         row(RUNNING, "animations", "style", false, "Animations", "The spinner, the effect of the logo and the fades. Off leaves everything still (a slow connection, or you prefer it so).", "1", ON_OFF, b(config.animations)),
         row(RUNNING, "breathe", "style", false, "Glow while it runs", "The lines of the bar glow slowly while a command runs for more than two seconds.", "1", ON_OFF, b(look.breathe)),
         row(RUNNING, "run_timer", "style", false, "Time running", "How long the command has been running, at the right of the bar's top line.", "1", ON_OFF, b(look.run_timer)),
@@ -283,12 +303,18 @@ fn rows(config: &Config) -> Vec<Row> {
         row(RUNNING, "long_run_mark", "style", false, "Mark of a long command", "A command that took this long or longer gets a line that says when it ended and how long it took.", "120", &[("0", "never"), ("30", "30 s"), ("120", "2 min"), ("300", "5 min"), ("900", "15 min")], &look.long_run.to_string()),
         row(RUNNING, "fast_output", "style", false, "Fast output", "A flood of lines (many screens at once) shows only its end, and keeps all of it to scroll to or search.", "1", ON_OFF, b(config.fast_output)),
         row(RUNNING, "minimap", "style", false, "Map of errors", "Scrolled back in a long output, marks at the right edge show where its errors and warnings are; a click goes to one.", "1", ON_OFF, b(config.minimap)),
+        extra(RUNNING, "slow_note", false, "Slower than usual", "A command that takes this many times what it usually takes says so next to its result.", &[("0", "never"), ("1.5", "1.5 times"), ("2", "twice"), ("3", "3 times")]),
         row(HISTORY, "history_live", "style", false, "Shared history", "What another brash window ran shows up in this history within a second.", "0", ON_OFF, b(config.history_live)),
         row(HISTORY, "history_scope", "style", true, "↑ and Ctrl+R begin", "In this repository or directory (what was run there first), or in everything.", "auto", &[("auto", "in this project"), ("all", "everywhere")], if config.history_local { "auto" } else { "all" }),
         row(HISTORY, "scrollback_lines", "system", false, "Lines kept", "The lines of output brash keeps to scroll back and search (more takes more memory). The least is 20000.", "20000", &[("20000", "20 000"), ("50000", "50 000"), ("100000", "100 000"), ("200000", "200 000")], &config.scrollback_lines.to_string()),
         row(OUTPUT, "mark_copyable", "style", false, "Mark copyable", "Paths, addresses, IPs and hashes in the output have the color of the theme's path key.", "1", ON_OFF, b(config.mark_copyable)),
         row(OUTPUT, "link_menu", "style", false, "Right-click menu", "A right click on a path, an address, an IP or a hash shows what can be done with it.", "1", ON_OFF, b(config.link_menu)),
         row(PROJECTS, "project_file", "style", false, ".brash of each project", "A .brash file in a directory gives it its own aliases and segments, after you trust it (brash-trust).", "1", ON_OFF, b(config.project_file)),
+        extra(GIT, "git_message", true, "Commit message", "Where the message of a commit is written in brash-git: in a box with the changes under it, or in your editor.", &[("box", "in a box"), ("editor", "in your editor")]),
+        extra(GIT, "git_recent", false, "Recent commits", "How many commits brash-git shows on its first screen.", &[("0", "none"), ("5", "5"), ("10", "10"), ("25", "25")]),
+        extra(GIT, "git_refresh", false, "Look again every", "brash-git sees what changes outside of it. Seconds between two looks.", &[("0", "only with g"), ("1", "1 s"), ("3", "3 s"), ("10", "10 s")]),
+        extra(GIT, "git_confirm", false, "Ask before discarding", "x asks before it discards a change (Z brings it back). Deleting a file git does not know is always asked.", ON_OFF),
+        extra(GIT, "git_words", false, "Mark what changed", "In a line that changed, the part that is different stands out.", ON_OFF),
         row(TMUX, "tmux_title", "style", false, "Name of the window", "Inside tmux, the window has the name of the program brash is running.", "1", ON_OFF, b(config.tmux_title)),
         row(TMUX, "tmux_mark", "style", true, "…its mark", "What goes before that name, to tell that the window is in brash.", "◆", &[("◆", "◆"), ("❯", "❯"), ("", "nothing")], &config.tmux_mark),
         row(TMUX, "tmux_done", "style", false, "…how it went", "A long command that ends while its window is out of sight puts ✓ or ✗ in the name, until you are back.", "1", ON_OFF, b(config.tmux_done)),
@@ -324,6 +350,9 @@ fn rows(config: &Config) -> Vec<Row> {
         key("panes", "tmux panes", "The panes of tmux with brash, to go to one (brash-panes).", "alt+w", &[("ctrl+alt+w", "Ctrl+Alt+W"), ("f7", "F7")]),
         key("beside", "Run beside", "The line runs in a tmux pane beside this one (brash-beside).", "alt+x", &[("ctrl+alt+x", "Ctrl+Alt+X"), ("f8", "F8")]),
         key("recipes", "Recipes", "The recipes you keep (recipe add NAME command with {{holes}}), to choose one and fill it in.", "alt+r", &[("ctrl+alt+r", "Ctrl+Alt+R"), ("f6", "F6")]),
+        key("git", "Git", "The repository on a screen of its own: stage, commit, branches, log... (brash-git).", "alt+g", &[("ctrl+alt+g", "Ctrl+Alt+G"), ("f9", "F9")]),
+        key("clips", "Copied before", "What was copied from brash, to paste it again (brash-clips).", "alt+k", &[("ctrl+alt+k", "Ctrl+Alt+K"), ("f10", "F10")]),
+        key("ports", "Ports", "Which program has each port (brash-ports).", "alt+n", &[("ctrl+alt+n", "Ctrl+Alt+N"), ("f11", "F11")]),
         key("sudo", "Sudo", "sudo before what is written, or taken off if it is there; on an empty line, the last command with sudo, to see before it runs.", "alt+s", &[("ctrl+alt+s", "Ctrl+Alt+S"), ("f3", "F3")]),
         key("jobs", "Jobs", "The jobs in the background: bring one back, send it behind, end it.", "alt+j", &[("ctrl+alt+j", "Ctrl+Alt+J"), ("f2", "F2")]),
         key("history_up", "History up by prefix", "↑ through the commands that begin like what is written (up: the arrow alone).", "alt+up", &[("up", "↑ alone"), ("ctrl+alt+up", "Ctrl+Alt+↑")]),
@@ -809,6 +838,15 @@ impl Screen {
     }
 
     /// What the chosen setting does, as it is with the value chosen.
+    /// The newer options, as they are chosen now on the screen.
+    fn extras_now(&self) -> crate::extras::Extras {
+        let mut o = crate::extras::Extras::default();
+        for r in self.rows.iter().filter(|r| crate::extras::Extras::KEYS.contains(&r.key)) {
+            let _ = o.set(r.key, &r.options[r.at].0);
+        }
+        o
+    }
+
     fn example(&self, at: Rect, buf: &mut Buffer, t: u64) {
         let th = crate::theme::colors();
         let look = crate::look::get();
@@ -1012,6 +1050,78 @@ impl Screen {
                     "tmux_windows_click" => said(on, "a click on one goes to it", "a click does nothing"),
                     _ => said(true, "(you are in the window 1)", ""),
                 });
+            }
+            k if k.starts_with("bar_shape") => {
+                let mut o = self.extras_now();
+                let _ = o.set(k, v);
+                // (its other rows say nothing with no shape)
+                if k != "bar_shape" && o.shape == crate::extras::Shape::None {
+                    o.shape = crate::extras::Shape::Block;
+                }
+                use crate::prompt::{Role, Seg};
+                let seg = |text: &str, role| Seg { text: text.into(), role };
+                let p = [seg("you", Role::User), seg(" ", Role::Plain), seg("~/brash", Role::Cwd), seg(" ", Role::Plain), seg("main", Role::Git(crate::git::GitState::Clean)), seg(" ", Role::Plain), seg("12:30", Role::Time)];
+                if o.shape == crate::extras::Shape::None {
+                    lines.push(Line::from(crate::ui::prompt_spans(&p)));
+                } else {
+                    lines.push(Line::from(crate::shapes::cut(&p, 0, &o).into_iter().map(|p| Span::styled(p.text, p.style)).collect::<Vec<_>>()));
+                }
+                lines.push(match k {
+                    "bar_shape_rows" => said(true, &format!("  {}", r.options[r.at].1), ""),
+                    _ => said(matches!(o.shape, crate::extras::Shape::None | crate::extras::Shape::Block | crate::extras::Shape::Fade), "", "  (squares at the ends: the terminal has no Nerd Font)"),
+                });
+            }
+            "images" | "image_rows" => {
+                let faded = |n: usize| Line::from((0..n).map(|i| Span::styled("▀", Style::default().fg(crate::look::mix(th.accent, th.warn, i as f32 / n as f32)).bg(crate::look::mix(th.path, th.error, i as f32 / n as f32)))).collect::<Vec<_>>());
+                if v == "0" {
+                    lines.push(said(true, "only the names of the files", ""));
+                } else {
+                    lines.push(faded(22));
+                    lines.push(faded(22));
+                    lines.push(said(r.key == "images", "  sunset.png · 1920×1080 · PNG", &format!("  up to {v} rows")));
+                }
+            }
+            k if k.starts_with("impact") => {
+                lines.push(Line::from(vec![prompt(), Span::raw("rm *.log")]));
+                lines.push(match (k, v) {
+                    ("impact", "0") => said(true, "  nothing is said", ""),
+                    ("impact", "line") => warn("  14 files · 315.0 KB", false),
+                    ("impact_confirm", "0") => said(true, "  one Enter runs it", ""),
+                    ("impact_confirm", n) => warn(&format!("  from {n}: Enter again runs it"), false),
+                    ("impact_commands", c) => said(true, &format!("  {c}"), ""),
+                    _ => warn("  ┌ rm · 14 files · 315.0 KB ┐", true),
+                });
+                if k == "impact_rows" {
+                    lines.push(said(true, &format!("  and {v} of their names"), ""));
+                }
+            }
+            k if k.starts_with("calc") => {
+                let mut o = self.extras_now();
+                let _ = o.set(k, v);
+                let sum = match k {
+                    "calc_kb" => "4096 KB",
+                    "calc_decimals" => "2 / 3",
+                    _ => "3GB / 12MB/s",
+                };
+                let done = crate::calc::work_out(sum, &o, None).map(|d| d.text).unwrap_or_default();
+                lines.push(Line::from(vec![prompt(), Span::raw(format!("{} {sum}", o.calc_prefix)), Span::styled(if o.calc { format!(" = {done}") } else { String::new() }, Style::default().fg(th.accent).bold())]));
+                if k == "calc_copy" {
+                    lines.push(said(on, "  Copied the result", "  the result is only written"));
+                }
+            }
+            "clip_history" => lines.push(said(v != "0", &format!("the last {v} things copied (Alt+K)"), "nothing is kept")),
+            "slow_note" => {
+                let factor = v.parse().unwrap_or(0.0);
+                lines.push(Line::from(vec![prompt(), Span::raw("make")]));
+                lines.push(Line::from(vec![Span::styled("✓ 40s", Style::default().fg(th.success)), Span::styled(crate::progress::slower(12_000, 40_000, factor).map_or(String::new(), |t| format!("  · {t}")), Style::default().fg(th.warn))]));
+            }
+            "git_message" => lines.push(said(v == "box", "c c opens a box, ^S commits", "c c opens your editor")),
+            "git_recent" => lines.push(said(v != "0", &format!("▾ Recent commits {v}"), "(l l shows the log)")),
+            "git_refresh" => lines.push(said(v != "0", &format!("it looks every {v} s"), "g looks again")),
+            "git_confirm" => lines.push(if on { warn("Discard this piece of main.rs?  y  n", false) } else { said(true, "discarded · Z brings it back", "") }),
+            "git_words" => {
+                lines.push(Line::from(vec![Span::styled("-let a = ", Style::default().fg(th.error)), Span::styled("2", if on { Style::default().fg(th.error).add_modifier(Modifier::REVERSED) } else { Style::default().fg(th.error) })]));
+                lines.push(Line::from(vec![Span::styled("+let a = ", Style::default().fg(th.success)), Span::styled("40", if on { Style::default().fg(th.success).add_modifier(Modifier::REVERSED) } else { Style::default().fg(th.success) })]));
             }
             "tmux_state" | "tmux_panes_all" => {
                 lines.push(Line::from("▸ work:2.1  ⏳ make -j8      ~/api   1m12s"));
@@ -1438,6 +1548,9 @@ pub fn apply_to(config: &mut Config, changes: &[Edit]) {
             "tmux_done" => config.tmux_done = on,
             k if crate::tmux::Options::KEYS.contains(&k) => {
                 let _ = config.tmux.set(k, v);
+            }
+            k if crate::extras::Extras::KEYS.contains(&k) => {
+                let _ = config.extras.set(k, v);
             }
             "shell_ready" => config.shell_ready = on,
             "completion_keep" => config.completion_keep = on,

@@ -118,7 +118,7 @@ fn boxed(buf: &mut Buffer, x: u16, w: u16, rows: Vec<Line<'static>>, footer: Str
     area.y
 }
 
-fn completions(app: &App, buf: &mut Buffer) -> Option<u16> {
+fn completions(app: &App, buf: &mut Buffer) -> Option<Rect> {
     let (cols, avail) = (buf.area.width, buf.area.height);
     if !app.list_shown() || avail < 3 || cols < 8 {
         return None;
@@ -170,7 +170,153 @@ fn completions(app: &App, buf: &mut Buffer) -> Option<u16> {
             Line::from(spans)
         })
         .collect();
-    Some(boxed(buf, x, w, rows, footer))
+    let y = boxed(buf, x, w, rows, footer);
+    Some(Rect::new(x, y, w, buf.area.bottom() - y))
+}
+
+/// The least and the most columns of a picture.
+const PICTURE_COLS: (u16, u16) = (20, 80);
+
+/// Where the picture of the file that is chosen goes: next to the list, on the side with more room, or above it. The
+/// area for its box, and the most columns and rows of the picture itself.
+pub fn picture_room(app: &App, cols: u16, avail: u16) -> Option<(Rect, (u16, u16))> {
+    if avail < 6 || cols < PICTURE_COLS.0 + 2 {
+        return None;
+    }
+    let list = completions(app, &mut Buffer::empty(Rect::new(0, 0, cols, avail))).unwrap_or_default();
+    let most = (app.config.extras.image_rows as u16).min(crate::picture::MOST);
+    let (left, right) = (list.x, cols - (list.x + list.width));
+    let needs = PICTURE_COLS.0 + 3;
+    let area = if list.width == 0 {
+        Rect::new(0, 0, cols, avail)
+    } else if right >= needs && (right >= left || right >= 60) {
+        Rect::new(list.right() + 1, 0, right - 1, avail)
+    } else if left >= needs {
+        Rect::new(0, 0, left - 1, avail)
+    } else if list.y >= 6 {
+        Rect::new(0, 0, cols, list.y)
+    } else {
+        return None;
+    };
+    Some((area, ((area.width - 2).min(PICTURE_COLS.1), (area.height - 2).min(most))))
+}
+
+/// The box of the picture and the cells of the picture in it.
+fn picture_box(app: &App, cols: u16, avail: u16) -> Option<(std::sync::Arc<crate::picture::Picture>, Rect, Rect)> {
+    let p = app.picture(avail)?;
+    let (area, _) = picture_room(app, cols, avail)?;
+    // what is known of it is on the lower edge: it has to fit
+    let w = (p.cols.max(width(&p.about) as u16 + 2) + 2).min(area.width);
+    let h = p.rows.max(1) + 2;
+    // next to the list, on its side; above it, where it begins
+    let x = if area.x > 0 || area.width == cols { area.x } else { area.right() - w };
+    let frame = Rect::new(x, area.bottom().saturating_sub(h), w, h);
+    let inside = Rect::new(frame.x + 1 + (w - 2).saturating_sub(p.cols) / 2, frame.y + 1, p.cols, p.rows);
+    Some((p, frame, inside))
+}
+
+/// The picture on the screen, and where.
+pub fn picture_at(app: &App, cols: u16, avail: u16) -> Option<(std::sync::Arc<crate::picture::Picture>, Rect)> {
+    let list_open = app.palette.is_none() && app.recall.is_none();
+    picture_box(app, cols, avail).filter(|_| list_open).map(|(p, _, at)| (p, at))
+}
+
+fn picture_frame(app: &App, buf: &mut Buffer) -> Option<u16> {
+    let (p, frame, _) = picture_box(app, buf.area.width, buf.area.height)?;
+    let theme = crate::theme::colors();
+    let name = p.want.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let room = frame.width.saturating_sub(4) as usize;
+    let mut block = Block::default().borders(Borders::ALL).border_type(crate::look::get().border).border_style(Style::default().fg(theme.border)).title_top(Line::from(Span::styled(format!(" {} ", cut(&name, room)), Style::default().fg(theme.accent).bold())));
+    let mut inside = Vec::new();
+    if p.cols > 0 {
+        block = block.title_bottom(Line::from(Span::styled(cut(&format!(" {} ", p.about), room + 2), Style::default().dim())).right_aligned());
+    } else {
+        inside.push(Line::from(Span::styled(cut(&p.about, room + 2), Style::default().dim())).centered());
+    }
+    Clear.render(frame, buf);
+    Paragraph::new(inside).block(block).render(frame, buf);
+    Some(frame.y)
+}
+
+/// Is what the line would touch shown in a box? (Only if nothing else is.)
+pub fn shows_impact(app: &App) -> bool {
+    app.config.extras.impact == crate::extras::Impact::Panel
+        && app.palette.is_none()
+        && app.recall.is_none()
+        && app.explain.is_none()
+        && !app.list_shown()
+        && app.blocks.selected.is_none()
+        && app.impact().is_some()
+}
+
+/// The files the line would touch: how many, how big, and which.
+fn impact(app: &App, buf: &mut Buffer) -> Option<u16> {
+    if !shows_impact(app) {
+        return None;
+    }
+    let seen = app.impact()?;
+    let (cols, avail) = (buf.area.width as usize, buf.area.height as usize);
+    if avail < 4 || cols < 24 {
+        return None;
+    }
+    let theme = crate::theme::colors();
+    let color = if seen.loses() && !seen.items.is_empty() { theme.error } else { theme.warn };
+    let faint = Style::default().dim();
+    let room = app.config.extras.impact_rows.min(avail - 3);
+    // what is overwritten first, and then the biggest: what one would regret
+    let mut items: Vec<&crate::impact::Item> = seen.items.iter().collect();
+    items.sort_by_key(|i| (!i.over, std::cmp::Reverse(i.dir), std::cmp::Reverse(i.bytes)));
+    let total = items.len() + seen.missing.len();
+    let fits = if total > room { room - 1 } else { room };
+    let home = dirs::home_dir().map(|h| h.to_string_lossy().to_string()).unwrap_or_default();
+    let mut rows: Vec<(String, Style, String)> = items
+        .iter()
+        .take(fits)
+        .map(|i| {
+            let name = match i.name.strip_prefix(&home).filter(|r| !home.is_empty() && r.starts_with('/')) {
+                Some(rest) => format!("~{rest}"),
+                None => i.name.clone(),
+            };
+            let name = if i.dir { format!("{}/", name.trim_end_matches('/')) } else { name };
+            let mut about = crate::impact::bytes(i.bytes);
+            if i.dir {
+                about = format!("{} file{} · {about}", i.files, if i.files == 1 { "" } else { "s" });
+            }
+            if i.over {
+                about = format!("overwritten · {about}");
+            }
+            let icon = crate::look::icon(name.trim_end_matches('/'), i.dir);
+            (format!("{icon}{name}"), if i.over { Style::default().fg(theme.error) } else if i.dir { Style::default().fg(theme.path) } else { Style::default() }, about)
+        })
+        .collect();
+    let left = fits.saturating_sub(rows.len());
+    rows.extend(seen.missing.iter().take(left).map(|m| (m.clone(), faint, "not found".to_string())));
+    if total > rows.len() {
+        rows.push((format!("… {} more", total - rows.len()), faint, String::new()));
+    }
+    let title = format!(" {} · {} ", seen.program, seen.summary());
+    let most = cols.min(76) - 4;
+    let names = rows.iter().map(|r| width(&r.0)).max().unwrap_or(0);
+    let abouts = rows.iter().map(|r| width(&r.2)).max().unwrap_or(0);
+    let inner = (names + if abouts > 0 { abouts + 3 } else { 0 }).max(width(&title) + 1).min(most);
+    let lines: Vec<Line<'static>> = rows
+        .into_iter()
+        .map(|(name, style, about)| {
+            let name = cut(&name, inner.saturating_sub(if about.is_empty() { 0 } else { width(&about) + 2 }));
+            let pad = inner.saturating_sub(width(&name) + width(&about));
+            Line::from(vec![Span::styled(format!(" {name}"), style), Span::raw(" ".repeat(pad)), Span::styled(about, faint)])
+        })
+        .collect();
+    let (w, h) = (inner as u16 + 4, lines.len() as u16 + 2);
+    let area = Rect::new(0, buf.area.bottom() - h, w, h);
+    Clear.render(area, buf);
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(crate::look::get().border)
+        .border_style(Style::default().fg(color))
+        .title_top(Line::from(Span::styled(cut(&title, w as usize - 2), Style::default().fg(color).bold())));
+    Paragraph::new(lines).block(block).render(area, buf);
+    Some(area.y)
 }
 
 /// The match of the history panel that is on screen row `row`, if it is on one (`avail`: the rows above the bar).
@@ -383,7 +529,12 @@ pub fn draw(app: &App, buf: &mut Buffer) -> Option<u16> {
     if app.is_running() {
         return None;
     }
-    let covered = palette(app, buf).or_else(|| history(app, buf)).or_else(|| completions(app, buf)).or_else(|| explain(app, buf));
+    let covered = palette(app, buf).or_else(|| history(app, buf)).or_else(|| {
+        // (the picture has its box also when there is one completion, and so no list)
+        let (list, frame) = (completions(app, buf).map(|r| r.y), picture_frame(app, buf));
+        list.into_iter().chain(frame).min()
+    });
+    let covered = covered.or_else(|| explain(app, buf)).or_else(|| impact(app, buf));
     // nothing open and nothing touched for a while: the rain falls over the blank cells
     if covered.is_none() {
         let rows = buf.area.height.saturating_sub(block_help_rows(app, buf.area.width, buf.area.height));
@@ -396,6 +547,10 @@ pub fn draw(app: &App, buf: &mut Buffer) -> Option<u16> {
     if let (Some(from), Some(level)) = (covered, app.panel_level()) {
         let area = buf.area;
         crate::look::fade_cells(buf, Rect::new(area.x, from, area.width, area.bottom().saturating_sub(from)), level);
+    }
+    // (after that: the color of its cells is not a color)
+    if let Some((p, at)) = picture_at(app, buf.area.width, buf.area.height) {
+        p.draw(at, buf);
     }
     covered
 }

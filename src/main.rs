@@ -1,6 +1,12 @@
 mod actions;
 mod app;
 mod beside;
+mod calc;
+mod extras;
+mod impact;
+mod picture;
+mod ports;
+mod shapes;
 mod fish;
 mod grab;
 mod ready;
@@ -47,6 +53,7 @@ mod asking;
 mod ask;
 mod sessions;
 mod look;
+mod magit;
 
 mod project;
 mod danger;
@@ -54,9 +61,11 @@ mod stats;
 mod summary;
 mod doctor;
 mod git;
+mod gitrepo;
 mod history;
 mod line_buffer;
 mod links;
+mod live;
 mod multiline;
 mod net;
 mod panel;
@@ -459,6 +468,7 @@ fn view_signature(app: &App) -> u64 {
     // the list that is open, the one chosen in it, and what is shown of it
     app.palette.as_ref().map(|p| (p.selected, &p.query, p.preview_lines())).hash(&mut h);
     app.block_hint().hash(&mut h);
+    (app.sum_text(), app.impact_hint()).hash(&mut h);
     app.watch_hint().hash(&mut h);
     app.eta_text().hash(&mut h);
     (&app.typing_next, &app.queue).hash(&mut h);
@@ -824,6 +834,30 @@ fn on_own_screen<T>(terminal: &mut Term, app: &mut App, view: impl FnOnce() -> i
     taken
 }
 
+/// `brash-git`: the repository on a screen of its own.
+fn show_magit(terminal: &mut Term, app: &mut App, ask: &str) -> io::Result<()> {
+    let Some(top) = git::repo_top(&app.cwd) else { return Ok(()) };
+    let o = &app.config.extras;
+    let options = magit::Options { recent: o.git_recent, refresh: o.git_refresh, message_box: o.git_message_box, confirm: o.git_confirm, words: o.git_words };
+    let copied_text = on_own_screen(terminal, app, || magit::View::new(top, options).show(ask))?;
+    if let Some(text) = copied_text {
+        // (it was sent to the terminal as it was copied: here it is only kept)
+        app.keep_clip(&text);
+        app.last_copied = Some(text);
+    }
+    app.git_branch = git::get_git_branch(&app.cwd);
+    app.refresh_git_state();
+    Ok(())
+}
+
+/// The pixels of a cell, or what is usual if the terminal does not say.
+fn cell_size() -> (u16, u16) {
+    match crossterm::terminal::window_size() {
+        Ok(w) if w.columns > 0 && w.rows > 0 && w.width / w.columns >= 3 && w.height / w.rows >= 6 => (w.width / w.columns, w.height / w.rows),
+        _ => (10, 20),
+    }
+}
+
 /// `brash-config`: settings with examples; what is chosen is written in `brash.conf` all at once.
 fn show_settings(terminal: &mut Term, app: &mut App, ask: &str) -> io::Result<()> {
     let screen = settings::Screen::new(&app.config, ask);
@@ -896,7 +930,7 @@ fn panel_signature(app: &App) -> Option<u64> {
     if app.is_running() {
         return None;
     }
-    if app.recall.is_none() && app.completions.is_empty() && app.palette.is_none() && app.explain.is_none() {
+    if app.recall.is_none() && app.completions.is_empty() && app.palette.is_none() && app.explain.is_none() && !panel::shows_impact(app) {
         // nothing open: the rain, if it is falling
         return app.idle_view().map(|v| {
             let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -908,6 +942,12 @@ fn panel_signature(app: &App) -> Option<u64> {
     app.panel_level().map(|l| (l * 12.0) as u8).hash(&mut h);
     (&app.completions, app.completion_idx, app.completion_chosen, &app.input_chars, app.term_cols).hash(&mut h);
     app.explain.as_ref().map(|e| (&e.of, app.input_cursor)).hash(&mut h);
+    if let Some(p) = app.picture(app.panel_room) {
+        (p.id, p.ready).hash(&mut h);
+    }
+    if let Some(seen) = app.impact().filter(|_| panel::shows_impact(app)) {
+        (seen.summary(), seen.items.len(), seen.items.first().map(|i| &i.name), seen.items.last().map(|i| &i.name)).hash(&mut h);
+    }
     if let Some(p) = &app.recall {
         (&p.query, p.selected, p.matches.len(), p.scope.name()).hash(&mut h);
     }
@@ -920,6 +960,8 @@ fn panel_signature(app: &App) -> Option<u64> {
 /// Paint the floating panel, or take it away, if it changed. Only the rows it covers (or covered)
 /// are written, so whatever else is on the screen stays.
 fn sync_panel(terminal: &mut Term, app: &mut App) -> io::Result<()> {
+    use std::io::Write;
+    app.panel_room = terminal.get_frame().area().y;
     let sig = panel_signature(app);
     if sig == app.panel_sig {
         return Ok(());
@@ -932,12 +974,29 @@ fn sync_panel(terminal: &mut Term, app: &mut App) -> io::Result<()> {
     let reg = region(app, cols, avail, app.scroll_off);
     if let Some(from) = reg.covered.into_iter().chain(app.panel_top).min() {
         let rows = (from.min(avail) as usize * cols as usize)..reg.buf.content().len();
+        let seen = panel::picture_at(app, cols, avail);
+        let before = app.picture_sent;
+        let sends = seen.as_ref().and_then(|(p, _)| Some((p.id, p.to_send()?)));
         execute!(io::stdout(), crossterm::terminal::BeginSynchronizedUpdate)?;
+        // (the terminal has it before the cells that show it are written)
+        if let Some((id, (data, tmux))) = &sends {
+            if before != Some((*id, *tmux)) {
+                io::stdout().write_all(data)?;
+            }
+        }
+        app.picture_sent = sends.map(|(id, (_, tmux))| (id, tmux));
         terminal.backend_mut().draw(rows.map(|i| {
             let (x, y) = reg.buf.pos_of(i);
             (x, y, &reg.buf.content()[i])
         }))?;
         Backend::flush(terminal.backend_mut())?;
+        if let Some(data) = seen.and_then(|(p, at)| p.to_write(at)) {
+            io::stdout().write_all(&data)?;
+        }
+        // the one of before is not on the screen any more
+        if let Some((id, tmux)) = before.filter(|b| app.picture_sent != Some(*b)) {
+            io::stdout().write_all(&picture::forget(id, tmux))?;
+        }
         execute!(io::stdout(), crossterm::terminal::EndSynchronizedUpdate)?;
     }
     app.panel_top = reg.covered;
@@ -1560,6 +1619,7 @@ fn copy_text(app: &mut App, text: String, done: &str) {
             let mut out = io::stdout();
             let _ = out.write_all(&seq);
             let _ = out.flush();
+            app.keep_clip(&text);
             app.last_copied = Some(text);
             app.show_toast(done.to_string());
         }
@@ -1810,6 +1870,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // queue grew by gigabytes in seconds.
     let (pty_tx, pty_rx) = mpsc::sync_channel::<BrashEvent>(PTY_QUEUE);
     let mut app = App::new(cols, rows, pty_tx);
+    app.cell = cell_size();
     // `fixed_bar`: the wheel is brash's, to scroll the output while the bar stays
     if app.config.fixed_bar {
         mouse_reporting(true);
@@ -1973,6 +2034,10 @@ fn run_loop(
             on_own_screen(terminal, app, || view.show())?;
             last_sig = None;
         }
+        if let Some(ask) = app.magit.take() {
+            show_magit(terminal, app, &ask)?;
+            last_sig = None;
+        }
         if let Some(view) = app.json.take() {
             show_json(terminal, app, view)?;
             last_sig = None;
@@ -2078,6 +2143,7 @@ fn run_loop(
             // (even just cursor moves) makes many terminals jump back to the bottom,
             // which breaks scrolling the scrollback with the mouse wheel.
             app.update_preview();
+            app.tick_impact();
             let sig = view_signature(app);
             // (the bar is drawn again with new output too: it shows things the signature does not,
             // like the jobs; the terminal is only sent what changed)
@@ -2226,6 +2292,7 @@ fn run_loop(
                 if (new_cols, new_rows) != (app.term_cols, app.term_rows) {
                     app.term_cols = new_cols;
                     app.term_rows = new_rows;
+                    app.cell = cell_size();
                     if let Some(ref h) = app.pty_handle {
                         h.resize(new_cols, new_rows);
                     }
@@ -2334,6 +2401,7 @@ fn run_loop(
                     (app.panel_sig, app.panel_top) = (None, None);
                     app.term_cols = new_cols;
                     app.term_rows = new_rows;
+                    app.cell = cell_size();
                     if let Some(ref h) = app.pty_handle {
                         h.resize(new_cols, new_rows);
                     }

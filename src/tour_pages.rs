@@ -100,6 +100,18 @@ pub const TOPICS: &[Topic] = &[
 
     // ── Writing ─────────────────────────────────────────────────────────────────────────
     Topic {
+        name: "Before Enter",
+        group: WRITING,
+        about: "Which files an rm touches, sums on the line, what you copied before.",
+        pages: &[Page {
+            title: "Seen before it runs",
+            text: "While you write rm, mv, cp or chmod, a box says which files it touches. A line that begins with = is a sum. An image chosen with Tab is shown next to the list.",
+            keys: &[("= 6*7", "a sum; → puts it on the line"), ("Alt+K", "what you copied before"), ("Alt+N", "which program has each port")],
+            demo: &[Type("rm *.log"), Out("* rm · 14 files · 315.0 KB"), Out("   log14.log   42.0 KB"), Out("   log13.log   39.0 KB"), Pause(900), Run, Type("= 3GB / 12MB/s"), Out("* = 4 min 10 s")],
+            example: "= 3GB / 12MB/s",
+        }],
+    },
+    Topic {
         name: "Completion with Tab",
         group: WRITING,
         about: "Names, options and subcommands, and what your programs know: branches, containers, pods, hosts.",
@@ -385,6 +397,18 @@ pub const TOPICS: &[Topic] = &[
     },
 
     // ── Running ─────────────────────────────────────────────────────────────────────────
+    Topic {
+        name: "Git",
+        group: RUNNING,
+        about: "The repository on a screen of its own: stage, commit, branches, rebases, stashes.",
+        pages: &[Page {
+            title: "Git with one key",
+            text: "brash-git, or Alt+G, shows what changed. Tab unfolds a file down to its lines, and one key stages, discards or commits what is under the cursor. ? shows all the keys.",
+            keys: &[("Tab", "unfold, fold"), ("s  u  x", "stage · unstage · discard"), ("v", "choose lines"), ("c  b  r  z", "commit · branch · rebase · stash"), ("P  F", "push · pull")],
+            demo: &[Key("Alt+G"), Out("* ▾ Changes 1"), Out("   ▸ modified  src/lib.rs  +2 -1"), Pause(600), Key("s"), Out("* ▾ Staged 1"), Out("   ▸ modified  src/lib.rs  +2 -1"), Pause(500), Key("c"), Key("c"), Out("~ write the message, Ctrl+S commits")],
+            example: "brash-git",
+        }],
+    },
     Topic {
         name: "A shell that stays",
         group: RUNNING,

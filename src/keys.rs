@@ -673,6 +673,10 @@ impl App {
     fn enter(&mut self) -> bool {
         let line: String = self.input_chars.iter().collect();
         let fish = crate::executor::shell().ends_with("fish");
+        // a sum is no command: nothing of what follows is for it
+        if crate::calc::asked(&line, &self.config.extras).is_some() {
+            return self.submit();
+        }
         let empty_line = line.ends_with('\n') && self.input_cursor == self.input_chars.len();
         if !fish && !empty_line && !line.trim().is_empty() && crate::multiline::unfinished(&line) {
             self.input_cursor = self.input_chars.len();
@@ -708,6 +712,12 @@ impl App {
             self.show_toast("this changes something and a context is in red (prod) · Enter again runs it");
             return false;
         }
+        // it would take away a lot of files (`impact_confirm`)
+        if let Some(said) = self.too_many(&line) {
+            self.danger_asked = Some(line);
+            self.show_toast(said);
+            return false;
+        }
         self.danger_asked = None;
         self.submit()
     }
@@ -719,7 +729,7 @@ impl App {
             KeyCode::Up => self.nav_history(true, false),
             KeyCode::Down => self.nav_history(false, false),
             KeyCode::Left => self.input_cursor = self.input_cursor.saturating_sub(1),
-            KeyCode::Right | KeyCode::End if self.accept_preview() => {}
+            KeyCode::Right | KeyCode::End if self.take_sum() || self.accept_preview() => {}
             KeyCode::Right => self.input_cursor = (self.input_cursor + 1).min(self.input_chars.len()),
             KeyCode::Home => self.input_cursor = crate::multiline::bounds(&self.input_chars, self.input_cursor).0,
             KeyCode::End => self.input_cursor = crate::multiline::bounds(&self.input_chars, self.input_cursor).1,

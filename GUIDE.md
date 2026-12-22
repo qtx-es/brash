@@ -385,6 +385,8 @@ commands: each command is a fresh `shell -c`, unless you turn on the
 | `brash-every [TIME] COMMAND` | [run it again and again](#running-a-command-again-and-again), saying what changed |
 | `brash-stats`, `brash-grep`, `brash-trust`, `brash-doctor` | what the history says of you; lines of the output that match; a project's `.brash`; what the terminal does |
 | `brash-win`, `brash-send`, `brash-panes`, `brash-beside`, `brash-grab` | [windows and panes of tmux](#tmux) |
+| `brash-git [log\|commit\|branch...]` | [the repository on a screen](#git-on-a-screen-of-its-own): stage, commit, branches, rebases... (`Alt+G`) |
+| `brash-clips`, `brash-ports [words]` | [what you copied before](#what-you-copied-before) (`Alt+K`); [which program has each port](#which-program-has-a-port) (`Alt+N`) |
 | `brash-alias`, `brash-notify` | [short names](#short-names-for-long-commands) and [being told](#telling-you-when-a-command-ends) |
 | `recipe` | your [commands with holes](#recipes) |
 | `brash-themes` | the [gallery of themes](#choosing-one-and-base16-schemes) |
@@ -793,6 +795,18 @@ directory you are in.
 a block). `brash-copy -c` copies the command itself, and a number goes further back: `brash-copy 2` is
 the output of the command before the last one, `brash-copy -c 3` the command of the third.
 
+### What you copied before
+
+`brash-clips` (`Alt+K`) lists the last things copied from brash (blocks, words, a click, the mouse, a hash in `brash-git`), the last
+one first: write to find one, `Enter` puts it on your line, `Ctrl+Y` copies it again. They are kept in memory only, and go away when
+brash ends. `clip_history` says how many (50); `0` keeps none.
+
+### Which program has a port
+
+`brash-ports` (`Alt+N`) lists the ports something listens on: the program, its directory and its number, yours first. Write to find
+one (`brash-ports 8080` begins there); `Enter` on it offers what can be done: open it in the browser, go to its directory, end the
+program, end it by force. Of the programs of other users only the port is known.
+
 ### Pinning a block
 
 `p` on a block, or `brash-pin`, keeps what it printed just above the bar (a third of the screen at
@@ -930,6 +944,87 @@ path. The hosts you have connected to come first, the latest first, with how lon
 the rest follow as they are in the files. It works with `user@` written first, and after options that take a value (`ssh -p 22 `) only
 where a host goes.
 
+### Git on a screen of its own
+
+`brash-git` (`Alt+G`) shows the repository you are in, in the way of [magit](https://magit.vc): what is untracked, changed and staged,
+the stashes, what is to pull and to push, and the last commits. `Tab` unfolds a file into its pieces, and each piece into its lines,
+with the part that changed marked. `?` shows all the keys; the ones for the place you are in are always on the last line.
+
+| Key | What it does |
+|---|---|
+| `↑` `↓`, `n` `p`, `Space` | line by line; next and previous heading; a page |
+| `Tab`, `→`, `←`, `Shift+Tab` | unfold, fold; all the sections |
+| `/` | search |
+| `s`, `u` | stage and unstage what is under the cursor: a section, a file, a piece. `S` and `U`: everything |
+| `v` | choose lines, and then `s`, `u` or `x` works on those alone |
+| `x`, `Z` | discard (it asks first); bring back what was last discarded |
+| `Enter`, `e` | open the file at that line in your editor, or see the commit or the stash |
+| `c` | commit, amend, extend, reword, fixup. The message is written in a box: `Ctrl+S` commits |
+| `b`, `m`, `r`, `t`, `z` | branches, merge, rebase, tags, stashes |
+| `A`, `V`, `X` | cherry-pick, revert, reset |
+| `P`, `F`, `f`, `M` | push, pull, fetch, remotes |
+| `l`, `d` | log, differences |
+| `C`, `o`, `B` | go on, skip or abort what is half done; take ours or theirs in a conflict; bisect |
+| `i`, `y` | ignore the file; copy the hash, the name... |
+| `$`, `!`, `g` | what git was told and what it said; any git command; look again |
+| `q` | back, and out |
+
+In a menu, `-` and a letter turns an option on (`c` `-a` `c` commits all the changes), as in magit. `r` on a commit rewords it, squashes
+it or drops it without editing a list. What needs a terminal (your editor, a passphrase) is given one. `brash-git log`,
+`brash-git commit` and the like open there at once; `Tab` lists them.
+
+| Option in `[style]` | Default | What |
+|---|---|---|
+| `git_message` | `box` | where a message is written: `box`, with the changes under it, or `editor` |
+| `git_recent` | `10` | commits on the first screen (`0`: none) |
+| `git_refresh` | `3` | seconds between two looks at what changed outside (`0`: only with `g`) |
+| `git_confirm` | `1` | `0` discards without asking (`Z` still brings it back). Deleting a file that git does not know is always asked |
+| `git_words` | `1` | mark the part of a line that changed |
+
+### See before running
+
+While you write `rm`, `rmdir`, `mv`, `cp`, `chmod`, `chown`, `shred`, `truncate`, `unlink` or `git clean`, a box says how many files it
+touches, how big they are and which, those that would be overwritten first. The command is not run to know it: brash reads the
+line and looks its patterns up (`git clean` is asked with its own `--dry-run`). A line with something it cannot know without running it (`$(...)`) gets no box.
+
+| Option in `[style]` | Default | What |
+|---|---|---|
+| `impact` | `panel` | `panel`, the box; `line`, a few words at the end of the line; `0`, nothing |
+| `impact_rows` | `8` | files in the box at most |
+| `impact_commands` | all of them | the commands it looks at, separated by spaces |
+| `impact_confirm` | `0` | from this many files on, what deletes needs `Enter` twice (`0`: never) |
+
+### Sums on the line
+
+A line that begins with `=` is a sum, and its result shows as you write it. `Enter` prints it, `→` puts it on the line, and `ans` is
+the last one.
+
+| You write | You get |
+|---|---|
+| `= 1920*0.75` | `1440` |
+| `= 3GB / 12MB/s` | `4 min 10 s` |
+| `= 100Mbps to MB/s` | `12.5 MB/s` |
+| `= 1h 30min + 45min` | `2 h 15 min` |
+| `= 0xff`, `= 255 to hex` | `255`, `0xff` |
+| `= 200 - 10%` | `180` |
+| `= sqrt(16) + max(1, 5, 3)` | `9` |
+| `= 10 km in mi` | `6.2137 mi` |
+
+| Option in `[style]` | Default | What |
+|---|---|---|
+| `calc` | `1` | `0` turns it off |
+| `calc_prefix` | `=` | what begins a sum |
+| `calc_decimals` | `4` | decimals at most |
+| `calc_kb` | `1000` | what a KB is: `1000` or `1024` bytes (a KiB is always 1024) |
+| `calc_copy` | `0` | `1`: `Enter` copies the result too |
+
+### Pictures in the list of `Tab`
+
+An image (PNG, JPEG, GIF, WebP, BMP) that you choose in the list of `Tab` is shown next to it, with its size. In kitty, Ghostty,
+WezTerm and iTerm2 it is the picture itself; in the others, blocks of color. Inside tmux the picture needs
+`set -g allow-passthrough on` and kitty or Ghostty outside; without them, blocks. `images` is `auto`, `kitty`, `iterm`, `blocks` or `0`
+(off), and `image_rows` how tall it may be (14).
+
 ### tmux
 
 Where brash runs in tmux it works with it:
@@ -989,6 +1084,11 @@ say nothing) and says under the bar, after each run, if the output **changed** (
 the same. `Esc` on an empty line (or `brash-every stop`) ends it. Unlike `brash-watch`, which waits for
 a file to change, this one goes by the clock.
 
+### Slower than usual
+
+A command that takes much longer than the times before says so next to its result: `✓ 40s · usually 12s (3.3× slower)`. `slow_note` is
+how many times its usual time it has to take (`2`), and it has to be at least two seconds more. `0` never says it.
+
 ### Telling you when a command ends
 
 A command that takes more than `notify_after` seconds (30 if you say nothing) and ends **while the
@@ -1035,6 +1135,9 @@ history_up = "alt+up"                             # ↑ through the commands tha
 history_down = "alt+down"
 panes = "alt+w"                                   # the panes of tmux with brash (only inside tmux)
 beside = "alt+x"                                  # run the line in a pane beside (only inside tmux)
+git = "alt+g"                                     # brash-git
+clips = "alt+k"                                   # what was copied before
+ports = "alt+n"                                   # which program has each port
 ```
 
 A key is its modifiers (`ctrl`, `alt`, `shift`) and a name, joined with `+`: `alt+left`, `ctrl+shift+k`,
@@ -1257,6 +1360,8 @@ is `\x{kube}`), `ttl` (seconds a result is reused) and `copy` (the segments a cl
 | `tmux_mark` | `◆` | What goes before that name, to tell that the window is in brash. `""` for nothing. |
 | `tmux_done` | `1` | `0` or `1`: inside tmux, a command that takes longer than `notify_after` and ends while its window is not the one in front puts how it went in the name of the window (`◆ ✓ make`, `◆ ✗ make`) until you are back in it (any key, or the window in front again). |
 | `tmux_state`, `tmux_windows...`, `tmux_panes_all`, `tmux_beside...`, `tmux_grab_lines` | | The rest of what brash does with tmux: they are in [their own table](#tmux). |
+| `bar_shape`, `bar_shape_fill`, `bar_shape_rows`, `bar_shape_gap` | `none` | [Blocks of color](#blocks-of-color) for what is around the bar. |
+| `git_...`, `impact...`, `calc...`, `images`, `image_rows`, `clip_history`, `slow_note` | | Each with what it sets: [git](#git-on-a-screen-of-its-own), [see before running](#see-before-running), [sums](#sums-on-the-line), [pictures](#pictures-in-the-list-of-tab), [copies](#what-you-copied-before), [slower than usual](#slower-than-usual). |
 | `compact_below` | `0` | Columns. In a terminal or tmux pane narrower than this the bar takes `compact_mode` (it is the whole again when it grows). `0`: never. |
 | `compact_mode` | `simple` | What the bar shows when it is that narrow: `simple`, `minimal` or `empty` (never more than `mode` says). |
 | `ssh_border` | `0` | `0` or `1`: the lines of the bar are in the warning color while brash runs in an SSH session (`$SSH_CONNECTION` or `$SSH_TTY`), so that you can tell the machine at a glance. |
@@ -1465,6 +1570,25 @@ bar_under_right  = "up \k"
 ```
 
 ![A custom bar](docs/img/custom-bar.svg)
+
+### Blocks of color
+
+`bar_shape` puts each part of what is around the bar in a block of its color, in the way of Powerline:
+
+| Option in `[style]` | Default | Values |
+|---|---|---|
+| `bar_shape` | `none` | `arrow`, `round`, `slant`, `flame`, `fade`, `block`. The first four need a Nerd Font, or one with the Powerline signs |
+| `bar_shape_fill` | `solid` | `solid`, the color; `soft`, a dark shade with the text in the color; `gradient`, from one color to another like the lines of the bar |
+| `bar_shape_rows` | `around` | `around`, the rows above and under the bar; `lines`, what is on its lines; `all` |
+| `bar_shape_gap` | `0` | `1` sets the blocks apart |
+
+```ini
+bar_shape = round
+bar_shape_fill = soft
+bar_shape_gap = 1
+```
+
+The colors are those of the theme. `brash-config` shows each one as you choose it.
 
 ### Icons
 
@@ -2304,6 +2428,9 @@ python3 scripts/demo.py target/release/brash blocks output   # some of them
 | `src/banner.rs`, `src/fx.rs` | the logo and its animations |
 | `src/tmux.rs` | tmux: the name of the window, what each pane says of itself, the windows on the bar, the list of panes |
 | `src/beside.rs`, `src/grab.rs` | a line run in another pane; the output of another pane |
+| `src/magit.rs`, `src/magit/`, `src/gitrepo.rs` | `brash-git`: its keys, menus and screen; what it knows of a repository |
+| `src/extras.rs`, `src/live.rs` | the options of what follows, and how the bar uses it |
+| `src/impact.rs`, `src/calc.rs`, `src/ports.rs`, `src/picture.rs`, `src/shapes.rs` | what a command would touch, sums, ports, pictures, blocks of color |
 | `src/fish.rs` | the fish that stays to be asked by `Tab` |
 | `src/ready.rs` | the shell that waits for the next command, without the persistent shell |
 | `src/session.rs` | the persistent shell |

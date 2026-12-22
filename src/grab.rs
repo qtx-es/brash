@@ -104,6 +104,6 @@ mod tests {
         assert_eq!(c.join().unwrap(), None);
         drop(q);
         assert_eq!(ask("/nowhere/at/all", 1), None);
-        crate::session::forget_private_dir();
+        // (the private directory stays: other tests are using it, and the next brash sweeps it)
     }
 }

@@ -6,6 +6,7 @@ use ratatui::{
     widgets::{Block as UiBlock, BorderType, Borders, Paragraph, Wrap},
 };
 
+use crate::extras::Rows;
 use crate::app::{App, Block};
 
 // ── ANSI helpers ────────────────────────────────────────────────────────────
@@ -503,7 +504,8 @@ pub fn input_line(app: &App, with_preview: bool) -> Text<'static> {
     let sudo = !searching && is_sudo(&chars.iter().collect::<String>());
     let typed = if sudo { sudo_style(typed) } else { typed };
     // the colors of what it is (not over those of `sudo`, which are a warning)
-    let mut styles = if app.config.highlight && !sudo && !searching {
+    let sum = if with_preview && !app.exiting { app.sum_text() } else { None };
+    let mut styles = if app.config.highlight && !sudo && !searching && app.sum().is_none() {
         let lookup = |name: &str, typing: bool| crate::completion::look_up(name, typing, &app.cwd);
         crate::highlight::kinds(&chars, cursor, &app.cwd, &lookup).iter().map(|&k| kind_style(typed, k)).collect()
     } else {
@@ -535,6 +537,11 @@ pub fn input_line(app: &App, with_preview: bool) -> Text<'static> {
     } else {
         Span::styled(at_cursor.to_string(), cursor_style(under, app.cursor_level()))
     });
+    // what a sum gives, next to it
+    if let Some((text, good)) = sum {
+        let style = if good { Style::default().fg(crate::theme::colors().accent).add_modifier(Modifier::BOLD) } else { faint_style() };
+        spans.push(Span::styled(text, style));
+    }
     if on_break {
         spans.push(Span::raw("\n"));
     }
@@ -727,10 +734,10 @@ pub fn render(frame: &mut Frame, app: &App) {
 
     let [al, ac, ar, ul, uc, ur] = app.bar_around();
     if let Some(row) = above {
-        draw_prompts(frame, app, row, &[(al, 0, row.y), (ac, 1, row.y), (ar, 2, row.y)]);
+        draw_prompts(frame, app, row, &[(al, 0, row.y), (ac, 1, row.y), (ar, 2, row.y)], shaped(app, Rows::Around));
     }
     if let Some(row) = under {
-        draw_prompts(frame, app, row, &[(ul, 0, row.y), (uc, 1, row.y), (ur, 2, row.y)]);
+        draw_prompts(frame, app, row, &[(ul, 0, row.y), (uc, 1, row.y), (ur, 2, row.y)], shaped(app, Rows::Around));
     }
 
     if app.is_running() {
@@ -800,12 +807,13 @@ fn draw_titles(frame: &mut Frame, app: &App, area: Rect) {
     if line_bottom {
         items.extend([(bl, 0, bottom), (bc, 1, bottom), (br, 2, bottom)]);
     }
-    draw_prompts(frame, app, area, &items);
+    draw_prompts(frame, app, area, &items, shaped(app, Rows::Lines));
 }
 
 /// Draw prompts aligned (0 left, 1 center, 2 right) inside `area`, each on its row `y`.
 /// Plain spaces are transparent (what is already there shows through); U+00A0 is a real space.
-fn draw_prompts(frame: &mut Frame, app: &App, area: Rect, items: &[(Option<crate::prompt::Prompt>, u8, u16)]) {
+/// `shaped`: in blocks of color (`bar_shape`).
+fn draw_prompts(frame: &mut Frame, app: &App, area: Rect, items: &[(Option<crate::prompt::Prompt>, u8, u16)], shaped: bool) {
     use ratatui::widgets::Widget;
     if area.width == 0 {
         return;
@@ -813,7 +821,12 @@ fn draw_prompts(frame: &mut Frame, app: &App, area: Rect, items: &[(Option<crate
     for (text, align, y) in items {
         let (align, y) = (*align, *y);
         let Some(text) = text else { continue };
-        let line = Line::from(prompt_spans(text));
+        let pieces: Vec<crate::shapes::Piece> = if shaped {
+            crate::shapes::cut(text, align, &app.config.extras)
+        } else {
+            prompt_spans(text).into_iter().enumerate().map(|(i, s)| crate::shapes::Piece { text: s.content.into_owned(), style: s.style, from: Some(i) }).collect()
+        };
+        let line = Line::from(pieces.iter().map(|p| Span::styled(p.text.clone(), p.style)).collect::<Vec<_>>());
         let w = (line.width() as u16).min(area.width);
         if w == 0 {
             continue;
@@ -825,8 +838,12 @@ fn draw_prompts(frame: &mut Frame, app: &App, area: Rect, items: &[(Option<crate
         };
         // what a click on this prompt copies: the branch, the remote, the directory
         let mut at = x;
-        for seg in text {
-            let sw = Line::from(seg.text.clone()).width() as u16;
+        for piece in &pieces {
+            let sw = Line::from(piece.text.as_str()).width() as u16;
+            let Some(seg) = piece.from.and_then(|i| text.get(i)) else {
+                at = at.saturating_add(sw);
+                continue;
+            };
             if let crate::prompt::Role::Window(id, _) = seg.role {
                 let visible = sw.min((x + w).saturating_sub(at));
                 if visible > 0 && app.config.tmux.click {
@@ -857,6 +874,12 @@ fn draw_prompts(frame: &mut Frame, app: &App, area: Rect, items: &[(Option<crate
             }
         }
     }
+}
+
+/// Are the prompts of these rows drawn in blocks?
+fn shaped(app: &App, row: Rows) -> bool {
+    let o = &app.config.extras;
+    o.shape != crate::extras::Shape::None && (o.shape_rows == row || o.shape_rows == Rows::All)
 }
 
 fn render_bar(frame: &mut Frame, app: &App, area: Rect) {
@@ -920,7 +943,7 @@ fn draw_command_right(frame: &mut Frame, app: &App, area: Rect, line_top: bool, 
     // seconds, over what would be there
     let toast = app.toast_text();
     // the upgrade's news is not a passing message: it stays while it is true
-    let toast = toast.map(str::to_string).or_else(|| app.block_hint()).or_else(crate::upgrade::notice);
+    let toast = toast.map(str::to_string).or_else(|| app.block_hint()).or_else(|| app.impact_hint()).or_else(crate::upgrade::notice);
     // a new release, said faintly where the right prompt goes, only if it fits whole
     let news = crate::upgrade::available();
     let prompt = app.bar_command_right();
@@ -1003,7 +1026,7 @@ fn draw_command_right(frame: &mut Frame, app: &App, area: Rect, line_top: bool, 
             return;
         }
     }
-    draw_prompts(frame, app, room, &[(prompt, 2, y)]);
+    draw_prompts(frame, app, room, &[(prompt, 2, y)], false);
 }
 
 /// The icon of a message: it worked, it did not, or it only says something.

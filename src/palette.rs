@@ -20,14 +20,20 @@ pub enum Action {
     Copy(String),
     /// go to this pane of tmux
     Pane(String),
+    /// put this on the line as if it were pasted
+    Paste(String),
+    /// open another list: what can be done with it
+    Menu(Vec<Entry>),
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Entry {
     pub title: String,
     /// the key or the command that does the same
     pub how: String,
     pub action: Action,
+    /// more of it, shown while it is the one chosen
+    pub seen: Vec<String>,
 }
 
 pub struct Palette {
@@ -59,55 +65,59 @@ impl std::fmt::Debug for Preview {
 
 fn entries(recipes: &[crate::recipes::Recipe], keys: &crate::keymap::Keymap) -> Vec<Entry> {
     use Action::*;
-    let key = |title: &str, how: &str, code, mods| Entry { title: title.into(), how: how.into(), action: Key(code, mods) };
-    let run = |title: &str, command: &str| Entry { title: title.into(), how: command.into(), action: Run(command.into()) };
+    let key = |title: &str, how: &str, code, mods| Entry { title: title.into(), how: how.into(), action: Key(code, mods), seen: Vec::new() };
+    let run = |title: &str, command: &str| Entry { title: title.into(), how: command.into(), action: Run(command.into()), seen: Vec::new() };
     let (none, ctrl, alt) = (KeyModifiers::NONE, KeyModifiers::CONTROL, KeyModifiers::ALT);
-    let configured = |title: &str, a: crate::keymap::Action| Entry { title: title.into(), how: keys.label(a), action: Do(a) };
+    let configured = |title: &str, a: crate::keymap::Action| Entry { title: title.into(), how: keys.label(a), action: Do(a), seen: Vec::new() };
     let mut all = vec![
         key("Search the history", "Ctrl+R", KeyCode::Char('r'), ctrl),
         key("Search the output", "Alt+/", KeyCode::Char('/'), alt),
         key("Command blocks: copy, fold, compare, share", "Ctrl+Up", KeyCode::Up, ctrl),
         key("Change the bar", "Shift+Tab", KeyCode::BackTab, none),
         key("Clear the screen", "Ctrl+L", KeyCode::Char('l'), ctrl),
-        Entry { title: "Edit the line in your editor".into(), how: "Ctrl+X Ctrl+E".into(), action: Edit },
+        Entry { title: "Edit the line in your editor".into(), how: "Ctrl+X Ctrl+E".into(), action: Edit, seen: Vec::new() },
         key("Take something from the output", "Alt+O", KeyCode::Char('o'), alt),
         run("See the last output as a table", "brash-table"),
         key("What the options on the line do", "Alt+H", KeyCode::Char('h'), alt),
         run("Compare outputs side by side", "brash-side"),
-        Entry { title: "Decode a timestamp, base64 or a JWT".into(), how: "brash-decode".into(), action: Line("brash-decode ".into()) },
+        Entry { title: "Decode a timestamp, base64 or a JWT".into(), how: "brash-decode".into(), action: Line("brash-decode ".into()), seen: Vec::new() },
         run("See the last output as a JSON tree", "brash-json"),
         key("Open the next file:line of an error", "Alt+E", KeyCode::Char('e'), alt),
-        Entry { title: "Give the last output to a command".into(), how: "| command".into(), action: Line("| ".into()) },
+        Entry { title: "Give the last output to a command".into(), how: "| command".into(), action: Line("| ".into()), seen: Vec::new() },
         run("Keep the last output above the bar", "brash-pin"),
         run("Copy the last output to the clipboard", "brash-copy"),
+        configured("Git: stage, commit, branches, log... (brash-git)", crate::keymap::Action::Git),
+        configured("Paste again something copied before", crate::keymap::Action::Clips),
+        configured("Who uses each port", crate::keymap::Action::Ports),
+        Entry { title: "Work out a sum: 3GB / 12MB/s, 0xff, 20% * 80".into(), how: "= ...".into(), action: Line("= ".into()), seen: Vec::new() },
         run("New tmux window in this directory", "brash-win"),
         configured("See the tmux panes with brash, and go to one", crate::keymap::Action::Panes),
         configured("Run the line in a tmux pane beside", crate::keymap::Action::Beside),
-        Entry { title: "Bring the output of another tmux pane".into(), how: "brash-grab".into(), action: Line("brash-grab ".into()) },
-        Entry { title: "Send a command to another tmux pane".into(), how: "brash-send".into(), action: Line("brash-send ".into()) },
+        Entry { title: "Bring the output of another tmux pane".into(), how: "brash-grab".into(), action: Line("brash-grab ".into()), seen: Vec::new() },
+        Entry { title: "Send a command to another tmux pane".into(), how: "brash-send".into(), action: Line("brash-send ".into()), seen: Vec::new() },
         run("Let go what is pinned", "brash-unpin"),
-        Entry { title: "Save the session: script, Markdown or recording".into(), how: "brash-save".into(), action: Line("brash-save ".into()) },
+        Entry { title: "Save the session: script, Markdown or recording".into(), how: "brash-save".into(), action: Line("brash-save ".into()), seen: Vec::new() },
         run("Compare the last command with its run before", "brash-diff"),
         run("Save the last command as a picture (SVG)", "brash-share"),
         run("Copy the last command as Markdown", "brash-share md"),
         run("Run the last command again when files change", "brash-watch"),
-        Entry { title: "Keep a recipe, with {{holes}} to fill".into(), how: "recipe add".into(), action: Line("recipe add ".into()) },
-        Entry { title: "Go to a directory you use".into(), how: "z".into(), action: Line("z ".into()) },
+        Entry { title: "Keep a recipe, with {{holes}} to fill".into(), how: "recipe add".into(), action: Line("recipe add ".into()), seen: Vec::new() },
+        Entry { title: "Go to a directory you use".into(), how: "z".into(), action: Line("z ".into()), seen: Vec::new() },
         configured("Back to the directory before", crate::keymap::Action::CdBack),
         configured("Forward to the directory after", crate::keymap::Action::CdForward),
         configured("Put an environment variable on the line", crate::keymap::Action::Variables),
         configured("Show the jobs in the background", crate::keymap::Action::Jobs),
         configured("Choose one of your recipes", crate::keymap::Action::Recipes),
         configured("Put sudo before the command (or the last one)", crate::keymap::Action::Sudo),
-        Entry { title: "Run a command again every few seconds".into(), how: "brash-every".into(), action: Line("brash-every 5 ".into()) },
-        Entry { title: "Give a long command a short name (alias)".into(), how: "brash-alias".into(), action: Line("brash-alias ".into()) },
-        Entry { title: "Tell me when a command ends".into(), how: "brash-notify".into(), action: Line("brash-notify ".into()) },
+        Entry { title: "Run a command again every few seconds".into(), how: "brash-every".into(), action: Line("brash-every 5 ".into()), seen: Vec::new() },
+        Entry { title: "Give a long command a short name (alias)".into(), how: "brash-alias".into(), action: Line("brash-alias ".into()), seen: Vec::new() },
+        Entry { title: "Tell me when a command ends".into(), how: "brash-notify".into(), action: Line("brash-notify ".into()), seen: Vec::new() },
         run("Take the tour of brash", "brash-tour"),
         run("Choose a few settings, with examples", "brash-config"),
         run("Choose a theme", "brash-themes"),
         run("Update brash", "brash-update"),
     ];
-    all.extend(recipes.iter().map(|r| Entry { title: format!("{}: {}", r.name, r.command), how: "recipe".into(), action: Line(crate::recipes::with_holes(&r.command)) }));
+    all.extend(recipes.iter().map(|r| Entry { title: format!("{}: {}", r.name, r.command), how: "recipe".into(), action: Line(crate::recipes::with_holes(&r.command)), seen: Vec::new() }));
     all
 }
 
@@ -118,9 +128,16 @@ impl Palette {
         Palette { query: String::new(), entries, shown, selected: 0, verb: "do it", preview: None }
     }
 
+    /// A list of `entries`, with something already written to find them.
+    pub fn of(entries: Vec<Entry>, query: &str, verb: &'static str) -> Palette {
+        let mut p = Palette { query: query.to_string(), entries, shown: Vec::new(), selected: 0, verb, preview: None };
+        p.search();
+        p
+    }
+
     /// The things in `lines` (the newest first), to put one on the line.
     pub fn picker(lines: &[String]) -> Palette {
-        let entries: Vec<Entry> = things(lines).into_iter().map(|t| Entry { title: t.clone(), how: String::new(), action: Action::Insert(t) }).collect();
+        let entries: Vec<Entry> = things(lines).into_iter().map(|t| Entry { title: t.clone(), how: String::new(), action: Action::Insert(t), seen: Vec::new() }).collect();
         let shown = (0..entries.len()).collect();
         Palette { query: String::new(), entries, shown, selected: 0, verb: "take it", preview: None }
     }
@@ -135,7 +152,7 @@ impl Palette {
     /// those that have what was already written.
     pub fn chooser(found: &[(String, String)], query: &str) -> Palette {
         let widest = found.iter().map(|f| f.0.chars().count()).max().unwrap_or(0).min(32);
-        let entries: Vec<Entry> = found.iter().map(|(value, about)| Entry { title: format!("{value:<widest$}  {about}"), how: String::new(), action: Action::Insert(value.clone()) }).collect();
+        let entries: Vec<Entry> = found.iter().map(|(value, about)| Entry { title: format!("{value:<widest$}  {about}"), how: String::new(), action: Action::Insert(value.clone()), seen: Vec::new() }).collect();
         let mut p = Palette { query: query.to_string(), entries, shown: Vec::new(), selected: 0, verb: "take it", preview: None };
         p.search();
         p
@@ -146,7 +163,7 @@ impl Palette {
     pub fn for_word(word: &str, cwd: &str) -> Option<Palette> {
         let q = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
         let text = crate::links::copyable(word, cwd)?;
-        let item = |title: &str, how: String, action: Action| Entry { title: title.to_string(), how, action };
+        let item = |title: &str, how: String, action: Action| Entry { title: title.to_string(), how, action, seen: Vec::new() };
         let mut entries = Vec::new();
         let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
         match crate::links::read(&text, cwd) {
@@ -190,11 +207,11 @@ impl Palette {
         for j in jobs {
             let n = j.number;
             let what = format!("[{n}] {}  {}", if j.stopped { "stopped" } else { "running" }, j.command);
-            entries.push(Entry { title: format!("bring to the front   {what}"), how: format!("fg %{n}"), action: Action::Run(format!("fg %{n}")) });
+            entries.push(Entry { title: format!("bring to the front   {what}"), how: format!("fg %{n}"), action: Action::Run(format!("fg %{n}")), seen: Vec::new() });
             if j.stopped {
-                entries.push(Entry { title: format!("go on behind       {what}"), how: format!("bg %{n}"), action: Action::Run(format!("bg %{n}")) });
+                entries.push(Entry { title: format!("go on behind       {what}"), how: format!("bg %{n}"), action: Action::Run(format!("bg %{n}")), seen: Vec::new() });
             }
-            entries.push(Entry { title: format!("end it              {what}"), how: format!("kill %{n}"), action: Action::Run(format!("kill %{n}")) });
+            entries.push(Entry { title: format!("end it              {what}"), how: format!("kill %{n}"), action: Action::Run(format!("kill %{n}")), seen: Vec::new() });
         }
         let shown = (0..entries.len()).collect();
         Palette { query: String::new(), entries, shown, selected: 0, verb: "do it", preview: None }
@@ -202,14 +219,14 @@ impl Palette {
 
     /// The panes of tmux, to go to one.
     pub fn panes(all: &[crate::tmux::Row]) -> Palette {
-        let entries: Vec<Entry> = all.iter().map(|r| Entry { title: r.text.clone(), how: r.when.clone(), action: Action::Pane(r.pane.clone()) }).collect();
+        let entries: Vec<Entry> = all.iter().map(|r| Entry { title: r.text.clone(), how: r.when.clone(), action: Action::Pane(r.pane.clone()), seen: Vec::new() }).collect();
         let shown = (0..entries.len()).collect();
         Palette { query: String::new(), entries, shown, selected: 0, verb: "go there", preview: None }.with_preview(crate::chooser::Kind::Pane)
     }
 
     /// The recipes you keep, to put one on the line (its `{{holes}}` are filled with Tab).
     pub fn recipes(all: &[crate::recipes::Recipe]) -> Palette {
-        let entries: Vec<Entry> = all.iter().map(|r| Entry { title: r.name.clone(), how: r.command.clone(), action: Action::Line(crate::recipes::with_holes(&r.command)) }).collect();
+        let entries: Vec<Entry> = all.iter().map(|r| Entry { title: r.name.clone(), how: r.command.clone(), action: Action::Line(crate::recipes::with_holes(&r.command)), seen: Vec::new() }).collect();
         let shown = (0..entries.len()).collect();
         Palette { query: String::new(), entries, shown, selected: 0, verb: "put it on the line", preview: None }
     }
@@ -238,7 +255,13 @@ impl Palette {
     /// so the box does not move while walking through it. Until the answer for the one chosen is
     /// there, what was shown before stays.
     pub fn preview_lines(&self) -> Vec<String> {
-        let Some(pv) = &self.preview else { return Vec::new() };
+        let Some(pv) = &self.preview else {
+            // (as many rows for all of them: the box does not move)
+            let most = self.entries.iter().map(|e| e.seen.len()).max().unwrap_or(0);
+            let mut lines = self.entry(self.selected).map(|e| e.seen.clone()).unwrap_or_default();
+            lines.resize(most, String::new());
+            return lines;
+        };
         let mut lines = match self.chosen_value() {
             Some(_) => pv.slot.lock().unwrap_or_else(|e| e.into_inner()).1.clone(),
             None => Vec::new(),

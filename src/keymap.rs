@@ -35,10 +35,16 @@ pub enum Action {
     Panes,
     /// the line, in a pane beside (`brash-beside`)
     Beside,
+    /// the panel of git (`brash-git`)
+    Git,
+    /// what was copied before (`brash-clips`)
+    Clips,
+    /// who listens on each port (`brash-ports`)
+    Ports,
 }
 
 /// Every action: its name in `[keys]`, and its key if the file says nothing.
-pub const ACTIONS: [(Action, &str, &str); 10] = [
+pub const ACTIONS: [(Action, &str, &str); 13] = [
     (Action::CdBack, "cd_back", "alt+left"),
     (Action::CdForward, "cd_forward", "alt+right"),
     (Action::Variables, "variables", "alt+v"),
@@ -49,6 +55,9 @@ pub const ACTIONS: [(Action, &str, &str); 10] = [
     (Action::HistoryDown, "history_down", "alt+down"),
     (Action::Panes, "panes", "alt+w"),
     (Action::Beside, "beside", "alt+x"),
+    (Action::Git, "git", "alt+g"),
+    (Action::Clips, "clips", "alt+k"),
+    (Action::Ports, "ports", "alt+n"),
 ];
 
 /// A key as it is compared: letters lowercase, with shift told apart only where it means

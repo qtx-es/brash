@@ -50,13 +50,18 @@ const WORTH_SAYING: u64 = 5000;
 /// How long `command` usually takes, in milliseconds: the middle of the last times it worked,
 /// here if it did here. Not for what is quick, or ran only once.
 pub fn usual(runs: &[Run], command: &str, cwd: &str) -> Option<u64> {
+    middle(runs, command, cwd).filter(|&ms| ms >= WORTH_SAYING)
+}
+
+/// The same, however quick it is.
+pub fn middle(runs: &[Run], command: &str, cwd: &str) -> Option<u64> {
     let worked = |anywhere: bool| -> Vec<u64> { runs.iter().rev().filter(|r| r.code == 0 && r.command == command && (anywhere || r.cwd == cwd)).take(7).map(|r| r.ms).collect() };
     let mut times = worked(false);
     if times.len() < 2 {
         times = worked(true);
     }
     times.sort_unstable();
-    times.get(times.len() / 2).copied().filter(|&ms| times.len() >= 2 && ms >= WORTH_SAYING)
+    times.get(times.len() / 2).copied().filter(|_| times.len() >= 2)
 }
 
 /// Which runs the panel looks at.

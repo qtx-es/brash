@@ -703,6 +703,7 @@ impl App {
         }
         let (canonical, echo) = self.pty_handle.as_ref().and_then(|h| h.modes()).unwrap_or((true, true));
         self.waiting = crate::ask::detect(&line, echo, canonical);
+        self.asked |= self.waiting.is_some();
     }
 
     /// A program that has the screen (`ssh`, `ssh-add`, `sudo`...) asks for a passphrase or a password:
@@ -765,6 +766,19 @@ impl App {
             A::Panes => {
                 self.dismiss_completions();
                 if let Err(e) = self.open_panes() {
+                    self.show_toast(e);
+                }
+            }
+            A::Git => {
+                self.dismiss_completions();
+                match crate::git::repo_top(&self.cwd) {
+                    Some(_) => self.magit = Some(String::new()),
+                    None => self.show_toast("this directory is not in a git repository"),
+                }
+            }
+            A::Clips | A::Ports => {
+                self.dismiss_completions();
+                if let Err(e) = if action == A::Clips { self.open_clips() } else { self.open_ports("") } {
                     self.show_toast(e);
                 }
             }
@@ -1123,6 +1137,21 @@ impl App {
                 Err(e) => Err(e),
             },
             "brash-grab" => self.grab(rest),
+            "brash-git" => match crate::git::repo_top(&self.cwd) {
+                Some(_) => {
+                    self.magit = Some(rest.to_string());
+                    return true;
+                }
+                None => Err("this directory is not in a git repository".into()),
+            },
+            "brash-clips" if rest.is_empty() => match self.open_clips() {
+                Ok(()) => return true,
+                Err(e) => Err(e),
+            },
+            "brash-ports" => match self.open_ports(rest) {
+                Ok(()) => return true,
+                Err(e) => Err(e),
+            },
             "brash-copy" => match self.copy_block(rest) {
                 Ok(()) => return true,
                 Err(e) => Err(e),
@@ -1337,6 +1366,16 @@ impl App {
             KeyCode::Char('p') if ctrl => palette.step(false),
             KeyCode::Char('n') if ctrl => palette.step(true),
             KeyCode::Char('c' | 'g') if ctrl => self.close_palette(),
+            KeyCode::Char('y') if ctrl => {
+                let text = match palette.entry(palette.selected).map(|e| &e.action) {
+                    Some(Action::Paste(t) | Action::Copy(t) | Action::Insert(t) | Action::Line(t) | Action::Run(t)) => Some(t.clone()),
+                    _ => None,
+                };
+                if let Some(t) = text {
+                    self.close_palette();
+                    self.clipboard = Some(("it", t));
+                }
+            }
             KeyCode::Esc | KeyCode::F(1) => self.close_palette(),
             KeyCode::Backspace => {
                 palette.query.pop();
@@ -1368,6 +1407,12 @@ impl App {
                         }
                     }
                     Action::Copy(text) => self.clipboard = Some(("it", text)),
+                    Action::Paste(text) => self.handle_paste(&text),
+                    Action::Menu(entries) => {
+                        // (what was on the line is still there to go back to)
+                        self.chooser_saved = Some((self.input_chars.clone(), self.input_cursor));
+                        self.palette = Some(crate::palette::Palette::of(entries, "", "do it"));
+                    }
                     Action::Insert(thing) => self.insert_thing(&thing),
                     Action::Edit => self.edit = Some(crate::editor::Edit::Line),
                     Action::Do(action) => {

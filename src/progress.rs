@@ -60,6 +60,16 @@ pub fn time(ms: u64) -> String {
     }
 }
 
+/// What is said of a command that took `took` and usually takes `usual`, if it is at least `times` as much (and it was
+/// noticed: a second more is nothing).
+pub fn slower(usual: u64, took: u64, times: f32) -> Option<String> {
+    let ratio = took as f32 / usual.max(1) as f32;
+    (times > 0.0 && ratio >= times && took >= usual + 2000).then(|| {
+        let much = if ratio < 10.0 { format!("{ratio:.1}") } else { format!("{ratio:.0}") };
+        format!("usually {} ({}× slower)", time(usual), much.trim_end_matches(".0"))
+    })
+}
+
 /// What the bar says of a command that usually takes `usual`, `elapsed` after it started.
 pub fn estimate(usual: u64, elapsed: u64) -> String {
     if elapsed < usual {

@@ -80,6 +80,11 @@ fn git_out(cwd: &str, args: &[&str]) -> Option<String> {
     if s.is_empty() { None } else { Some(s) }
 }
 
+/// The top of the repository `cwd` is in (the nearest directory with a `.git`), without running anything.
+pub fn repo_top(cwd: &str) -> Option<std::path::PathBuf> {
+    Path::new(cwd).ancestors().find(|d| d.join(".git").exists()).map(Path::to_path_buf)
+}
+
 /// The git directory that holds the repository of `cwd` (where `HEAD` is): `.git` of the nearest
 /// directory that has one (it may be a file, `gitdir: path`, in a worktree or a submodule), or
 /// `cwd` itself or one of its parents when that is the git directory (a bare repository, or

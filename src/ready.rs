@@ -174,6 +174,6 @@ mod tests {
             let apart = run(crate::executor::open_apart(line, &dir, 90, 20));
             assert_eq!(kept, apart, "{line}");
         }
-        crate::session::forget_private_dir();
+        // (the private directory stays: other tests are using it, and the next brash sweeps it)
     }
 }

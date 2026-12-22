@@ -28,7 +28,7 @@ fn binary_is_current() {
         let binary = std::path::Path::new(env!("CARGO_BIN_EXE_brash"));
         let when = |p: &std::path::Path| std::fs::metadata(p).and_then(|m| m.modified()).unwrap();
         let sources = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-        let newest = std::fs::read_dir(sources).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|x| x == "rs")).max_by_key(|p| when(p)).unwrap();
+        let newest = std::fs::read_dir(&sources).unwrap().chain(std::fs::read_dir(sources.join("magit")).unwrap()).map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|x| x == "rs")).max_by_key(|p| when(p)).unwrap();
         if when(binary) < when(&newest) {
             return Some(format!(
                 "{} is older than {}: these tests would try old code. Was a file saved while it was compiled? Run them again. If it stays, `cargo clean -p brash-cli --profile dev`",
@@ -2685,4 +2685,162 @@ fn the_lines_of_the_bar_change_color_in_an_ssh_session_when_asked() {
     assert_eq!(plain, asked_here, "not in ssh: nothing changes");
     assert_eq!(plain, not_asked, "not asked: nothing changes");
     assert_ne!(plain, asked_there, "in ssh and asked: the color changes");
+}
+
+#[test]
+fn a_sum_shows_its_result_and_can_be_used_again() {
+    let s = Session::start("calc", "calc_kb = 1024\n", &[], &[]);
+    wait_ready(&s);
+    s.send(b"= 3GB / 12MB/s");
+    assert!(s.wait_for("4 min 16 s", Duration::from_secs(10)), "{:?}", s.text());
+    s.send(b"\r");
+    std::thread::sleep(Duration::from_millis(500));
+    s.send(b"= ans * 2");
+    assert!(s.wait_for("8 min 32 s", Duration::from_secs(10)), "{:?}", s.text());
+    // -> puts the result on the line
+    s.send(b"\x15= 6*7");
+    std::thread::sleep(Duration::from_millis(300));
+    s.send(b"\x1b[C");
+    std::thread::sleep(Duration::from_millis(300));
+    s.send(b"\x01echo is-\r");
+    assert!(s.wait_for("is-42", Duration::from_secs(10)), "{:?}", s.text());
+}
+
+#[test]
+fn what_a_command_would_delete_is_seen_before_and_many_need_enter_twice() {
+    let d = scratch("impact");
+    for n in 0..5 {
+        std::fs::write(d.join(format!("f{n}.log")), "x".repeat(1000)).unwrap();
+    }
+    let s = Session::start("impact", "impact_confirm = 3\n", &[], &[]);
+    wait_ready(&s);
+    s.send(format!("cd {}\r", d.display()).as_bytes());
+    std::thread::sleep(Duration::from_millis(600));
+    s.send(b"rm *.log");
+    assert!(s.wait_for("rm · 5 files · 5.0 KB", Duration::from_secs(10)), "{:?}", s.text());
+    s.send(b"\r");
+    assert!(s.wait_for("Enter again runs it", Duration::from_secs(10)), "{:?}", s.text());
+    assert!(d.join("f0.log").exists());
+    s.send(b"\r");
+    let start = Instant::now();
+    while d.join("f0.log").exists() && start.elapsed() < Duration::from_secs(10) {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(!d.join("f0.log").exists());
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn a_picture_goes_to_kitty_once_before_its_cells_and_is_taken_away() {
+    let d = scratch("picture");
+    // (one pixel of BMP, enough for a picture)
+    let mut bmp = b"BM\x3a\0\0\0\0\0\0\0\x36\0\0\0\x28\0\0\0\x01\0\0\0\x01\0\0\0\x01\0\x18\0".to_vec();
+    bmp.extend([0u8; 24]);
+    bmp.extend([0, 0, 255, 0]);
+    std::fs::write(d.join("a.bmp"), &bmp).unwrap();
+    std::fs::write(d.join("b.txt"), "x").unwrap();
+    let s = Session::start("picture", "", &[], &[("TERM", "xterm-kitty"), ("COLORTERM", "truecolor")]);
+    wait_ready(&s);
+    s.send(format!("ls {}/\t", d.display()).as_bytes());
+    std::thread::sleep(Duration::from_millis(500));
+    s.send(b"\t");
+    assert!(s.wait_for("\u{10eeee}", Duration::from_secs(10)), "{:?}", s.text());
+    let text = s.text();
+    let (sent, cell) = (text.find("\x1b_Ga=T,U=1,f=100,i=").expect("it is sent"), text.find('\u{10eeee}').unwrap());
+    assert!(sent < cell, "the cells came before the picture");
+    assert!(text.contains("1×1 · BMP"), "{text:?}");
+    assert_eq!(text.matches("\x1b_Ga=T").count(), 1);
+    s.send(b"\x1b");
+    assert!(s.wait_for("\x1b_Ga=d,d=I,i=", Duration::from_secs(10)), "{:?}", s.text());
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn the_git_panel_commits_and_gives_the_bar_back() {
+    let d = scratch("gitpanel");
+    let git = |args: &[&str]| {
+        let o = std::process::Command::new("git").args(["-c", "user.name=T", "-c", "user.email=t@example.org"]).args(args).current_dir(&d).output().unwrap();
+        String::from_utf8_lossy(&o.stdout).into_owned()
+    };
+    git(&["init", "-q", "-b", "main"]);
+    git(&["config", "user.name", "T"]);
+    git(&["config", "user.email", "t@example.org"]);
+    git(&["config", "commit.gpgsign", "false"]);
+    std::fs::write(d.join("one"), "1\n").unwrap();
+    let s = Session::start("gitpanel", "", &[], &[]);
+    wait_ready(&s);
+    s.send(b"\x1bg");
+    assert!(s.wait_for("not in a git repository", Duration::from_secs(10)), "{:?}", s.text());
+    s.send(format!("cd {}\r", d.display()).as_bytes());
+    std::thread::sleep(Duration::from_millis(600));
+    s.send(b"\x1bg");
+    assert!(s.wait_for("Untracked", Duration::from_secs(10)), "{:?}", s.text());
+    s.send(b"s");
+    assert!(s.wait_for("Staged", Duration::from_secs(10)), "{:?}", s.text());
+    s.send(b"c");
+    assert!(s.wait_for("Commit to main", Duration::from_secs(10)));
+    s.send(b"c");
+    std::thread::sleep(Duration::from_millis(400));
+    s.send(b"The first one\x13");
+    let start = Instant::now();
+    while git(&["log", "--format=%s"]).trim() != "The first one" && start.elapsed() < Duration::from_secs(10) {
+        std::thread::sleep(Duration::from_millis(30));
+    }
+    assert_eq!(git(&["log", "--format=%s"]).trim(), "The first one", "{:?}", s.text());
+    std::thread::sleep(Duration::from_millis(400));
+    s.send(b"q");
+    std::thread::sleep(Duration::from_millis(400));
+    s.send(b"echo back-$((40+2))\r");
+    assert!(s.wait_for("back-42", Duration::from_secs(10)), "{:?}", s.text());
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn a_command_slower_than_usual_says_so() {
+    let conf = "slow_note = 1.5\n";
+    let s = Session::start("slow", conf, &[], &[]);
+    wait_ready(&s);
+    std::fs::write(s.home.join("t"), "0.6").unwrap();
+    let run = "sleep $(cat ~/t); echo end$((5+5))\r";
+    for n in 1..=2 {
+        s.send(run.as_bytes());
+        let start = Instant::now();
+        while s.text().matches("end10").count() < n && start.elapsed() < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    assert!(!s.text().contains("slower"), "{:?}", s.text());
+    std::fs::write(s.home.join("t"), "3.2").unwrap();
+    s.send(run.as_bytes());
+    assert!(s.wait_for("slower)", Duration::from_secs(12)), "{:?}", s.text());
+}
+
+#[test]
+fn what_was_copied_and_the_ports_are_listed() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let s = Session::start("clips", "", &[], &[]);
+    wait_ready(&s);
+    s.send(b"brash-clips\r");
+    assert!(s.wait_for("nothing has been copied", Duration::from_secs(10)), "{:?}", s.text());
+    s.send(b"echo keep-$((1+1))-this\r");
+    assert!(s.wait_for("keep-2-this", Duration::from_secs(10)));
+    std::thread::sleep(Duration::from_millis(400));
+    s.send(b"brash-copy\r");
+    std::thread::sleep(Duration::from_millis(500));
+    s.send(b"echo again-\x1bk");
+    assert!(s.wait_for("paste it", Duration::from_secs(10)), "{:?}", s.text());
+    s.send(b"\r");
+    std::thread::sleep(Duration::from_millis(300));
+    s.send(b"\r");
+    assert!(s.wait_for("again-keep-2-this", Duration::from_secs(10)), "{:?}", s.text());
+    if cfg!(target_os = "linux") {
+        std::thread::sleep(Duration::from_millis(400));
+        s.send(format!("brash-ports {port}\r").as_bytes());
+        assert!(s.wait_for("this machine only", Duration::from_secs(10)), "{:?}", s.text());
+        s.send(b"\r");
+        assert!(s.wait_for("by force", Duration::from_secs(10)), "{:?}", s.text());
+        s.send(b"\x1b");
+    }
 }

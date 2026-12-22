@@ -280,6 +280,8 @@ pub struct Config {
     /// `[style] tmux_done` (default 1): inside tmux, a long command that ends while its window is not the one in front marks the name of the window (`◆ ✓ make`)
     /// until you come back to it.
     pub tmux_done: bool,
+    /// The newer options of `[style]` (see `extras::Extras`).
+    pub extras: crate::extras::Extras,
     /// The rest of what `[style] tmux_...` says (see `tmux::Options`).
     pub tmux: crate::tmux::Options,
     /// `[style] compact_below` (default 0: never): the bar takes the `compact_mode` when the terminal is narrower than this many columns.
@@ -412,6 +414,7 @@ impl Default for Config {
             history_local: true,
             completion_from: Default::default(),
             completion_keep: true,
+            extras: Default::default(),
             tmux: Default::default(),
             tmux_title: true,
             tmux_done: true,
@@ -876,7 +879,7 @@ pub fn parse_full(text: &str) -> (Config, Vec<String>) {
                         cfg.startup_cmd = Some(value.trim().to_string());
                     }
                 }
-                "banner" | "show_banner" | "mode" | "cycle" | "shift_tab_mode" | "command_preview" | "history_panel" | "highlight" | "suggest" | "progress" | "choosers" | "choosers_skip" | "paste_check" | "minimap" | "border" | "gradient" | "icons" | "zebra" | "log_colors" | "block_bar" | "block_time" | "result_right" | "fade" | "breathe" | "run_timer" | "indent_guides" | "syntax_colors" | "block_gap" | "cursor_style" | "cursor_blink" | "long_run_mark" | "idle_fx" | "idle_after" | "idle_color" | "idle_density" | "idle_lock" | "error_glitch" | "cd_sweep" | "audit_log" | "fast_output" | "link_menu" | "chooser_preview" | "history_live" | "project_file" | "danger_confirm" | "mark_copyable" | "run_summary" | "animations" | "ask_bar" | "completion_accept" | "completion_anywhere" | "history_expand" | "history_scope" | "completion_from" | "completion_keep" | "tmux_title" | "tmux_mark" | "tmux_done" | "compact_below" | "compact_mode" | "ssh_border" | "theme" | "logo_fx" | "logo_fx_ms" | "bottom_margin" | "command_history" | "tmux_state" | "tmux_windows" | "tmux_windows_format" | "tmux_windows_separator" | "tmux_windows_states" | "tmux_windows_max" | "tmux_windows_every" | "tmux_windows_click" | "tmux_windows_keys" | "tmux_panes_all" | "tmux_beside" | "tmux_beside_size" | "tmux_beside_keep" | "tmux_beside_tell" | "tmux_grab_lines" => {
+                "banner" | "show_banner" | "mode" | "cycle" | "shift_tab_mode" | "command_preview" | "history_panel" | "highlight" | "suggest" | "progress" | "choosers" | "choosers_skip" | "paste_check" | "minimap" | "border" | "gradient" | "icons" | "zebra" | "log_colors" | "block_bar" | "block_time" | "result_right" | "fade" | "breathe" | "run_timer" | "indent_guides" | "syntax_colors" | "block_gap" | "cursor_style" | "cursor_blink" | "long_run_mark" | "idle_fx" | "idle_after" | "idle_color" | "idle_density" | "idle_lock" | "error_glitch" | "cd_sweep" | "audit_log" | "fast_output" | "link_menu" | "chooser_preview" | "history_live" | "project_file" | "danger_confirm" | "mark_copyable" | "run_summary" | "animations" | "ask_bar" | "completion_accept" | "completion_anywhere" | "history_expand" | "history_scope" | "completion_from" | "completion_keep" | "tmux_title" | "tmux_mark" | "tmux_done" | "compact_below" | "compact_mode" | "ssh_border" | "theme" | "logo_fx" | "logo_fx_ms" | "bottom_margin" | "command_history" | "impact" | "impact_commands" | "impact_rows" | "impact_confirm" | "calc" | "calc_prefix" | "calc_decimals" | "calc_kb" | "calc_copy" | "clip_history" | "slow_note" | "bar_shape" | "bar_shape_fill" | "bar_shape_rows" | "bar_shape_gap" | "images" | "image_rows" | "git_recent" | "git_refresh" | "git_message" | "git_confirm" | "git_words" | "tmux_state" | "tmux_windows" | "tmux_windows_format" | "tmux_windows_separator" | "tmux_windows_states" | "tmux_windows_max" | "tmux_windows_every" | "tmux_windows_click" | "tmux_windows_keys" | "tmux_panes_all" | "tmux_beside" | "tmux_beside_size" | "tmux_beside_keep" | "tmux_beside_tell" | "tmux_grab_lines" => {
                     warn(format!("\"{}\" belongs in [style], not in [system]", key))
                 }
                 _ => warn(format!("unknown key \"{}\" in [system] (the keys are shell, fixed_bar, select_hint, auto_upgrade, update_notice, selection, scrollback_lines, history_file, history_size, persistent_shell, shell_ready, hide_secrets, notify, notify_after, notify_when, notify_command, editor and cmd)", key)),
@@ -1084,6 +1087,11 @@ pub fn parse_full(text: &str) -> (Config, Vec<String>) {
                 Some(b) => cfg.tmux_done = b,
                 None => warn(format!("tmux_done must be 0 or 1, not \"{}\"", value)),
             },
+            k if crate::extras::Extras::KEYS.contains(&k) => {
+                if let Err(e) = cfg.extras.set(k, &value) {
+                    warn(e);
+                }
+            }
             k if crate::tmux::Options::KEYS.contains(&k) => {
                 if let Err(e) = cfg.tmux.set(k, &value) {
                     warn(e);

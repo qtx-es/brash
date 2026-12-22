@@ -317,6 +317,23 @@ pub struct App {
     pub(crate) pipe_file: Option<std::path::PathBuf>,
     /// how long the running command usually takes, in milliseconds
     usual: Option<u64>,
+    /// the same, also of what is quick: to say that this time it was slow
+    middle: Option<u64>,
+    /// the result of the last sum (`ans`)
+    pub(crate) ans: Option<crate::calc::Done>,
+    /// what the line would touch
+    pub(crate) looked: crate::live::Shared,
+    pub(crate) pictures: crate::picture::Viewer,
+    /// the picture the terminal has, and whether it went through tmux
+    pub picture_sent: Option<(u32, bool)>,
+    /// the pixels of a cell
+    pub cell: (u16, u16),
+    /// the rows above the bar
+    pub panel_room: u16,
+    /// what was copied, the newest last
+    pub(crate) clips: Vec<String>,
+    /// `brash-git`, and what was asked for (the main loop shows it)
+    pub magit: Option<String>,
     /// where `Alt+E` is: the block it goes through, and the place in it
     pub(crate) error_at: Option<(String, usize)>,
     /// the recipes already proposed
@@ -337,6 +354,8 @@ pub struct App {
     pub(crate) last_output: Instant,
     /// keys sent to a question whose answer is not shown (to draw them as dots)
     pub(crate) ask_keys: usize,
+    /// the command asked something: how long it took says nothing
+    pub(crate) asked: bool,
     /// the terminal is the window in front (while it does not say otherwise)
     pub focused: bool,
     /// bytes for the terminal: a bell, a notification
@@ -510,6 +529,7 @@ impl App {
             && self.ed.search.is_none()
             && self.completions.is_empty()
             && self.input_cursor == self.input_chars.len()
+            && self.sum().is_none()
             && self.input_chars.rsplit(|&c| c == '\n').next().is_some_and(|line| line.iter().any(|c| !c.is_whitespace()))
     }
 
@@ -698,6 +718,15 @@ impl App {
             pipe_from: None,
             pipe_file: None,
             usual: None,
+            middle: None,
+            ans: None,
+            looked: Default::default(),
+            pictures: Default::default(),
+            picture_sent: None,
+            cell: (10, 20),
+            panel_room: 0,
+            clips: Vec::new(),
+            magit: None,
             error_at: None,
             offered: Default::default(),
             waiting: None,
@@ -708,6 +737,7 @@ impl App {
             held_keys: Default::default(),
             last_output: Instant::now(),
             ask_keys: 0,
+            asked: false,
             focused: true,
             notice: Vec::new(),
             notify_next: false,
@@ -1771,6 +1801,11 @@ impl App {
                 last.spans.push(ratatui::text::Span::styled(format!("  · {text}"), ratatui::style::Style::default().add_modifier(ratatui::style::Modifier::DIM)));
             }
         }
+        // much longer than other times (not of what waits for you: an editor, an agent, a full screen)
+        let slow = self.middle.filter(|_| exit_code == 0 && !self.relay.used_alt && !self.asked && !crate::executor::runs_agent(&self.running_command));
+        if let (Some(text), Some(first)) = (slow.and_then(|m| crate::progress::slower(m, duration_ms as u64, self.config.extras.slow_note)), line.first_mut()) {
+            first.spans.push(ratatui::text::Span::styled(format!("  · {text}"), ratatui::style::Style::default().fg(crate::theme::colors().warn)));
+        }
         // at the right end of the line of the command, if that is still on the screen
         if crate::look::get().result_right && !line.is_empty() {
             let mut joined = false;
@@ -1834,7 +1869,7 @@ impl App {
         let tail = self.next_line();
         self.blocks.finish(tail, tail + line.len(), exit_code == 0);
         self.blocks.took(ended.ms);
-        self.usual = None;
+        (self.usual, self.middle) = (None, None);
         self.pin_is_stale(&self.running_command.clone());
         self.scrollback.extend(line);
         self.last = Some(ended);
@@ -2244,7 +2279,7 @@ impl App {
         let old_git = self.git_info();
         let prev_last = self.last;
 
-        if !trimmed.contains('\n') && self.own_command(&trimmed) {
+        if !trimmed.contains('\n') && (self.do_sum(&trimmed) || self.own_command(&trimmed)) {
             // (brash's own commands have no end to wait for: they are in the history panel from now)
             self.note_run(0, 0);
             return;
@@ -2476,11 +2511,13 @@ impl App {
         self.stripe = false;
         self.in_diff = false;
         self.running_start = Instant::now();
-        self.usual = if self.config.progress {
+        self.asked = false;
+        (self.usual, self.middle) = if self.config.progress || self.config.extras.slow_note > 0.0 {
             let runs = self.history_store().meta().runs();
-            crate::recall::usual(&runs, &self.running_command, &self.cwd)
+            let middle = crate::recall::middle(&runs, &self.running_command, &self.cwd);
+            (crate::recall::usual(&runs, &self.running_command, &self.cwd).filter(|_| self.config.progress), middle)
         } else {
-            None
+            (None, None)
         };
     }
 

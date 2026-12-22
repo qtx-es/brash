@@ -3,6 +3,20 @@
 `brash-update` prints the entries of the versions after yours before it offers to update.
 The headings are the version numbers (`## 0.1.5`); keep them that way.
 
+## 0.1.59
+
+- **New:** `brash-git` (`Alt+G`), the repository on a screen of its own, in the way of magit: stage, unstage or discard a file, a piece or some
+  lines; commit, amend, fixup, reword; branches, merges, rebases, stashes, tags, cherry-picks, bisect, remotes; the log and any commit. `?` shows the keys.
+- **New:** while you write `rm`, `mv`, `cp`, `chmod` and the like, a box says how many files it touches, how big and which (`impact`).
+  `impact_confirm = 20` asks for `Enter` twice before deleting that many.
+- **New:** sums on the line: `= 1920*0.75`, `= 3GB / 12MB/s`, `= 255 to hex` show their result as you write (`calc`).
+- **New:** an image chosen in the list of `Tab` is shown next to it, in kitty, Ghostty, WezTerm and iTerm2, and in blocks of color in the others (`images`).
+- **New:** `bar_shape` puts what is around the bar in blocks of color: arrows, rounded, slanted, flames, faded or plain, in three fills.
+- **New:** `brash-ports` (`Alt+N`): which program has each port, to go to its directory, open it or end it.
+- **New:** `brash-clips` (`Alt+K`): what you copied before, to paste it again.
+- **New:** a command that takes twice what it usually takes says so next to its result (`slow_note`).
+- All of it is in `brash-config`, with an example of each.
+
 ## 0.1.58
 
 - **New (tmux):** the windows of the session on the bar, the current one highlighted, with those that run something or have failed:

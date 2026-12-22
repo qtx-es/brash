@@ -79,6 +79,8 @@ pub enum Local {
     Venvs,
     Requirements,
     Modules,
+    /// what `brash-git` opens at
+    Magit,
 }
 
 fn query(argv: &[&str], parse: Parse, cached: bool) -> Option<Kind> {
@@ -378,6 +380,7 @@ pub fn kind(before: &str) -> Option<Kind> {
     match *program {
         "kill" if !rest.iter().any(|w| matches!(*w, "-l" | "-L") || w.starts_with('%')) && last != Some("-s") => Some(Kind::Process),
         "git" => git(rest),
+        "brash-git" if !given(rest) => Some(Kind::Local(Local::Magit)),
         "docker" => docker("docker", rest),
         "podman" => docker("podman", rest),
         "docker-compose" => compose("docker-compose", rest),
@@ -868,6 +871,7 @@ pub fn make_targets(text: &str) -> Vec<(String, String)> {
 fn local(what: Local, cwd: &str) -> Vec<(String, String)> {
     let dir = std::path::Path::new(cwd);
     match what {
+        Local::Magit => crate::magit::PLACES.iter().map(|(name, about)| (name.to_string(), about.to_string())).collect(),
         Local::Scripts => dir.ancestors().find_map(|d| std::fs::read_to_string(d.join("package.json")).ok()).map(|j| scripts_in(&j)).unwrap_or_default(),
         Local::Make => ["GNUmakefile", "makefile", "Makefile"].iter().find_map(|f| std::fs::read_to_string(dir.join(f)).ok()).map(|t| make_targets(&t)).unwrap_or_default(),
         Local::Examples | Local::Bins | Local::Tests | Local::Benches => {
@@ -1092,6 +1096,8 @@ mod tests {
         assert_eq!(q("umount ").parse, Parse::Mounted);
         assert_eq!(kind("export "), Some(Kind::Env));
         assert_eq!(kind("unset "), Some(Kind::Env));
+        assert_eq!(kind("brash-git "), Some(Kind::Local(Local::Magit)));
+        assert_eq!(kind("brash-git log "), None);
         assert_eq!(kind("npm run "), Some(Kind::Local(Local::Scripts)));
         assert_eq!(kind("pnpm run -s "), Some(Kind::Local(Local::Scripts)));
         assert_eq!(kind("make "), Some(Kind::Local(Local::Make)));
