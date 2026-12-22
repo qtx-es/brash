@@ -72,7 +72,7 @@ fn limits(name: &str, value: f64, decimal: bool, line: &str) -> Option<(f64, f64
         "crf" => (0.0, 51.0),
         "quality" | "opacity" | "alpha" | "volume" | "brightness" | "saturation" | "percent" if decimal => (0.0, 1.0),
         "quality" | "opacity" | "volume" | "percent" => (0.0, 100.0),
-        "j" | "jobs" | "threads" | "workers" | "procs" | "parallel" => (1.0, cpus),
+        "j" | "jobs" | "threads" | "workers" | "procs" | "parallel" => (1.0, cpus.max(value)),
         "nice" => (0.0, 19.0),
         "port" => (1.0, 65535.0),
         "compression" | "level" => (1.0, if line.contains("zstd") { 19.0 } else { 9.0 }),
@@ -211,6 +211,11 @@ mod tests {
         assert_eq!((k.name.as_str(), k.value, k.low, k.high, k.known), ("-crf", 23.0, 0.0, 51.0, true));
         let k = at("make -j4", 0).unwrap();
         assert_eq!((k.name.as_str(), k.low), ("-j", 1.0));
+        // more than there are processors is still that option
+        let k = at("make -j4000", 0).unwrap();
+        assert_eq!((k.high, k.known), (4000.0, true));
+        let k = at("make -j1", 0).unwrap();
+        assert!((0.0..=1.0).contains(&k.place()));
         let k = at("convert --opacity=0.50 x", 20).unwrap();
         assert_eq!((k.name.as_str(), k.high, k.text().as_str()), ("--opacity", 1.0, "0.50"));
         let k = at("sleep 30", 8).unwrap();
