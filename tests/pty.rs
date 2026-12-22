@@ -272,6 +272,8 @@ fn thousands_of_letters_at_once_reach_the_line_and_the_bar_grows_for_them() {
         assert!(start.elapsed() < Duration::from_secs(20), "{:?}; {:?}", std::fs::read_to_string(&file), s.text());
         std::thread::sleep(Duration::from_millis(50));
     }
+    // (the file is there before the command has ended, and on a slow machine what is typed until then is for it)
+    assert!(s.wait_for_any(&["\u{2713}", "\u{2717}"], Duration::from_secs(20)), "{:?}", s.text());
     s.clear();
     s.send(b"echo STILL$((1+1))\r");
     assert!(s.wait_for("STILL2", Duration::from_secs(10)));
