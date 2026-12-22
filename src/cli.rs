@@ -39,6 +39,8 @@ pub const OWN_OPTIONS: &[&str] = &[
     "--update",
     // (what `brash-beside` runs in the other pane)
     "--beside",
+    // (what `brash-rehearse` runs, apart from everything)
+    "--rehearse",
     "--autostart",
     "--no-autostart",
 ];

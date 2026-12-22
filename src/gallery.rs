@@ -256,7 +256,7 @@ pub fn import(file: &str, name: Option<&str>) -> Result<String, String> {
 }
 
 /// A color as hue (degrees), saturation and lightness (0 to 1).
-fn to_hsl(rgb: u32) -> (f32, f32, f32) {
+pub(crate) fn to_hsl(rgb: u32) -> (f32, f32, f32) {
     let (r, g, b) = (((rgb >> 16) & 255) as f32 / 255.0, ((rgb >> 8) & 255) as f32 / 255.0, (rgb & 255) as f32 / 255.0);
     let (max, min) = (r.max(g).max(b), r.min(g).min(b));
     let l = (max + min) / 2.0;
@@ -269,7 +269,7 @@ fn to_hsl(rgb: u32) -> (f32, f32, f32) {
     (h * 60.0, s, l)
 }
 
-fn from_hsl(h: f32, s: f32, l: f32) -> u32 {
+pub(crate) fn from_hsl(h: f32, s: f32, l: f32) -> u32 {
     let (h, s, l) = (h.rem_euclid(360.0), s.clamp(0.0, 1.0), l.clamp(0.0, 1.0));
     let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
     let x = c * (1.0 - ((h / 60.0) % 2.0 - 1.0).abs());
@@ -309,22 +309,41 @@ pub fn palette_from(rgb: u32) -> [u32; 8] {
     ]
 }
 
-/// `brash-themes from COLOR [NAME]`: write `NAME.theme` made from one color.
-pub fn from_color(color: &str, name: Option<&str>) -> Result<String, String> {
-    let rgb = crate::theme::parse_color(color).map(crate::theme::spec_rgb).ok_or_else(|| format!("\"{color}\" is not a color (as #5f87ff)"))?;
-    let name = slug(name.unwrap_or(&format!("from-{rgb:06x}")));
+/// `brash-themes from COLOR|PHOTO [NAME]`: write `NAME.theme` made from one color, or from those of a photo. The name it has, and
+/// what to say.
+pub fn from_what(what: &str, name: Option<&str>, cwd: &str) -> Result<(String, String), String> {
+    let color = crate::theme::parse_color(what).map(crate::theme::spec_rgb);
+    let photo = std::path::Path::new(cwd).join(what);
+    let (palette, own) = match color {
+        Some(rgb) => (palette_from(rgb), format!("from-{rgb:06x}")),
+        None if photo.is_file() => {
+            let back = match crate::look::terminal_background() {
+                ratatui::style::Color::Rgb(r, g, b) => u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b),
+                _ => 0,
+            };
+            let img = crate::photo::read(&photo).map_err(|e| format!("{what}: {e}"))?;
+            (crate::photo::palette(&img, back), photo.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default())
+        }
+        None => return Err(format!("\"{what}\" is not a color (as #5f87ff) nor a photo that is there")),
+    };
+    let name = slug(name.unwrap_or(&own));
     if name.is_empty() {
         return Err("the theme needs a name".into());
+    }
+    // (a theme of brash with that name would win)
+    if crate::theme::builtin_names().iter().any(|n| *n == name) {
+        return Err(format!("there is already a theme {name}: give it another name at the end"));
     }
     let dir = crate::config::config_dir().ok_or("there is no home directory")?.join("themes");
     let path = dir.join(format!("{name}.theme"));
     if path.exists() {
-        return Err(format!("{} already exists", path.display()));
+        return Err(format!("{} already exists: give it another name at the end", path.display()));
     }
     std::fs::create_dir_all(&dir)
-        .and_then(|()| std::fs::write(&path, crate::theme::file_from_palette(&palette_from(rgb), &name)))
+        .and_then(|()| std::fs::write(&path, crate::theme::file_from_palette(&palette, &name)))
         .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
-    Ok(format!("{} written: theme = \"{name}\", or choose it with brash-themes", path.display()))
+    let dots: String = palette.iter().map(|c| format!("\x1b[38;2;{};{};{}m●\x1b[0m ", c >> 16, (c >> 8) & 255, c & 255)).collect();
+    Ok((name.clone(), format!("{dots} {} written: theme = \"{name}\", or choose it with brash-themes", path.display())))
 }
 
 #[cfg(test)]
@@ -349,7 +368,7 @@ mod tests {
         // the text is light, the muted one between
         assert!(to_hsl(p[7]).2 > 0.8 && to_hsl(p[6]).2 < 0.6);
         assert!(crate::theme::file_from_palette(&p, "x").contains(&format!("{:06x}", p[0])));
-        assert!(from_color("not a color", None).unwrap_err().contains("not a color"));
+        assert!(from_what("nothing", None, "/").unwrap_err().contains("not a color"));
     }
 
     #[test]

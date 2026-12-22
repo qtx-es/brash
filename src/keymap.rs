@@ -47,10 +47,14 @@ pub enum Action {
     Why,
     /// the agents that are open (`brash-agents`)
     Agents,
+    /// what the line would change, tried apart (`brash-rehearse`)
+    Rehearse,
+    /// the number under the cursor, moved with the arrows
+    Knob,
 }
 
 /// Every action: its name in `[keys]`, and its key if the file says nothing.
-pub const ACTIONS: [(Action, &str, &str); 16] = [
+pub const ACTIONS: [(Action, &str, &str); 18] = [
     (Action::CdBack, "cd_back", "alt+left"),
     (Action::CdForward, "cd_forward", "alt+right"),
     (Action::Variables, "variables", "alt+v"),
@@ -67,6 +71,8 @@ pub const ACTIONS: [(Action, &str, &str); 16] = [
     (Action::Peek, "peek", "alt+i"),
     (Action::Why, "why", "alt+a"),
     (Action::Agents, "agents", "alt+m"),
+    (Action::Rehearse, "rehearse", "alt+z"),
+    (Action::Knob, "knob", "alt++"),
 ];
 
 /// A key as it is compared: letters lowercase, with shift told apart only where it means

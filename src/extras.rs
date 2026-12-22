@@ -43,6 +43,18 @@ pub enum Rows {
     All,
 }
 
+/// What the light of the bar follows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mood {
+    Off,
+    /// how busy the machine is
+    Load,
+    Hour,
+    /// a failure is noticed for a moment
+    Result,
+    All,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Pictures {
     Off,
@@ -96,6 +108,16 @@ pub struct Extras {
     pub agent_notify: bool,
     /// where the repositories are
     pub repos: String,
+    /// what goes through the pipes of the line, while it is written
+    pub pipe_view: bool,
+    pub pipe_rows: usize,
+    /// light what is not as the last time in the output of a command
+    pub remember_output: bool,
+    /// sizes, times and percentages in a color that goes with how much they are
+    pub heat: bool,
+    /// keep which command made each file
+    pub origins: bool,
+    pub mood: Mood,
 }
 
 const IMPACTS: [(&str, Impact); 3] = [("panel", Impact::Panel), ("line", Impact::Line), ("0", Impact::Off)];
@@ -104,6 +126,7 @@ const SHAPES: [(&str, Shape); 7] =
 const FILLS: [(&str, Fill); 3] = [("solid", Fill::Solid), ("soft", Fill::Soft), ("gradient", Fill::Gradient)];
 const ROWS: [(&str, Rows); 3] = [("around", Rows::Around), ("lines", Rows::Lines), ("all", Rows::All)];
 const PICTURES: [(&str, Pictures); 5] = [("auto", Pictures::Auto), ("kitty", Pictures::Kitty), ("iterm", Pictures::Iterm), ("blocks", Pictures::Blocks), ("0", Pictures::Off)];
+const MOODS: [(&str, Mood); 5] = [("0", Mood::Off), ("load", Mood::Load), ("hour", Mood::Hour), ("result", Mood::Result), ("all", Mood::All)];
 const MESSAGES: [(&str, bool); 2] = [("box", true), ("editor", false)];
 
 /// The commands whose files are looked at.
@@ -145,6 +168,12 @@ impl Default for Extras {
             agent_changes: true,
             agent_notify: true,
             repos: "auto".into(),
+            pipe_view: true,
+            pipe_rows: 6,
+            remember_output: true,
+            heat: true,
+            origins: true,
+            mood: Mood::Off,
         }
     }
 }
@@ -165,10 +194,11 @@ fn name<T: PartialEq>(v: &T, list: &[(&'static str, T)]) -> String {
 }
 
 impl Extras {
-    pub const KEYS: [&str; 33] = [
+    pub const KEYS: [&str; 39] = [
         "impact", "impact_commands", "impact_rows", "impact_confirm", "calc", "calc_prefix", "calc_decimals", "calc_kb", "calc_copy", "clip_history", "slow_note", "bar_shape",
         "bar_shape_fill", "bar_shape_rows", "bar_shape_gap", "images", "image_rows", "previews", "preview_rows", "preview_secrets", "git_recent", "git_refresh", "git_message", "git_confirm", "git_words",
         "ai", "ai_model", "ai_prefix", "ai_confirm", "ai_timeout", "agent_changes", "agent_notify", "repos",
+        "pipe_view", "pipe_rows", "remember_output", "heat", "origins", "bar_mood",
     ];
 
     /// `key = value` of the file. The error is what is wrong with the value.
@@ -240,6 +270,12 @@ impl Extras {
             "agent_changes" => self.agent_changes = bool()?,
             "agent_notify" => self.agent_notify = bool()?,
             "repos" => self.repos = if value.trim().is_empty() { "auto".into() } else { value.trim().to_string() },
+            "pipe_view" => self.pipe_view = bool()?,
+            "pipe_rows" => self.pipe_rows = number(0, 30)?,
+            "remember_output" => self.remember_output = bool()?,
+            "heat" => self.heat = bool()?,
+            "origins" => self.origins = bool()?,
+            "bar_mood" => self.mood = one(key, if value.trim() == "1" { "all" } else { value }, &MOODS)?,
             _ => return Err(format!("unknown key \"{key}\"")),
         }
         Ok(())
@@ -282,6 +318,12 @@ impl Extras {
             "agent_changes" => b(self.agent_changes),
             "agent_notify" => b(self.agent_notify),
             "repos" => self.repos.clone(),
+            "pipe_view" => b(self.pipe_view),
+            "pipe_rows" => self.pipe_rows.to_string(),
+            "remember_output" => b(self.remember_output),
+            "heat" => b(self.heat),
+            "origins" => b(self.origins),
+            "bar_mood" => name(&self.mood, &MOODS),
             _ => String::new(),
         }
     }
@@ -307,11 +349,11 @@ mod tests {
             assert_eq!(o, d, "{k}");
         }
         let mut o = Extras::default();
-        for (k, v) in [("impact", "line"), ("bar_shape", "slant"), ("bar_shape_fill", "soft"), ("images", "blocks"), ("calc_prefix", ":="), ("calc_kb", "1024"), ("slow_note", "0"), ("git_message", "editor"), ("impact_commands", "rm mv"), ("previews", "text dirs pdf"), ("previews", "0")] {
+        for (k, v) in [("impact", "line"), ("bar_shape", "slant"), ("bar_shape_fill", "soft"), ("images", "blocks"), ("calc_prefix", ":="), ("calc_kb", "1024"), ("slow_note", "0"), ("git_message", "editor"), ("impact_commands", "rm mv"), ("previews", "text dirs pdf"), ("previews", "0"), ("bar_mood", "hour"), ("pipe_rows", "0")] {
             o.set(k, v).unwrap();
             assert_eq!(o.text(k), v, "{k}");
         }
-        for (k, v) in [("impact", "maybe"), ("bar_shape", "star"), ("calc_prefix", "x"), ("calc_kb", "1"), ("slow_note", "1"), ("impact_commands", "ls"), ("image_rows", "2"), ("git_refresh", "-1"), ("previews", "text films")] {
+        for (k, v) in [("impact", "maybe"), ("bar_shape", "star"), ("calc_prefix", "x"), ("calc_kb", "1"), ("slow_note", "1"), ("impact_commands", "ls"), ("image_rows", "2"), ("git_refresh", "-1"), ("previews", "text films"), ("bar_mood", "sad"), ("heat", "hot")] {
             assert!(o.set(k, v).is_err(), "{k} = {v}");
         }
     }

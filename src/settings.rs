@@ -277,6 +277,7 @@ fn rows(config: &Config) -> Vec<Row> {
         row(EFFECTS, "error_glitch", "style", false, "Glitch on failure", "The command that failed glitches on the bar, where it was shown, for half a second.", "0", ON_OFF, b(look.glitch)),
         row(EFFECTS, "cd_sweep", "style", false, "Light on cd", "A light runs along the top line of the bar when the directory changes.", "0", ON_OFF, b(look.sweep)),
         row(BAR, "mode", "style", true, "Bar", "How much of the bar is drawn: all of it, the top line and the row above, or only the lines you type.", "full", &[("full", "full"), ("simple", "simple"), ("minimal", "minimal")], mode),
+        extra(BAR, "bar_mood", false, "Mood of the bar", "The lines of the bar lean to a color, very slowly, with how busy the machine is, the hour, or a command that has just failed.", &[("0", "off"), ("load", "how busy it is"), ("hour", "the hour"), ("result", "a failure"), ("all", "all")]),
         row(LOGO, "show_banner", "style", false, "Logo at the start", "The logo that is printed when brash starts.", "1", ON_OFF, b(config.show_banner)),
         with_options(LOGO, "logo_fx", "style", true, "Effect of the logo", "How the logo comes in (brash --list-logo-fx tells each). Animations off leaves it still.", "none", fx_options, &fx),
         row(TYPING, "command_preview", "style", false, "Suggestion as you type", "What brash would complete, faint after what you wrote; → takes it.", "1", ON_OFF, b(config.preview)),
@@ -293,6 +294,8 @@ fn rows(config: &Config) -> Vec<Row> {
         extra(TYPING, "impact_rows", false, "…files shown", "How many files the box shows at most: what would be overwritten and the biggest go first.", &[("4", "4"), ("8", "8"), ("16", "16")]),
         extra(TYPING, "impact_commands", true, "…of", "The commands it looks at.", &[("rm rmdir mv cp chmod chown chgrp shred truncate unlink git", "all"), ("rm rmdir shred truncate unlink git", "those that delete"), ("rm mv cp", "rm, mv and cp")]),
         extra(TYPING, "impact_confirm", false, "…Enter twice from", "If it would take away this many files or more, Enter has to be pressed twice.", &[("0", "never"), ("1", "1 file"), ("10", "10 files"), ("100", "100 files")]),
+        extra(TYPING, "pipe_view", false, "See the pipes", "While you write a line with |, how many lines go through each part and the first that come out. Only what does nothing but read is run to know it.", ON_OFF),
+        extra(TYPING, "pipe_rows", false, "…lines shown", "How many of the lines that come out are shown.", &[("0", "none"), ("3", "3"), ("6", "6"), ("12", "12")]),
         extra(TYPING, "calc", false, "Sums on the line", "A line that begins with = is a sum: the result shows as you write. Sizes, times, speeds, lengths, hex and percentages too.", ON_OFF),
         extra(TYPING, "calc_prefix", true, "…it begins with", "The sign that makes a line a sum.", &[("=", "="), (":", ":"), (":=", ":="), ("=?", "=?")]),
         extra(TYPING, "calc_decimals", false, "…decimals", "At most how many.", &[("2", "2"), ("4", "4"), ("8", "8")]),
@@ -313,6 +316,9 @@ fn rows(config: &Config) -> Vec<Row> {
         row(HISTORY, "scrollback_lines", "system", false, "Lines kept", "The lines of output brash keeps to scroll back and search (more takes more memory). The least is 20000.", "20000", &[("20000", "20 000"), ("50000", "50 000"), ("100000", "100 000"), ("200000", "200 000")], &config.scrollback_lines.to_string()),
         row(OUTPUT, "mark_copyable", "style", false, "Mark copyable", "Paths, addresses, IPs and hashes in the output have the color of the theme's path key.", "1", ON_OFF, b(config.mark_copyable)),
         row(OUTPUT, "link_menu", "style", false, "Right-click menu", "A right click on a path, an address, an IP or a hash shows what can be done with it.", "1", ON_OFF, b(config.link_menu)),
+        extra(OUTPUT, "remember_output", false, "What is not as before", "When a command runs again in the same directory, what is not as the last time is lit, and it says how much. It is kept in memory only.", ON_OFF),
+        extra(OUTPUT, "heat", false, "Heat of the numbers", "Sizes, times and percentages without a color of their own go from faint to red with how much they are.", ON_OFF),
+        extra(OUTPUT, "origins", false, "Where files come from", "Keep in a private file which command made each file, for brash-origin. Passwords are taken out, and a command with a space before it is not kept.", ON_OFF),
         row(PROJECTS, "project_file", "style", false, ".brash of each project", "A .brash file in a directory gives it its own aliases and segments, after you trust it (brash-trust).", "1", ON_OFF, b(config.project_file)),
         extra(GIT, "git_message", true, "Commit message", "Where the message of a commit is written in brash-git: in a box with the changes under it, or in your editor.", &[("box", "in a box"), ("editor", "in your editor")]),
         extra(GIT, "git_recent", false, "Recent commits", "How many commits brash-git shows on its first screen.", &[("0", "none"), ("5", "5"), ("10", "10"), ("25", "25")]),
@@ -364,6 +370,8 @@ fn rows(config: &Config) -> Vec<Row> {
         key("recipes", "Recipes", "The recipes you keep (recipe add NAME command with {{holes}}), to choose one and fill it in.", "alt+r", &[("ctrl+alt+r", "Ctrl+Alt+R"), ("f6", "F6")]),
         key("why", "Why did it fail", "Your AI explains the last output, and proposes what to run (brash-why).", "alt+a", &[("ctrl+alt+a", "Ctrl+Alt+A"), ("f8", "F8")]),
         key("agents", "Agents", "The AI agents that are open: which work, and which wait for you (brash-agents).", "alt+m", &[("ctrl+alt+m", "Ctrl+Alt+M"), ("f7", "F7")]),
+        key("rehearse", "Rehearse", "Run the line in a copy of the folder, and see what it would change before it does (brash-rehearse).", "alt+z", &[("ctrl+alt+z", "Ctrl+Alt+Z"), ("f8", "F8")]),
+        key("knob", "Move a number", "The number under the cursor moves with the arrows, like a slider.", "alt++", &[("alt+=", "Alt+="), ("f9", "F9")]),
         key("git", "Git", "The repository on a screen of its own: stage, commit, branches, log... (brash-git).", "alt+g", &[("ctrl+alt+g", "Ctrl+Alt+G"), ("f9", "F9")]),
         key("clips", "Copied before", "What was copied from brash, to paste it again (brash-clips).", "alt+k", &[("ctrl+alt+k", "Ctrl+Alt+K"), ("f10", "F10")]),
         key("ports", "Ports", "Which program has each port (brash-ports).", "alt+n", &[("ctrl+alt+n", "Ctrl+Alt+N"), ("f11", "F11")]),
@@ -1107,6 +1115,47 @@ impl Screen {
                 }
             }
             "preview_secrets" => lines.push(if on { warn("  DB_PASSWORD=hunter2", false) } else { said(true, "  .env: it keeps secrets, not shown", "") }),
+            "pipe_view" | "pipe_rows" => {
+                lines.push(Line::from(vec![prompt(), Span::raw("cat log | grep error | sort")]));
+                if v == "0" && r.key == "pipe_view" {
+                    lines.push(said(true, "  nothing is said until it runs", ""));
+                } else {
+                    for (text, n, bar) in [("cat log     ", "12 480", 18), ("grep error  ", "    37", 7), ("sort        ", "    37", 7)] {
+                        lines.push(Line::from(vec![Span::raw(format!("  {text}{n} ")), Span::styled("━".repeat(bar), Style::default().fg(th.accent))]));
+                    }
+                    if r.key == "pipe_rows" {
+                        lines.push(said(true, &format!("  and {v} of the lines that come out"), ""));
+                    }
+                }
+            }
+            "remember_output" => {
+                lines.push(Line::from("web-1   Running   0"));
+                let line = Line::from("web-2   Pending   4");
+                lines.push(if on { crate::again::light(line, &crate::again::Look::Part(vec![8..15, 18..19])) } else { line });
+                lines.push(Line::from(vec![Span::styled("✓ 80ms", Style::default().fg(th.success)), Span::styled(if on { "  · 1 other than last time" } else { "" }, faint)]));
+            }
+            "heat" => {
+                for text in ["12K    notes.md", "48M    target", "3.2G   disk.img"] {
+                    let line = Line::from(text);
+                    lines.push(if on { crate::heat::paint(line, crate::heat::paints("du")) } else { line });
+                }
+            }
+            "origins" => {
+                lines.push(Line::from(vec![prompt(), Span::raw("brash-origin report.pdf")]));
+                lines.push(said(on, "  ✓ python make.py data.csv · 2 d", "  nothing is kept"));
+            }
+            "bar_mood" => {
+                let color = match v {
+                    "load" => Some(th.warn),
+                    "hour" => Some(ratatui::style::Color::Rgb(255, 120, 90)),
+                    "0" => None,
+                    _ => Some(th.error),
+                };
+                let line = color.map_or(th.border, |c| crate::look::mix(crate::look::rgb_of(th.border).unwrap_or(th.border), crate::look::rgb_of(c).unwrap_or(c), 0.6));
+                lines.push(Line::from(Span::styled("─".repeat(28), Style::default().fg(line))));
+                lines.push(Line::from(vec![prompt()]));
+                lines.push(Line::from(Span::styled("─".repeat(28), Style::default().fg(line))));
+            }
             k if k.starts_with("impact") => {
                 lines.push(Line::from(vec![prompt(), Span::raw("rm *.log")]));
                 lines.push(match (k, v) {

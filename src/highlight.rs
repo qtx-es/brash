@@ -24,7 +24,7 @@ const SHELL_WORDS: &[&str] = &[
     "fi", "for", "function", "getopts", "hash", "help", "history", "if", "in", "jobs", "kill", "let", "local", "logout", "popd", "printf",
     "pushd", "pwd", "read", "readonly", "return", "select", "set", "shift", "shopt", "source", "suspend", "test", "then", "time", "times",
     "trap", "true", "type", "typeset", "ulimit", "umask", "unalias", "unset", "until", "wait", "while", "quit", "clear", "z",
-    "brash-version", "brash-update", "brash-themes", "brash-diff", "brash-share", "brash-watch", "brash-table", "brash-tour", "brash-config", "brash-json", "brash-pin", "brash-unpin", "brash-save", "brash-copy", "brash-win", "brash-send", "brash-panes", "brash-beside", "brash-grab", "brash-side", "brash-git", "brash-clips", "brash-ports", "brash-peek", "brash-decode", "brash-every", "brash-alias", "brash-notify", "brash-doctor", "brash-session", "brash-stats", "brash-grep", "brash-trust", "brash-timer", "brash-log", "brash-why", "brash-tell", "brash-agents", "brash-try", "brash-touched", "brash-chats", "brash-repos", "recipe",
+    "recipe",
 ];
 
 /// After these, another command comes.
@@ -37,7 +37,7 @@ pub type Lookup<'a> = dyn Fn(&str, bool) -> Option<bool> + 'a;
 /// See `Lookup`; `typing`: the cursor is at the end of the word. `known` are the names of the
 /// aliases and functions, `programs` what is in `PATH` (empty: not read yet).
 pub fn look_up(name: &str, typing: bool, cwd: &str, known: &dyn Fn(&str) -> bool, programs: &[String]) -> Option<bool> {
-    if SHELL_WORDS.contains(&name) || known(name) {
+    if SHELL_WORDS.contains(&name) || crate::builtins::NAMES.contains(&name) || known(name) {
         return Some(true);
     }
     if name.contains('/') || name.starts_with('~') {
@@ -52,7 +52,7 @@ pub fn look_up(name: &str, typing: bool, cwd: &str, known: &dyn Fn(&str) -> bool
     if std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| is_program(&d.join(name)))) {
         return Some(true);
     }
-    let begins = typing && (programs.iter().any(|p| p.starts_with(name)) || SHELL_WORDS.iter().any(|w| w.starts_with(name)));
+    let begins = typing && (programs.iter().any(|p| p.starts_with(name)) || SHELL_WORDS.iter().chain(crate::builtins::NAMES).any(|w| w.starts_with(name)));
     if begins {
         None
     } else {
@@ -209,6 +209,14 @@ mod tests {
                 Kind::Comment => '#',
             })
             .collect()
+    }
+
+    #[test]
+    fn every_command_of_brash_is_known() {
+        let programs = ["ls".to_string()];
+        for name in crate::builtins::NAMES {
+            assert_eq!(look_up(name, false, "/", &|_| false, &programs), Some(true), "{name}");
+        }
     }
 
     #[test]

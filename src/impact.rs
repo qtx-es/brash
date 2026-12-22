@@ -216,6 +216,22 @@ pub fn one_path(word: &str) -> Option<String> {
     }
 }
 
+/// The words of one command as its program would get them, with its patterns looked up. `None`: it cannot be told (or it
+/// begins with a variable of its own, `A=1 ls`).
+pub fn argv(line: &str, cwd: &str) -> Option<Vec<String>> {
+    let until = Instant::now() + PATIENCE;
+    let mut out = Vec::new();
+    for w in words(line)? {
+        for w in braces(w) {
+            match expand(&w, Path::new(cwd), until) {
+                Ok(found) => out.extend(found),
+                Err(itself) => out.push(itself),
+            }
+        }
+    }
+    (!out.first()?.contains('=')).then_some(out)
+}
+
 /// The files and the bytes inside `path`. False: there is more than what was counted.
 fn weigh(path: &Path, files: &mut usize, bytes: &mut u64, until: Instant) -> bool {
     use std::os::unix::fs::MetadataExt;

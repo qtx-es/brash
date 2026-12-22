@@ -25,6 +25,10 @@ fn patterns() -> &'static [(Regex, bool)] {
             (format!(r#"(?i){name}[A-Za-z0-9_]*\s*:\s*([^\s,"'(){{}}\[\]]{{8,}})"#), true),
             (r#"(?i)--(?:password|passwd|token|secret|api-key)\s+(?:"([^"]+)"|'([^']+)'|([^\s"'-]\S*))"#.to_string(), false),
             (r"(?i)\b(?:bearer|basic)\s+([A-Za-z0-9._~+/=-]{16,})".to_string(), true),
+            // the short ways some programs have: mysql -pPASSWORD, curl -u user:PASSWORD, sshpass -p PASSWORD
+            (r#"\b(?:mysql|mysqldump|mysqladmin|mariadb|mariadb-dump)\s(?:[^|;&]*\s)?-p(?:"([^"]+)"|'([^']+)'|([^\s"']+))"#.to_string(), false),
+            (r#"\bcurl\s(?:[^|;&]*\s)?(?:-u|--user)[\s=]*["']?[^\s:"']+:([^\s"']+)"#.to_string(), false),
+            (r#"\bsshpass\s+-p\s*(?:"([^"]+)"|'([^']+)'|([^\s"']+))"#.to_string(), false),
             // https://user:password@host
             (r"://[^/\s:@]+:([^@/\s]+)@".to_string(), false),
         ]
@@ -145,6 +149,9 @@ mod tests {
         assert_eq!(hide("git clone https://ana:pw1@x.org/r"), "git clone https://ana:•••@x.org/r");
         assert!(!hide("Authorization: Bearer abcdef0123456789XYZ").contains("abcdef"));
         assert!(!hide("key ghp_0123456789abcdefghij0123 end").contains("ghp_"));
+        assert_eq!(hide("mysql -u root -phunter2 app"), "mysql -u root -p••••••• app");
+        assert_eq!(hide("curl -s -u ana:pw1 https://x.org"), "curl -s -u ana:••• https://x.org");
+        assert_eq!(hide("sshpass -p 'a b' ssh x"), "sshpass -p '•••' ssh x");
         let mut h = Hider::new(true);
         h.text("TOKEN=a password=b");
         assert_eq!(h.hidden, 2);
@@ -152,7 +159,7 @@ mod tests {
 
     #[test]
     fn what_does_not() {
-        for s in ["error: unexpected token: `}`", "export TOKEN=$OTHER", "PWD=/home/ana", "basic understanding of things", "see https://x.org:8080/a"] {
+        for s in ["error: unexpected token: `}`", "export TOKEN=$OTHER", "PWD=/home/ana", "basic understanding of things", "mysql -u root -p app", "mkdir -p mysql", "ls mysql; mkdir -pv x", "curl -u ana https://x.org:80/", "see https://x.org:8080/a"] {
             assert_eq!(hide(s), s);
         }
         assert_eq!(Hider::new(false).text("TOKEN=a"), "TOKEN=a");

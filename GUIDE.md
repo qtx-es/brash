@@ -338,11 +338,11 @@ See [section 15](#15-building-releases-and-contributing).
 
 ### How a command runs
 
-New here? Type `brash-tour`: a menu of everything brash does, in groups (writing, directories, output,
-running, look), with a little demonstration of the one you are on. `Enter` opens a short tour of it, with a
-demonstration on each page; `/` narrows the list, `i` goes to the introduction. In a tour `←` `→` move,
-`Enter` takes the example of the page to your line (nothing runs until you press `Enter` again), `m` goes
-back to the menu and `q` leaves. `brash-tour json` opens a topic at once (or narrows the menu to what fits).
+New here, or looking for something? Type `brash-tour`: everything brash does, in groups (writing, directories and files, output,
+running, git, AI agents, tmux, look), with a little demonstration of the one you are on, and an index of every command and every key.
+`/` finds any word in all of it, options of `brash.conf` too: `brash-tour ports`, or `brash-tour idle_fx`, opens at the page that has it.
+`Enter` opens a topic, with a demonstration on each page. In it `←` `→` move, `Enter` takes the example of the page to your line
+(nothing runs until you press `Enter` again), `m` goes back to the menu and `q` leaves; `i` in the menu is the introduction.
 
 ![brash-tour: a page for each thing brash does, with a little demonstration](docs/img/tour.gif)
 
@@ -396,6 +396,10 @@ commands: each command is a fresh `shell -c`, unless you turn on the
 | `brash-repos` | [all your repositories](#all-your-repositories), and what is left to do in each |
 | `brash-peek [file]` | [what is in a file](#what-is-in-a-file), a folder or a `.zip` (`Alt+I`) |
 | `brash-clips`, `brash-ports [words]` | [what you copied before](#what-you-copied-before) (`Alt+K`); [which program has each port](#which-program-has-a-port) (`Alt+N`) |
+| `brash-rehearse COMMAND` | [try it apart](#rehearsing-a-command) and see what it would change (`Alt+Z`) |
+| `brash-origin [--again] [FILE]` | [which command made a file](#where-a-file-comes-from), and from which others |
+| `brash-script [FILE]` | [the session as a clean script](#the-session-as-a-script) |
+| `brash-river`, `brash-sky` | [the day as a river, the commits as a sky](#the-river-and-the-sky) |
 | `brash-alias`, `brash-notify` | [short names](#short-names-for-long-commands) and [being told](#telling-you-when-a-command-ends) |
 | `recipe` | your [commands with holes](#recipes) |
 | `brash-themes` | the [gallery of themes](#choosing-one-and-base16-schemes) |
@@ -1060,6 +1064,41 @@ line and looks its patterns up (`git clean` is asked with its own `--dry-run`). 
 | `impact_commands` | all of them | the commands it looks at, separated by spaces |
 | `impact_confirm` | `0` | from this many files on, what deletes needs `Enter` twice (`0`: never) |
 
+### Rehearsing a command
+
+`Alt+Z` runs what is written (or `brash-rehearse COMMAND`) without changing anything: it runs in a copy of the folder, which is the repository or, if there
+is none, the directory. When it ends you see which files it would add (`+`), change (`~`) and take away (`−`), and the lines that change in each.
+
+- `Enter` does it for real, with those same files: the command does not run again.
+- `Space` leaves a file out, and `a` all of them or none. `←` `→` read the changes.
+- `Esc` throws it all away, and puts the command on the line again.
+
+What changed on the disk meanwhile is not written over: it is said. While it runs, the command cannot write anywhere else (your home takes what it writes and
+forgets it), has no network and does not see the other programs, so what needs them fails here. Nothing can be done as root.
+
+In Linux it takes user namespaces and overlayfs: some systems and most containers do not allow them, and then it says so and runs nothing. In macOS the folder
+is cloned, which takes no room in APFS.
+
+### Seeing the pipes
+
+While you write a line with `|`, a box over the bar says how many lines go through each part, with a bar for each, and the first that come out:
+
+```
+┌ pipe · 20 lines ───────────────────────────┐
+│   cat src/app.rs  2 770 ━━━━━━━━━━━━━━━━━━ │
+│ │ grep fn           115 ━━━━━━━━━━╸        │
+│ │ head -20           20 ━━━━━━             │
+└────────────────────────────────────────────┘
+```
+
+The commands are run to know it, so only those known to do nothing but read are: `cat`, `grep`, `sort`, `cut`, `jq`, `find`, `ls`, `git log`, and `sed` and `awk`
+if they are simple. At one that is not (`tee`, `xargs`, `curl`, one of yours) it stops, and says that it runs `only with ⏎`. Each has about a second and a few MB; a
+`+` says that there was more. `pipe_view = 0` turns it off, and `pipe_rows` is how many lines are shown.
+
+### Numbers as sliders
+
+With the cursor on a number, or near one, `Alt++` takes it: `←` `→` move it one by one, `↑` `↓` ten by ten, and `Tab` goes to the next one. `Enter` leaves it as it is and
+`Esc` as it was. The options that have limits keep to them: `-crf`, `--quality`, `--jobs` (your processors), `--port`...
 ### Sums on the line
 
 A line that begins with `=` is a sum, and its result shows as you write it. `Enter` prints it, `→` puts it on the line, and `ans` is
@@ -1186,6 +1225,36 @@ a file to change, this one goes by the clock.
 A command that takes much longer than the times before says so next to its result: `✓ 40s · usually 12s (3.3× slower)`. `slow_note` is
 how many times its usual time it has to take (`2`), and it has to be at least two seconds more. `0` never says it.
 
+### What is not as the last time
+
+When a command runs again in the same directory, what is not as the last time is lit as it comes: whole lines that are new, or only the words that changed. Its
+result says how much: `✓ 80ms · 2 other than last time, 1 gone`. If all of it is different, nothing is lit. The last outputs are kept in memory, never in a file, and go
+away with brash. `remember_output = 0` turns it off; [`brash-diff`](#compare-share-and-watch) shows the differences line by line.
+
+### The heat of the numbers
+
+Sizes (`4.2G`), times (`350ms`, `2m03s`) and, in programs like `df` and `docker`, percentages have a color that goes with how much they are, from faint to the red of the
+theme. What has a color of its own keeps it. `heat = 0` turns it off.
+
+### Where a file comes from
+
+`brash-origin report.pdf` says which command made it, when, in which directory, and from which files, and which command made each of those:
+
+```
+~/work/report.pdf
+  ✓ python make.py --output=report.pdf clean.csv
+  2 d · in ~/work · took 1.2s
+  from
+  └─ ~/work/clean.csv
+     3 d · sort data.csv > clean.csv
+     └─ ~/work/data.csv
+```
+
+`brash-origin --again report.pdf` puts that command on the line, and `brash-origin` alone lists the files that are known.
+
+After each command that may write, brash looks for a moment at the directory it ran in, and at what is on its line, for files that changed. If the command does not name
+the file it is said, since another program may have made it. It is kept in `~/.local/state/brash/origins`, that only you can read, without passwords; a command typed with
+a space before it is not kept. `origins = 0` turns it off.
 ### Telling you when a command ends
 
 A command that takes more than `notify_after` seconds (30 if you say nothing) and ends **while the
@@ -1237,6 +1306,8 @@ clips = "alt+k"                                   # what was copied before
 ports = "alt+n"                                   # which program has each port
 why = "alt+a"                                     # your AI explains the last output
 agents = "alt+m"                                  # the AI agents that are open
+rehearse = "alt+z"                               # try the line apart (brash-rehearse)
+knob = "alt++"                                   # move the number under the cursor with the arrows
 peek = "alt+i"                                    # what is in the file chosen in the list, or under the cursor
 ```
 
@@ -1257,6 +1328,19 @@ and the name says what it is:
 
 It never writes over a file that is there. Secrets are [hidden](#hidden-secrets).
 
+### The session as a script
+
+`brash-script [FILE]` shows the commands of the session, or of the last day with `t`, and beside them the script they make. Those that failed, those that ran again later and those
+that only looked at something are left out until you take them with `Space`. It adds the `cd` between directories, and what is written again and again becomes a variable (`v`
+turns that off). `Enter` writes it (`session.sh` if you gave no name; nothing is written over) and `c` copies it. Passwords are written as `••••`.
+
+### The river and the sky
+
+`brash-river` is the day as a river: a row for each hour, higher where something ran, with the color of its project, and red where it failed. The arrows, or a click, go from a
+command to the next; `f` to the next that failed, `p` and `n` to another day, and `Enter` puts it on the line.
+
+`brash-sky` shows the commits of all the branches as stars (the last 1500): time goes from left to right, each branch has its color, a merge is `◆` and the head `★`. Yours shine more.
+`←` `→` follow a branch, `↑` `↓` go to another, `m` to your next commit, `b` to the next with a name, and `Enter` shows it in `brash-git`.
 ### Compare, share and watch
 
 Each works from the [block](#command-blocks) keys, or as a command on the last one that ran:
@@ -1461,6 +1545,9 @@ is `\x{kube}`), `ttl` (seconds a result is reused) and `copy` (the segments a cl
 | `tmux_done` | `1` | `0` or `1`: inside tmux, a command that takes longer than `notify_after` and ends while its window is not the one in front puts how it went in the name of the window (`◆ ✓ make`, `◆ ✗ make`) until you are back in it (any key, or the window in front again). |
 | `tmux_state`, `tmux_windows...`, `tmux_panes_all`, `tmux_beside...`, `tmux_grab_lines` | | The rest of what brash does with tmux: they are in [their own table](#tmux). |
 | `bar_shape`, `bar_shape_fill`, `bar_shape_rows`, `bar_shape_gap` | `none` | [Blocks of color](#blocks-of-color) for what is around the bar. |
+| `pipe_view`, `pipe_rows` | `1`, `6` | [what goes through the pipes](#seeing-the-pipes) of the line, and how many lines of it |
+| `remember_output`, `heat`, `origins` | `1` | light [what is not as the last time](#what-is-not-as-the-last-time); [heat of the numbers](#the-heat-of-the-numbers); keep [where files come from](#where-a-file-comes-from) |
+| `bar_mood` | `0` | the lines of the bar lean to a color, very slowly: `load` (yellow when the machine is busy), `hour` (cold at night, warm at sunrise and sunset), `result` (red after a failure, for 45 seconds) or `all` |
 | `git_...`, `impact...`, `calc...`, `images`, `image_rows`, `preview...`, `clip_history`, `slow_note` | | Each with what it sets: [git](#git-on-a-screen-of-its-own), [see before running](#see-before-running), [sums](#sums-on-the-line), [pictures](#pictures-in-the-list-of-tab), [what is in a file](#what-is-in-a-file), [copies](#what-you-copied-before), [slower than usual](#slower-than-usual). |
 | `compact_below` | `0` | Columns. In a terminal or tmux pane narrower than this the bar takes `compact_mode` (it is the whole again when it grows). `0`: never. |
 | `compact_mode` | `simple` | What the bar shows when it is that narrow: `simple`, `minimal` or `empty` (never more than `mode` says). |
@@ -2534,6 +2621,9 @@ python3 scripts/demo.py target/release/brash blocks output   # some of them
 | `src/ai.rs`, `src/ai/`, `src/assist.rs` | the AI agents: how they are asked, which are open, what they changed, their conversations; and what brash does with it |
 | `src/board.rs`, `src/repos.rs` | a list that keeps itself up to date; that of the repositories |
 | `src/extras.rs`, `src/live.rs` | the options of what follows, and how the bar uses it |
+| `src/rehearse.rs`, `src/pipes.rs`, `src/knobs.rs`, `src/origin.rs` | trying a command apart, pipes while they are written, numbers as sliders, which command made a file |
+| `src/again.rs`, `src/heat.rs`, `src/mood.rs`, `src/photo.rs` | what is not as the last time, the heat of the numbers, the mood of the bar, themes from a photo |
+| `src/stage.rs`, `src/river.rs`, `src/sky.rs`, `src/script.rs` | screens of brash's own: the river, the sky, the script |
 | `src/impact.rs`, `src/calc.rs`, `src/ports.rs`, `src/picture.rs`, `src/shapes.rs` | what a command would touch, sums, ports, pictures, blocks of color |
 | `src/peek.rs`, `src/peek/` | what is in each kind of file, and its own screen |
 | `src/fish.rs` | the fish that stays to be asked by `Tab` |
@@ -2579,6 +2669,8 @@ the line of the command, joined to it by a line, instead of in a line of its own
 Scrolled back in a long output, a mark at the right edge shows each error and warning, and a click goes to it.
 `breathe`, `run_timer`, `syntax_colors`, `indent_guides` and `block_gap` do the rest: the bar's lines glow and count the time
 while a command runs, diffs and JSON keys have color, the indentation of the output has faint guides (only drawn: a copy
-does not have them), and a fine line goes before each command. `brash-themes from "#5f87ff" blue` makes a theme of one color.
+does not have them), and a fine line goes before each command. `brash-themes from "#5f87ff" blue` makes a theme of one color, and
+`brash-themes from photo.jpg [name]` one of the colors of a photo: they are made light or dark enough to be read over your background, and success, error and warning keep their
+meaning. You see it at once in this session; `brash-themes` is where it is chosen to stay.
 `brash-session save work` keeps the directory, the variables you exported and the last 20 commands; `brash-session
 open work` brings them back.

@@ -323,6 +323,23 @@ pub struct App {
     pub(crate) ans: Option<crate::calc::Done>,
     /// what the line would touch
     pub(crate) looked: crate::live::Shared,
+    /// what goes through the pipes of the line
+    pub(crate) piped: crate::pipes::Shared,
+    /// the number that the arrows move
+    pub knob: Option<crate::knobs::Knob>,
+    pub(crate) failed_at: Option<Instant>,
+    /// what each command printed the last time, and what the one that runs is compared with
+    memory: crate::again::Memory,
+    before: Option<crate::again::Before>,
+    /// what is painted of the numbers of the one that runs
+    heats: crate::heat::Paints,
+    /// the command that runs is a rehearsal, and what it would have changed once it is known
+    pub(crate) rehearsing: Option<crate::rehearse::Rehearsal>,
+    pub(crate) rehearsed: std::sync::Arc<std::sync::Mutex<Option<Box<crate::rehearse::view::View>>>>,
+    /// a screen of its own to open
+    pub scene: Option<Box<dyn crate::stage::Scene>>,
+    /// what has run in this brash (the history file has what runs in all of them)
+    pub(crate) session_runs: Vec<crate::recall::Run>,
     pub(crate) pictures: crate::picture::Viewer,
     /// the picture the terminal has, and whether it went through tmux
     pub picture_sent: Option<(u32, bool)>,
@@ -435,7 +452,7 @@ pub struct App {
     pub spinner_frame: usize,
     pub last_spinner_tick: Instant,
 
-    event_tx: SyncSender<BrashEvent>,
+    pub(crate) event_tx: SyncSender<BrashEvent>,
 }
 
 const SPINNER_FRAMES: &[&str] = &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
@@ -725,6 +742,16 @@ impl App {
             middle: None,
             ans: None,
             looked: Default::default(),
+            piped: Default::default(),
+            knob: None,
+            failed_at: None,
+            memory: Default::default(),
+            before: None,
+            heats: Default::default(),
+            rehearsing: None,
+            rehearsed: Default::default(),
+            scene: None,
+            session_runs: Vec::new(),
             pictures: Default::default(),
             picture_sent: None,
             peek: None,
@@ -1442,10 +1469,16 @@ impl App {
     /// The command noted when it was typed has ended.
     fn note_run(&mut self, code: i32, ms: u128) {
         let Some((command, cwd, branch)) = self.pending_run.take() else { return };
+        if self.config.extras.origins && ms > 0 {
+            crate::origin::note(command.clone(), cwd.clone(), code, ms as u64);
+        }
         let run = crate::recall::Run { at: crate::recall::now(), code, ms: ms as u64, branch: branch.unwrap_or_default(), cwd, command };
         if let Some(line) = run.line() {
             self.history_store().meta().append(&line);
         }
+        self.session_runs.push(run);
+        let extra = self.session_runs.len().saturating_sub(2000);
+        self.session_runs.drain(..extra);
     }
 
     pub(crate) fn history_store(&self) -> crate::history::Store {
@@ -1691,7 +1724,7 @@ impl App {
         for out in self.running_line_buffer.process(before) {
             match out {
                 Output::Line(l) => {
-                    let mut line = crate::look::syntax(crate::look::color_level(ansi_line(&l)), &mut self.in_diff);
+                    let mut line = self.dressed(&l);
                     // every other line of a command has a faint background (`zebra`)
                     if let Some(bg) = zebra.filter(|_| self.stripe) {
                         line.style = line.style.bg(bg);
@@ -1726,6 +1759,22 @@ impl App {
         }
     }
 
+    /// A line of the output as it is shown: with its colors, the heat of its numbers, and lit where it is not as the last time.
+    fn dressed(&mut self, text: &str) -> Line<'static> {
+        let line = crate::look::syntax(crate::look::color_level(ansi_line(text)), &mut self.in_diff);
+        if !self.is_running() {
+            return line;
+        }
+        let line = if self.config.extras.heat && !self.in_diff { crate::heat::paint(line, self.heats) } else { line };
+        match self.before.as_mut() {
+            Some(b) => {
+                let look = b.see(&crate::look::text_of(&line));
+                crate::again::light(line, &look)
+            }
+            None => line,
+        }
+    }
+
     fn note_progress(&mut self, said: Option<u8>, ended: usize) {
         if said.is_some() {
             (self.progress, self.progress_age) = (said, 0);
@@ -1755,7 +1804,11 @@ impl App {
         self.progress = None;
         (self.waiting, self.ask_keys) = (None, 0);
         let remaining = self.running_line_buffer.flush();
-        self.scrollback.extend(remaining.iter().map(|l| ansi_line(l)));
+        for l in &remaining {
+            let line = self.dressed(l);
+            self.scrollback.push(line);
+        }
+        let before = self.before.take();
 
         if std::mem::take(&mut self.quiet_run) {
             // the startup command: nothing after its output, and as if it never ran
@@ -1804,6 +1857,16 @@ impl App {
             let skip = self.running_body.saturating_sub(self.blocks.base);
             let printed = self.history.iter().chain(&self.scrollback).skip(skip).map(crate::look::text_of);
             if let (Some(text), Some(last)) = (crate::summary::of(printed).text(), line.last_mut()) {
+                last.spans.push(ratatui::text::Span::styled(format!("  · {text}"), ratatui::style::Style::default().add_modifier(ratatui::style::Modifier::DIM)));
+            }
+        }
+        // what is not as the last time, and what it was now for the next one
+        if self.config.extras.remember_output && !self.untold && !self.relay.used_alt && self.running_body >= self.blocks.base {
+            let skip = self.running_body - self.blocks.base;
+            let printed = (self.history.len() + self.scrollback.len()).saturating_sub(skip);
+            let lines = if crate::again::fits(printed) { self.history.iter().chain(&self.scrollback).skip(skip).map(|l| crate::look::text_of(l).trim_end().to_string()).collect() } else { Vec::new() };
+            self.memory.keep(&self.running_command, &self.running_cwd, lines);
+            if let (Some(text), Some(last)) = (before.and_then(|b| b.summary()), line.last_mut()) {
                 last.spans.push(ratatui::text::Span::styled(format!("  · {text}"), ratatui::style::Style::default().add_modifier(ratatui::style::Modifier::DIM)));
             }
         }
@@ -1880,6 +1943,8 @@ impl App {
         self.pin_is_stale(&self.running_command.clone());
         self.scrollback.extend(line);
         self.last = Some(ended);
+        self.failed_at = (ended.code != 0).then(Instant::now);
+        self.rehearsal_ended(ended.code);
         self.running_command.clear();
         self.git_branch = get_git_branch(&self.cwd);
         self.refresh_git_state();
@@ -2491,7 +2556,7 @@ impl App {
     }
 
     /// A command starts in `handle`: its line is printed and the bar shows it running.
-    fn begin_run(&mut self, handle: PtyHandle, command: String, prev_last: Option<LastRun>, old_git: GitInfo) {
+    pub(crate) fn begin_run(&mut self, handle: PtyHandle, command: String, prev_last: Option<LastRun>, old_git: GitInfo) {
         self.pty_handle = Some(handle);
         self.forget_answers();
         self.agent_begins(&command);
@@ -2519,6 +2584,8 @@ impl App {
         self.stripe = false;
         self.in_diff = false;
         self.running_start = Instant::now();
+        self.before = self.memory.before(&self.running_command, &self.running_cwd).filter(|_| self.config.extras.remember_output);
+        self.heats = crate::heat::paints(&self.running_command);
         self.asked = false;
         (self.usual, self.middle) = if self.config.progress || self.config.extras.slow_note > 0.0 {
             let runs = self.history_store().meta().runs();

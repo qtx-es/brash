@@ -89,27 +89,132 @@ pub const INTRO: &[Page] = &[
     },
 ];
 
+const START: &str = "Start";
 const WRITING: &str = "Writing";
-const DIRS: &str = "Directories";
+const DIRS: &str = "Directories and files";
 const OUTPUT: &str = "Output";
 const RUNNING: &str = "Running";
+const GIT: &str = "Git";
+const AI: &str = "AI agents";
+const TMUX: &str = "tmux";
 const LOOK: &str = "Look and settings";
 
 pub const TOPICS: &[Topic] = &[
-    Topic { name: "Introduction", group: "Start", about: "The main things brash adds, in twelve short pages. A good first visit.", pages: INTRO },
+    Topic { name: "Introduction", group: START, about: "The main things brash adds, in twelve short pages. A good first visit.", pages: INTRO },
+    Topic {
+        name: "Every command",
+        group: START,
+        about: "All the commands of brash, by what they are for. / finds one by any word.",
+        pages: &[
+            Page {
+                title: "Commands: the output",
+                text: "What was printed, to use it again. Without a name of file they work on the last command.",
+                keys: &[("brash-copy [-c] [N]", "copy the output, or the command (-c), of the Nth last"), ("brash-table [FILE]", "as a table"), ("brash-json [FILE]", "JSON as a tree"), ("brash-grep TEXT", "the lines that have it, by command"), ("brash-diff [N]", "what changed since another run"), ("brash-side", "the last two outputs, side by side"), ("brash-pin", "keep it above the bar (brash-unpin lets it go)"), ("brash-share [md]", "a picture, or Markdown"), ("brash-save FILE", "the session: .sh, .md or .cast"), ("brash-decode TEXT", "timestamps, base64, JWT")],
+                demo: &[],
+                example: "",
+            },
+            Page {
+                title: "Commands: running",
+                text: "Before, while and after a command runs.",
+                keys: &[("brash-rehearse CMD", "try it in a copy of the folder"), ("brash-every [TIME] CMD", "again and again, by the clock"), ("brash-watch [CMD]", "again when a file changes"), ("brash-notify [CMD]", "tell me when it ends"), ("brash-timer 5m TEXT", "tell me when the time is up"), ("brash-ports [PORT]", "which program has each port"), ("brash-log [N] [TEXT]", "the record of what ran (audit_log = 1)"), ("brash-origin [FILE]", "which command made a file"), ("brash-script [FILE]", "the session as a clean script"), ("brash-river", "the day, hour by hour"), ("brash-stats", "how you use the shell")],
+                demo: &[],
+                example: "",
+            },
+            Page {
+                title: "Commands: files, git and AI",
+                text: "Those of git and of the agents open screens of their own; ? there shows the keys.",
+                keys: &[("brash-peek FILE", "what is in a file or folder"), ("brash-git", "the repository; also log, prs, issues, blame"), ("brash-sky", "the commits as stars"), ("brash-repos", "all your repositories"), ("brash-why", "why did it fail"), ("brash-agents", "the agents that are open"), ("brash-tell", "give one the last output"), ("brash-touched", "what an agent changed"), ("brash-try A,B TASK", "one task for several agents"), ("brash-chats", "go on with a conversation")],
+                demo: &[],
+                example: "",
+            },
+            Page {
+                title: "Commands: tmux and moving around",
+                text: "The ones of tmux work only inside it. z, cd, pushd and popd move this shell.",
+                keys: &[("brash-panes", "the panes that have brash"), ("brash-beside CMD", "run it in a pane beside"), ("brash-win [DIR]", "a new window here"), ("brash-send TARGET TEXT", "type it in another pane"), ("brash-grab TARGET [N]", "bring the output of another pane"), ("z WORDS", "jump by a piece of the name"), ("cd  pushd  popd", "as always; + and - are short for them"), ("brash-session", "save and open a working place"), ("clear  exit  quit", "the screen; leave"), ("export  unset", "the environment")],
+                demo: &[],
+                example: "",
+            },
+            Page {
+                title: "Commands: yours, and brash itself",
+                text: "What you keep, how it looks, and the program.",
+                keys: &[("recipe", "commands with holes to fill"), ("brash-alias", "short names"), ("brash-clips", "what you copied before"), ("brash-config", "settings, with examples"), ("brash-themes", "choose a theme, or make one"), ("brash-trust", "the .brash file of a project"), ("brash-doctor", "what your terminal can do, and what is slow"), ("brash-tour WORDS", "this, at what you ask"), ("brash-update", "look for a new version"), ("brash-version", "the one you have")],
+                demo: &[],
+                example: "",
+            },
+        ],
+    },
+    Topic {
+        name: "Every key",
+        group: START,
+        about: "All the shortcuts, by where they work. Those of [keys] in brash.conf can be moved.",
+        pages: &[
+            Page {
+                title: "Keys: writing",
+                text: "On the line. The palette (Alt+P) shows them too, as you have set them.",
+                keys: &[("Tab  Shift+Tab", "complete, back; on its own Shift+Tab changes the bar"), ("→  End", "take the suggestion"), ("Alt+Enter", "a new line"), ("Ctrl+X Ctrl+E", "the line in your editor"), ("Ctrl+W  Alt+D", "cut the word before, after"), ("Ctrl+U  Ctrl+K", "cut to the start, to the end"), ("Ctrl+Y  Alt+Y", "paste what was cut, the one before"), ("Ctrl+_", "undo"), ("Ctrl+T  Alt+T", "swap letters, words"), ("Alt+U  Alt+L  Alt+C", "UPPER, lower, Capital"), ("Alt+.", "the last argument of the command before"), ("Alt+S", "sudo before the command"), ("Alt++", "move the number under the cursor")],
+                demo: &[],
+                example: "",
+            },
+            Page {
+                title: "Keys: lists to choose from",
+                text: "Each opens a list: type to find, Enter takes, Esc leaves.",
+                keys: &[("Alt+P  F1", "the palette: everything"), ("Ctrl+R", "the history"), ("Alt+↑  Alt+↓", "history that begins like the line"), ("Alt+R", "your recipes"), ("Alt+K", "what you copied"), ("Alt+V", "environment variables"), ("Alt+O", "words of the output"), ("Alt+J", "jobs"), ("Alt+N", "ports"), ("Alt+I", "what is in the file"), ("Alt+M", "AI agents"), ("Alt+W", "panes of tmux"), ("Alt+H", "what the options do")],
+                demo: &[],
+                example: "",
+            },
+            Page {
+                title: "Keys: the rest",
+                text: "The output, running, and moving around.",
+                keys: &[("Ctrl+↑", "choose a block of the output"), ("Alt+/", "search the output"), ("Alt+E  Alt+Shift+E", "open the next error, the one before"), ("Shift+PageUp", "scroll the output"), ("Alt+Z", "rehearse the line"), ("Alt+Q", "queue the next command"), ("Alt+X", "run the line in a pane beside"), ("Alt+A", "why did it fail"), ("Alt+G", "brash-git"), ("Alt+←  Alt+→", "directories, back and forward (empty line)"), ("Ctrl+Z", "stop the program"), ("Ctrl+L", "clear the screen"), ("Ctrl+D", "leave, on an empty line")],
+                demo: &[],
+                example: "",
+            },
+        ],
+    },
 
     // ── Writing ─────────────────────────────────────────────────────────────────────────
     Topic {
         name: "Before Enter",
         group: WRITING,
-        about: "Which files an rm touches, sums on the line, what you copied before.",
-        pages: &[Page {
-            title: "Seen before it runs",
-            text: "While you write rm, mv, cp or chmod, a box says which files it touches. A line that begins with = is a sum. What is in the file chosen with Tab is shown next to the list (Alt+I: all of it).",
-            keys: &[("= 6*7", "a sum; → puts it on the line"), ("Alt+K", "what you copied before"), ("Alt+N", "which program has each port")],
-            demo: &[Type("rm *.log"), Out("* rm · 14 files · 315.0 KB"), Out("   log14.log   42.0 KB"), Out("   log13.log   39.0 KB"), Pause(900), Run, Type("= 3GB / 12MB/s"), Out("* = 4 min 10 s")],
-            example: "= 3GB / 12MB/s",
-        }],
+        about: "Which files an rm, a mv or a chmod touches, before you run it.",
+        pages: &[
+            Page {
+                title: "Seen before it runs",
+                text: "While you write rm, mv, cp, chmod, git clean and the like, a box says how many files it touches, how big and which, first those that would be overwritten. Nothing is run to know it.",
+                keys: &[("impact = panel", "a box; line: a few words; 0: nothing"), ("impact_confirm = 20", "from 20 files on, Enter twice to delete"), ("Alt+Z", "go further: try it apart")],
+                demo: &[Type("rm *.log"), Out("* rm · 14 files · 315.0 KB"), Out("   log14.log   42.0 KB"), Out("   log13.log   39.0 KB"), Pause(900), Key("Ctrl+C"), Out("~ nothing ran")],
+                example: "",
+            },
+        ],
+    },
+    Topic {
+        name: "Sums on the line",
+        group: WRITING,
+        about: "= 3GB / 12MB/s: sums with sizes, times and units, as you write them.",
+        pages: &[
+            Page {
+                title: "A line that begins with =",
+                text: "The result shows as you write. It knows sizes, speeds, times, percentages, units and other bases, and ans is the last result.",
+                keys: &[("Enter", "print it"), ("→", "put it on the line"), ("= 1h 30min + 45min", "times"), ("= 255 to hex", "bases, and units: = 10 km in mi"), ("= 200 - 10%", "percentages; sqrt, max, min...")],
+                demo: &[Type("= 3GB / 12MB/s"), Out("* = 4 min 10 s"), Pause(700), Run, Type("= 100Mbps to MB/s"), Out("* = 12.5 MB/s"), Pause(500), Run],
+                example: "= 3GB / 12MB/s",
+            },
+        ],
+    },
+    Topic {
+        name: "Colors and suggestions",
+        group: WRITING,
+        about: "The line has colors as you write; the rest of it shows faintly, and → takes it.",
+        pages: &[
+            INTRO[1],
+            Page {
+                title: "The faint text",
+                text: "After the cursor shows what you are most likely to want: what Tab would complete, or your last command that began so. After a failure, what you meant, or the same with sudo.",
+                keys: &[("→  End", "take it"), ("command_preview = 0", "no text after the cursor"), ("suggest = 0", "no offers after a failure"), ("highlight = 0", "no colors")],
+                demo: &[Type("ca"), Out("~ cat notes.txt"), Pause(600), Key("→"), Type("cat notes.txt"), Run, Out(" buy milk"), Out("+ ✓  2ms")],
+                example: "cat ",
+            },
+        ],
     },
     Topic {
         name: "Completion with Tab",
@@ -130,6 +235,20 @@ pub const TOPICS: &[Topic] = &[
                 demo: &[Type("docker logs "), Key("Tab"), Out("* ▸ web    Up 2 hours   nginx:1.27"), Out("   db     Up 2 hours   postgres:16"), Out("~ preview: the last lines of its log"), Pause(700), Out("~ 10.0.0.4 - GET /health 200")],
                 example: "docker logs ",
             },
+            Page {
+                title: "The files a program is for",
+                text: "After a program, Tab puts first the files it opens: PDFs after evince, videos after mpv, archives after unzip. A text editor leaves pictures and binaries for the end.",
+                keys: &[("[opens]", "your own: evince = \"pdf djvu !png\""), ("completion_anywhere = 1", "find also names that have it inside"), ("choosers = 0", "no lists from your programs")],
+                demo: &[Type("evince "), Key("Tab"), Out("* ▸ report.pdf"), Out("   manual.djvu"), Out("   docs/"), Out("~  notes.txt")],
+                example: "",
+            },
+            Page {
+                title: "Hosts, scripts, targets",
+                text: "ssh offers the hosts of your config, the latest you went to first. npm run lists the scripts of package.json, make and just their targets, kill the processes, mount the disks.",
+                keys: &[("ssh  Tab", "hosts, and when you were there"), ("make  npm run  just", "what the project has"), ("kill  Tab", "processes, with CPU and time"), ("git add  Tab", "the files that changed")],
+                demo: &[Type("ssh "), Key("Tab"), Out("* ▸ web-1     deploy@10.0.0.4     2d ago"), Out("   backup    root@10.0.0.9       3w ago"), Pause(500), Key("Enter"), Type("ssh web-1")],
+                example: "make ",
+            },
         ],
     },
     Topic {
@@ -143,6 +262,48 @@ pub const TOPICS: &[Topic] = &[
             demo: &[Type("mkdir -p build/out"), Run, Out("+ ✓  3ms"), Type("cd "), Key("Alt+."), Type("build/out"), Pause(500), Run, Out("~ /home/you/project/build/out")],
             example: "",
         }],
+    },
+    Topic {
+        name: "sudo, variables, clipboard",
+        group: WRITING,
+        about: "Alt+S puts sudo, Alt+V an environment variable, Alt+K something you copied before.",
+        pages: &[
+            Page {
+                title: "sudo with a key",
+                text: "Alt+S puts sudo before what is written, or takes it off. On an empty line it brings the last command with sudo in front, to read it before Enter.",
+                keys: &[("Alt+S", "sudo, on and off"), ("→", "take it when brash offers it after a failure")],
+                demo: &[Type("apt install jq"), Run, Out("! ✗ permission denied"), Key("Alt+S"), Type("sudo apt install jq")],
+                example: "",
+            },
+            Page {
+                title: "Variables, and what you copied",
+                text: "Alt+V lists the environment and puts $NAME on the line; what looks like a password shows as dots. Alt+K lists what you copied in brash. It is kept in memory only.",
+                keys: &[("Alt+V", "environment variables"), ("Alt+K", "what you copied before (brash-clips)"), ("Enter", "put it on the line"), ("Ctrl+Y", "in Alt+K: copy it again"), ("clip_history = 50", "how many are kept; 0: none")],
+                demo: &[Key("Alt+K"), Out("* ▸ 3f2a91c"), Out("   https://example.com/docs"), Out("   src/main.rs:42"), Pause(500), Key("Enter"), Type("git show 3f2a91c")],
+                example: "brash-clips",
+            },
+        ],
+    },
+    Topic {
+        name: "Pipes and numbers",
+        group: WRITING,
+        about: "How many lines go through each part of a pipe; numbers that move with the arrows.",
+        pages: &[
+            Page {
+                title: "See the pipe while you write it",
+                text: "With a | on the line, a box says how many lines go through each part, and the first that come out. Only commands known to do nothing but read are run; at any other it stops.",
+                keys: &[("|", "the box opens by itself"), ("only with ⏎", "that part is not run to see it"), ("pipe_rows = 6", "lines shown"), ("pipe_view = 0", "turn it off")],
+                demo: &[Type("cat log | grep error"), Out("* cat log     12 480 ━━━━━━━━━━━━"), Out("* grep error      37 ━━━━━"), Pause(900), Out(" 09:12 error: no route to host")],
+                example: "ls -l | sort | head -5",
+            },
+            Page {
+                title: "Numbers with the arrows",
+                text: "Alt++ takes the number under the cursor and the arrows move it, within its limits where they are known: -crf, --quality, --jobs, --port...",
+                keys: &[("Alt++", "take the number"), ("← →", "one by one"), ("↑ ↓", "ten by ten"), ("Tab", "the next number"), ("Enter  Esc", "leave it so · as it was")],
+                demo: &[Type("ffmpeg -i in.mp4 -crf 23 out.mp4"), Key("Alt++"), Out("~ 0 ━━━━━━━●─────── 51"), Key("→"), Type("ffmpeg -i in.mp4 -crf 24 out.mp4"), Out("~ 0 ━━━━━━━━●────── 51")],
+                example: "ls | head -20",
+            },
+        ],
     },
     Topic { name: "Commands of several lines", group: WRITING, about: "An unfinished command goes on to the next line instead of failing.", pages: &[INTRO[2]] },
     Topic {
@@ -164,6 +325,20 @@ pub const TOPICS: &[Topic] = &[
                 demo: &[Type("grep"), Key("Alt+↑"), Out("* grep -rn TODO src/"), Pause(500), Key("Alt+↑"), Out("* grep -i error app.log"), Pause(400), Out("~ in another window: make test"), Out("~ it is in this history now")],
                 example: "",
             },
+            Page {
+                title: "!! and company",
+                text: "!! is the last command, !$ its last word, !git the last that began so, ^old^new the last with a change. Enter writes them out on the line, and a second Enter runs it: you read what is going to run.",
+                keys: &[("!!  !-2", "the last one, two ago"), ("!$  !^  !*", "last word, first, all the arguments"), ("!git", "the last that began with git"), ("^old^new", "the last, changed"), ("history_expand = 0", "leave them to the shell")],
+                demo: &[Type("systemctl restart nginx"), Run, Out("! ✗ access denied"), Type("sudo !!"), Key("Enter"), Type("sudo systemctl restart nginx"), Out("~ Enter again runs it")],
+                example: "",
+            },
+            Page {
+                title: "The history of the project",
+                text: "↑ goes first through what you ran in this repository, and then through the rest. A command with a space before it is not kept.",
+                keys: &[("history_scope = all", "everything, as always"), ("history_size = 2000", "how many are kept"), ("space before", "not kept anywhere")],
+                demo: &[Type("cd ~/repos/web"), Run, Key("↑"), Type("npm run dev"), Pause(500), Key("↑"), Type("npm test")],
+                example: "",
+            },
         ],
     },
     Topic {
@@ -178,6 +353,13 @@ pub const TOPICS: &[Topic] = &[
                 keys: &[("→", "keep the offered alias"), ("brash-alias", "list them"), ("brash-alias gs git status -sb", "make one"), ("brash-alias -d gs", "remove it")],
                 demo: &[Type("git status -sb"), Run, Out(" ## main...origin/main"), Out("~ brash-alias gs git status -sb   → keeps it"), Pause(600), Key("→"), Type("brash-alias gs git status -sb"), Pause(300), Run, Out("~ kept: gs")],
                 example: "brash-alias",
+            },
+            Page {
+                title: "At hand, and for one machine",
+                text: "Alt+R lists your recipes and puts one on the line; Tab goes from one hole to the next. An alias can be only for this machine, so your dotfiles serve in all.",
+                keys: &[("Alt+R", "the recipes"), ("recipe rm NAME", "forget one"), ("brash-alias --host NAME CMD", "only in this machine"), ("suggest = 0", "stop the offers")],
+                demo: &[Key("Alt+R"), Out("* ▸ dsh    docker exec -it {{container}} bash"), Out("   find   find . -name '{{what}}'"), Key("Enter"), Type("docker exec -it ‹container› bash")],
+                example: "recipe",
             },
         ],
     },
@@ -227,6 +409,49 @@ pub const TOPICS: &[Topic] = &[
                 demo: &[Type("cd ~/api && export STAGE=test"), Run, Type("brash-session save work"), Run, Out("~ kept: work  (~/api, 1 variable, 20 commands)"), Pause(600), Type("brash-session open work"), Run, Out("~ back in ~/api, STAGE=test")],
                 example: "brash-session list",
             },
+            Page {
+                title: "A stack of directories",
+                text: "pushd keeps where you are and goes to another; popd comes back. + and - are short names for them.",
+                keys: &[("pushd DIR  + DIR", "keep this one and go"), ("popd  -", "come back"), ("cd -", "the one before"), ("cd DIR && cmd", "go, and run it there")],
+                demo: &[Type("+ /etc"), Run, Out("~ /etc ~/code"), Type("-"), Run, Out("~ ~/code")],
+                example: "",
+            },
+        ],
+    },
+
+    Topic {
+        name: "What is in a file",
+        group: DIRS,
+        about: "Beside the list of Tab, and with Alt+I: text, folders, archives, tables, PDF, pictures, songs...",
+        pages: &[
+            Page {
+                title: "Beside the list",
+                text: "What is in the file chosen with Tab shows next to the list: code in colors, folders, archives, CSV, JSON, logs, programs, certificates, fonts and pictures.",
+                keys: &[("previews = all", "or some: text dirs archives pdf..."), ("preview_rows = 14", "how tall"), ("images = auto", "pictures; 0: none"), ("preview_secrets = 0", ".env and the like are not shown")],
+                demo: &[Type("cat "), Key("Tab"), Out("* ▸ data.zip    │ 12 files · 3.1 MB"), Out("   notes.md    │ src/  README.md  build.sh"), Out("   photo.png   │ all inside one folder")],
+                example: "cat ",
+            },
+            Page {
+                title: "On a screen of its own",
+                text: "Alt+I, or brash-peek, shows all of it. The arrows go to the files beside it, Enter goes into a folder.",
+                keys: &[("Alt+I", "the file chosen, or under the cursor"), ("↑ ↓  ← →", "move · the files beside"), ("Enter  Backspace", "into a folder · out of it"), ("e", "open it in your editor"), ("q", "leave")],
+                demo: &[Type("brash-peek server.crt"), Run, Out(" example.com"), Out("+ good for 61 days"), Out("~ by Let's Encrypt")],
+                example: "brash-peek .",
+            },
+        ],
+    },
+    Topic {
+        name: "Where a file comes from",
+        group: DIRS,
+        about: "brash-origin: which command made a file, when, and from which others.",
+        pages: &[
+            Page {
+                title: "The command that made it",
+                text: "brash remembers which files each command changed. brash-origin says which made this one, from which files, and what made each of those.",
+                keys: &[("brash-origin FILE", "where it comes from"), ("brash-origin --again FILE", "its command, on the line"), ("brash-origin", "the files that are known"), ("origins = 0", "keep nothing")],
+                demo: &[Type("brash-origin report.pdf"), Run, Out("+ ✓ python make.py clean.csv"), Out("   └─ clean.csv"), Out("~      sort data.csv > clean.csv")],
+                example: "brash-origin",
+            },
         ],
     },
 
@@ -250,6 +475,34 @@ pub const TOPICS: &[Topic] = &[
                 keys: &[("e", "open the output in your editor"), ("x", "mark the block"), ("s", "save the block as an SVG picture"), ("brash-save x.sh", "also .md and .cast")],
                 demo: &[Type("make test"), Run, Out("+ ✓  2.1s"), Key("Ctrl+↑"), Key("x"), Out("* ▎block 1/1 ✓ make test   marked"), Pause(500), Type("brash-save steps.md"), Run, Out("~ written: steps.md (1 command)")],
                 example: "brash-save session.md",
+            },
+            Page {
+                title: "Straight from a block",
+                text: "With a block chosen (Ctrl+↑), one letter does the rest. A box over the bar lists them all.",
+                keys: &[("t  j", "as a table · as a JSON tree"), ("d  v", "compare with before · side by side"), ("|", "give it to another command"), ("w", "run it again when files change"), ("?  a", "ask your AI · give it to an agent")],
+                demo: &[Key("Ctrl+↑"), Out("* ▌ ❯ docker ps"), Key("t"), Out("~ NAME   STATUS       PORTS"), Out("  web    Up 2 hours   80"), Out("  db     Up 2 hours   5432")],
+                example: "",
+            },
+            Page {
+                title: "Copy without choosing",
+                text: "brash-copy copies what the last command printed, or the command itself, or those of some commands ago.",
+                keys: &[("brash-copy", "the last output"), ("brash-copy 2", "the one before"), ("brash-copy -c", "the command")],
+                demo: &[Type("ip route"), Run, Out(" default via 10.0.0.1"), Type("brash-copy"), Run, Out("~ Copied 21 characters")],
+                example: "brash-copy",
+            },
+        ],
+    },
+    Topic {
+        name: "Colors with a meaning",
+        group: OUTPUT,
+        about: "Big sizes and long times get warmer; logs, diffs and JSON have colors.",
+        pages: &[
+            Page {
+                title: "The heat of the numbers",
+                text: "Sizes, times and, in df or docker, percentages have a color that goes with how much they are. What has a color of its own keeps it. All of it can be turned off in [style].",
+                keys: &[("heat = 0", "numbers without heat"), ("log_colors = 0", "errors and warnings in logs"), ("syntax_colors = 0", "diffs and JSON"), ("mark_copyable = 0", "what a click copies")],
+                demo: &[Type("du -h"), Run, Out("~ 4.0K  notes"), Out(" 82M   target/debug"), Out("! 9.1G  target")],
+                example: "du -h",
             },
         ],
     },
@@ -345,6 +598,13 @@ pub const TOPICS: &[Topic] = &[
                 demo: &[Type("env | head -3"), Run, Out(" HOME=/home/you"), Out(" LANG=en_US.UTF-8"), Type("sudo env | head -3"), Run, Out(" HOME=/root"), Type("brash-side"), Run, Out("* HOME=/home/you   │ HOME=/root"), Out("  LANG=en_US.UTF-8 │ LANG=en_US.UTF-8")],
                 example: "brash-side",
             },
+            Page {
+                title: "Not as the last time",
+                text: "When a command runs again in the same directory, what is new is lit as it comes, and its result says how much. The outputs are kept in memory only.",
+                keys: &[("· 2 other than last time", "next to the result"), ("brash-diff list", "the runs before"), ("brash-diff 3", "against the third of them"), ("remember_output = 0", "turn it off")],
+                demo: &[Type("kubectl get pods"), Run, Out(" web-1  Running"), Out("* web-2  Running"), Out("+ ✓  80ms  · 1 other than last time")],
+                example: "",
+            },
         ],
     },
     Topic {
@@ -372,6 +632,13 @@ pub const TOPICS: &[Topic] = &[
                 example: "brash-share",
             },
             INTRO[7],
+            Page {
+                title: "Passwords stay out",
+                text: "In what is made to share or kept, what looks like a password, a token or a private key is written as dots, and brash says how many. It goes by their shape: look at what you pass on.",
+                keys: &[("hide_secrets = 0", "turn it off"), ("space before", "a command that is not kept at all"), ("c  y  the mouse", "copy things as they are")],
+                demo: &[Type("mysql -phunter2 shop"), Run, Type("brash-share md"), Run, Out(" mysql -p•••• shop"), Out("~ 1 secret hidden")],
+                example: "",
+            },
         ],
     },
     Topic {
@@ -398,35 +665,23 @@ pub const TOPICS: &[Topic] = &[
 
     // ── Running ─────────────────────────────────────────────────────────────────────────
     Topic {
-        name: "Git",
+        name: "A rehearsal",
         group: RUNNING,
-        about: "The repository on a screen of its own: stage, commit, branches, rebases, stashes.",
-        pages: &[Page {
-            title: "Git with one key",
-            text: "brash-git, or Alt+G, shows what changed. Tab unfolds a file down to its lines, and one key stages, discards or commits what is under the cursor. ? shows all the keys.",
-            keys: &[("Tab", "unfold, fold"), ("s  u  x", "stage · unstage · discard"), ("v", "choose lines"), ("c  b  r  z", "commit · branch · rebase · stash"), ("P  F", "push · pull")],
-            demo: &[Key("Alt+G"), Out("* ▾ Changes 1"), Out("   ▸ modified  src/lib.rs  +2 -1"), Pause(600), Key("s"), Out("* ▾ Staged 1"), Out("   ▸ modified  src/lib.rs  +2 -1"), Pause(500), Key("c"), Key("c"), Out("~ write the message, Ctrl+S commits")],
-            example: "brash-git",
-        }],
-    },
-    Topic {
-        name: "AI agents",
-        group: RUNNING,
-        about: "The agents you have (claude, qwen, agy...): a command from words, why it failed, which wait for you.",
+        about: "Alt+Z runs the line in a copy of the folder and shows what it would change.",
         pages: &[
             Page {
-                title: "Ask from the line",
-                text: "A line that begins with ? asks the agent you have installed for a command. It is left on the line: you read it and press Enter. Alt+A explains why the last one failed; you see what is sent before it goes.",
-                keys: &[("? words", "the command that does it"), ("Alt+A", "why did it fail"), ("a  in brash-git", "review, write the message")],
-                demo: &[Type("? the biggest files here"), Run, Out("~ claude is thinking · 2s"), Pause(700), Out(" The ten biggest, sorted by size"), Type("du -ah . | sort -rh | head")],
-                example: "? the biggest files here",
+                title: "Try it before you do it",
+                text: "Alt+Z runs the line in a copy of this folder, with no network and nothing else in reach. You see which files it would add, change and take away.",
+                keys: &[("Alt+Z  brash-rehearse", "rehearse the line"), ("Enter", "do it for real, with those same files"), ("space  a", "leave a file out · all or none"), ("← →", "read the changes"), ("Esc", "throw it away")],
+                demo: &[Type("sed -i s/80/8080/ *.conf"), Key("Alt+Z"), Out("* ● ~ app.conf    21 B"), Out("! - port = 80"), Out("+ + port = 8080"), Pause(800), Key("Enter"), Out("~ done for real: 1 change")],
+                example: "",
             },
             Page {
-                title: "The ones that are open",
-                text: "Alt+M lists the agents that are open and which wait for your answer; brash tells you when one does. When one ends you know what it changed, and brash-touched takes back what you do not want.",
-                keys: &[("Alt+M", "the agents"), ("brash-tell", "give one the last output"), ("brash-touched", "what it changed"), ("brash-chats", "go on with a conversation"), ("brash-try", "one task, several agents")],
-                demo: &[Key("Alt+M"), Out("* ▌ claude  ? waits for you   84k  ~/repos/api"), Out("   qwen    ⏳ works        12k  ~/repos/web"), Pause(600), Key("Enter")],
-                example: "brash-agents",
+                title: "What it cannot do",
+                text: "What needs the network, root or other programs fails in a rehearsal, and only the folder (the repository, if there is one) is kept. Where the system cannot set it apart it says so, and runs nothing.",
+                keys: &[("+  ~  −", "new · changed · taken away"), ("Ctrl+C", "stop it: nothing is kept")],
+                demo: &[Type("npm install"), Key("Alt+Z"), Out("! npm error network EAI_AGAIN"), Out("~ nothing was changed")],
+                example: "",
             },
         ],
     },
@@ -473,13 +728,22 @@ pub const TOPICS: &[Topic] = &[
         name: "Progress and time",
         group: RUNNING,
         about: "A progress bar from what the command prints, how long it usually takes, and a summary when it ends.",
-        pages: &[Page {
-            title: "How long, how much",
-            text: "A percentage a command keeps rewriting (pacman, git, curl, 45/120 of cargo, [3/10], Step 3/10) fills the bar. A command you ran before says how long it usually takes and how much is left.",
-            keys: &[("usually 2m10s · 40s left", "on the bar"), ("✓  12s · 214 lines · 3 warnings", "the line after the run"), ("progress = 0", "turns it off")],
-            demo: &[Type("cargo build --release"), Run, Out("~ Compiling 45/120   usually 2m10s · 1m left"), Pause(500), Out("~ Compiling 110/120  usually 2m10s · 9s left"), Out("+ ✓  2m04s · 214 lines · 3 warnings · 0 errors")],
-            example: "",
-        }],
+        pages: &[
+            Page {
+                title: "How long, how much",
+                text: "A percentage a command keeps rewriting (pacman, git, curl, 45/120 of cargo, [3/10], Step 3/10) fills the bar. A command you ran before says how long it usually takes and how much is left.",
+                keys: &[("usually 2m10s · 40s left", "on the bar"), ("✓  12s · 214 lines · 3 warnings", "the line after the run"), ("progress = 0", "turns it off")],
+                demo: &[Type("cargo build --release"), Run, Out("~ Compiling 45/120   usually 2m10s · 1m left"), Pause(500), Out("~ Compiling 110/120  usually 2m10s · 9s left"), Out("+ ✓  2m04s · 214 lines · 3 warnings · 0 errors")],
+                example: "",
+            },
+            Page {
+                title: "Slower than usual",
+                text: "A command that takes much longer than the times before says so next to its result.",
+                keys: &[("slow_note = 2", "how many times its usual time; 0: never"), ("block_time · run_timer", "more about time, in [style]")],
+                demo: &[Type("make"), Run, Out(" done"), Out("+ ✓  40s  · usually 12s (3.3× slower)")],
+                example: "",
+            },
+        ],
     },
     Topic {
         name: "Again and again",
@@ -515,6 +779,62 @@ pub const TOPICS: &[Topic] = &[
         }],
     },
     Topic {
+        name: "Timers",
+        group: RUNNING,
+        about: "brash-timer 5m \"look at the deploy\" tells you when the time is up.",
+        pages: &[
+            Page {
+                title: "When the time is up",
+                text: "It tells you on the bar, in the output, and with the bell or the notification you have chosen.",
+                keys: &[("brash-timer 5m TEXT", "90, 30s, 5m, 2h are times"), ("brash-timer", "list them"), ("brash-timer stop", "take them away")],
+                demo: &[Type("brash-timer 5m \"look at the deploy\""), Run, Out("~ in 5 min: look at the deploy"), Pause(700), Out("* ⏰ look at the deploy")],
+                example: "brash-timer 5m \"tea\"",
+            },
+        ],
+    },
+    Topic {
+        name: "Ports",
+        group: RUNNING,
+        about: "Alt+N: which program has each port; open it, go to its directory, end it.",
+        pages: &[
+            Page {
+                title: "Who has that port?",
+                text: "The ports something listens on, with the program, its directory and its number, yours first. Enter offers what can be done with it.",
+                keys: &[("Alt+N", "the ports"), ("brash-ports 8080", "begin at that one"), ("Enter", "open in the browser, go there, end it")],
+                demo: &[Type("brash-ports 3000"), Run, Out("* ▸ 3000   node server.js   ~/repos/web   4121"), Key("Enter"), Out("   open http://localhost:3000"), Out("   go to ~/repos/web"), Out("   end it")],
+                example: "brash-ports",
+            },
+        ],
+    },
+    Topic {
+        name: "The day and the session",
+        group: RUNNING,
+        about: "brash-river draws your day; brash-script makes a clean script; brash-log is the record.",
+        pages: &[
+            Page {
+                title: "The day as a river",
+                text: "A row for each hour, higher where something ran, in the color of its project and red where it failed.",
+                keys: &[("← →", "from command to command"), ("f", "the next that failed"), ("p  n", "another day"), ("Enter", "put it on the line")],
+                demo: &[Type("brash-river"), Run, Out(" 09:00 ▁▁▂▃▅▆▆▆▆▅▃▂▁▁▁▂▃▅▃▂▁"), Out("! 10:00 ▁▁▁▁▂▃▅▃▂▁▁▁▁▁▁▁▁▁▁▁▁"), Out(" 11:00 ▁▂▃▆▆▆▆▆▆▆▆▆▆▆▅▃▂▁▁▁▁")],
+                example: "brash-river",
+            },
+            Page {
+                title: "The session as a script",
+                text: "brash-script leaves out what failed and what only looked, adds the cd, and turns what is repeated into variables. brash-save keeps the session as it was.",
+                keys: &[("space", "take or leave a command"), ("v", "with or without variables"), ("t", "the last day"), ("Enter  c", "write it · copy it")],
+                demo: &[Type("brash-script deploy.sh"), Run, Out("+ ● npm run build"), Out("~ ○ npm run biuld      failed"), Out("+ ● rsync -a dist/ \"$HOST\":www"), Key("Enter"), Out("~ written: deploy.sh")],
+                example: "brash-script",
+            },
+            Page {
+                title: "A record of what ran",
+                text: "With audit_log = 1 each command is added to a file: when, who, where, how it went and how long it took.",
+                keys: &[("audit_log = 1", "keep the record"), ("brash-log 20", "its last lines"), ("brash-log rsync", "those with that text")],
+                demo: &[Type("brash-log rsync"), Run, Out(" 2026-12-20 18:02  ~/web  0  4s  rsync -a dist/ web:")],
+                example: "brash-log",
+            },
+        ],
+    },
+    Topic {
         name: "Prod in red",
         group: RUNNING,
         about: "A bar that says prod turns red, and a command that changes something asks for Enter twice.",
@@ -539,8 +859,229 @@ pub const TOPICS: &[Topic] = &[
         }],
     },
 
+    // ── Git ─────────────────────────────────────────────────────────────────────────────
+    Topic {
+        name: "brash-git",
+        group: GIT,
+        about: "brash-git (Alt+G): stage, commit, branches, rebases, stashes, on a screen of its own.",
+        pages: &[Page {
+            title: "Git with one key",
+            text: "brash-git, or Alt+G, shows what changed. Tab unfolds a file down to its lines, and one key stages, discards or commits what is under the cursor. ? shows all the keys.",
+            keys: &[("Tab", "unfold, fold"), ("s  u  x", "stage · unstage · discard"), ("v", "choose lines"), ("c  b  r  z", "commit · branch · rebase · stash"), ("P  F", "push · pull")],
+            demo: &[Key("Alt+G"), Out("* ▾ Changes 1"), Out("   ▸ modified  src/lib.rs  +2 -1"), Pause(600), Key("s"), Out("* ▾ Staged 1"), Out("   ▸ modified  src/lib.rs  +2 -1"), Pause(500), Key("c"), Key("c"), Out("~ write the message, Ctrl+S commits")],
+            example: "brash-git",
+        }],
+    },
+    Topic {
+        name: "Who wrote it, and requests",
+        group: GIT,
+        about: "Who wrote each line, the history of a file, pull requests and issues.",
+        pages: &[
+            Page {
+                title: "Who wrote it",
+                text: "L on a file shows each line with its commit. Enter shows the commit, and , the file as it was before it, as many times as you want.",
+                keys: &[("L  b", "who wrote each line"), ("L  h  l", "the history of the file · of those lines"), (",", "before that commit"), ("brash-git blame FILE:LINE", "from the line")],
+                demo: &[Type("brash-git blame src/app.rs:42"), Run, Out("~ 3f2a91c  Ana    2 d   fn open() {"), Out("* 81bc04e  Luis   3 w       retry(3);"), Key("Enter"), Out(" Try again when the network is down")],
+                example: "brash-git blame ",
+            },
+            Page {
+                title: "Pull requests and issues",
+                text: "H, with gh for GitHub or glab for GitLab: the list says how the checks and the review go. H on one comments, approves, merges or checks it out.",
+                keys: &[("H", "the menu"), ("brash-git prs", "pull requests"), ("brash-git issues", "issues"), ("H  n", "push the branch and make a new one")],
+                demo: &[Type("brash-git prs"), Run, Out("* #42  Faster start      + checks   approved"), Out("  #40  New icons         … checks   to review")],
+                example: "brash-git prs",
+            },
+        ],
+    },
+    Topic {
+        name: "More of brash-git",
+        group: GIT,
+        about: "Undo a discard, cherry-pick, bisect, conflicts, and any git command.",
+        pages: &[
+            Page {
+                title: "What else it does",
+                text: "? shows all the keys. In a menu, - and a letter turns an option on, as in magit.",
+                keys: &[("Z", "bring back what was discarded"), ("m  A  V  X", "merge · cherry-pick · revert · reset"), ("C  o  B", "go on or abort · ours, theirs · bisect"), ("l  d  /", "log · differences · search"), ("!  $", "any git command · what git said")],
+                demo: &[Key("Alt+G"), Key("l"), Out("* 3f2a91c  Faster start      Ana   2 d"), Out("  81bc04e  Try again         Luis  3 w"), Key("Enter"), Out("~ the commit, with its changes")],
+                example: "brash-git log",
+            },
+        ],
+    },
+    Topic {
+        name: "All your repositories",
+        group: GIT,
+        about: "brash-repos: which have something to commit, to push or to pull.",
+        pages: &[
+            Page {
+                title: "First those that need you",
+                text: "Each with its branch, what is not committed and what is not pushed or pulled.",
+                keys: &[("Enter", "open it in brash-git"), ("c", "go there"), ("f", "fetch all of them"), ("p", "pull, if it is a fast forward"), ("repos = ~/code", "where to look")],
+                demo: &[Type("brash-repos"), Run, Out("* ~/repos/api    main    ~3 ?1  ↑2"), Out("  ~/repos/web    fix-7   ↓1"), Out("~ ~/repos/docs   main")],
+                example: "brash-repos",
+            },
+        ],
+    },
+    Topic {
+        name: "The sky of commits",
+        group: GIT,
+        about: "brash-sky: the commits of all the branches as stars.",
+        pages: &[
+            Page {
+                title: "Your repository at night",
+                text: "Time goes from left to right and each branch has its color. A merge is ◆ and the head ★. Yours shine more.",
+                keys: &[("← →", "along a branch"), ("↑ ↓", "to another"), ("m  b", "your next one · the next with a name"), ("Enter", "see it in brash-git")],
+                demo: &[Type("brash-sky"), Run, Out("       ·    ✦ fix-7"), Out("  · ·  ✦  ·    ·  ◆   ·"), Out("*              ★ main")],
+                example: "brash-sky",
+            },
+        ],
+    },
+
+    // ── AI agents ───────────────────────────────────────────────────────────────────────
+    Topic {
+        name: "Ask from the line",
+        group: AI,
+        about: "? and some words leave the command on the line; Alt+A says why it failed.",
+        pages: &[
+            Page {
+                title: "A command from words",
+                text: "A line that begins with ? asks the agent you have installed (claude, qwen, agy, codex, gemini, opencode2). The command is left on the line: you read it and press Enter.",
+                keys: &[("? words", "the command that does it"), ("Esc", "stop waiting"), ("ai = auto", "who is asked; 0: nobody"), ("ai_confirm = 1", "see what is sent before it goes")],
+                demo: &[Type("? the biggest files here"), Run, Out("~ claude is thinking · 2s"), Pause(700), Out(" The ten biggest, sorted by size"), Type("du -ah . | sort -rh | head")],
+                example: "? the biggest files here",
+            },
+            Page {
+                title: "Why did it fail?",
+                text: "Alt+A explains the last output, and ? on a block that of any command. Passwords are taken out before anything is sent.",
+                keys: &[("Alt+A  brash-why", "explain it"), ("Enter", "put what it proposes on the line"), ("Tab", "another proposal"), ("a", "ask something more")],
+                demo: &[Type("npm start"), Run, Out("! ✗ EADDRINUSE :3000"), Key("Alt+A"), Out(" Another program has the port 3000."), Type("brash-ports 3000")],
+                example: "brash-why",
+            },
+            Page {
+                title: "In brash-git",
+                text: "a reviews the changes with notes under each line, commits with a message in the style of your last ones, or explains a commit.",
+                keys: &[("a  r", "review"), ("a  c", "commit with its message"), ("a  e", "explain the commit"), ("Ctrl+R", "in the box: write the message")],
+                demo: &[Key("Alt+G"), Key("a"), Key("r"), Out("+ + let n = v.len() - 1;"), Out("! ▸ goes below zero if v is empty")],
+                example: "brash-git",
+            },
+        ],
+    },
+    Topic {
+        name: "The agents that are open",
+        group: AI,
+        about: "Alt+M: which work and which wait for you; what they changed, and taking it back.",
+        pages: &[
+            Page {
+                title: "Who waits for you",
+                text: "Alt+M lists the agents that are open. brash tells you when one waits for your answer or has ended, unless you have it in front. They are followed best inside tmux.",
+                keys: &[("Alt+M  brash-agents", "the list"), ("?  ⏳  ✓", "waits · works · has ended"), ("Enter  t  x", "go to it · tell it something · end it"), ("agent_notify = 0", "do not tell me")],
+                demo: &[Key("Alt+M"), Out("* ▌ claude  ? waits for you   84k  ~/repos/api"), Out("   qwen    ⏳ works        12k  ~/repos/web"), Pause(600), Key("Enter")],
+                example: "brash-agents",
+            },
+            Page {
+                title: "What it changed",
+                text: "When an agent ends, brash says which files changed while it was open. brash-touched shows them and takes back what you do not want; what you had before stays.",
+                keys: &[("brash-touched", "what it changed"), ("x", "take back a piece, or a file"), ("X", "take back all of it"), ("agent_changes = 0", "do not follow it")],
+                demo: &[Type("claude"), Run, Out("~ claude changed 3 files: brash-touched"), Type("brash-touched"), Run, Out("* ~ src/api.rs   +40 -2"), Key("x"), Out("~ as it was")],
+                example: "brash-touched",
+            },
+            Page {
+                title: "Tell it something",
+                text: "brash-tell writes the last output in the agent you have open in another pane of tmux, for you to add what you want and send it.",
+                keys: &[("brash-tell why?", "the last output, with your words"), ("brash-tell diff", "your changes"), ("brash-tell FILE", "a file"), ("a", "on a block: that one")],
+                demo: &[Type("cargo test"), Run, Out("! ✗ 1 failed"), Type("brash-tell fix this"), Run, Out("~ written in claude, pane 2")],
+                example: "brash-tell",
+            },
+        ],
+    },
+    Topic {
+        name: "Tasks and conversations",
+        group: AI,
+        about: "One task for several agents, to keep the best; any conversation, to go on with it.",
+        pages: &[
+            Page {
+                title: "Several at once",
+                text: "Each agent does the task in a copy of the repository of its own. You compare what they did and keep one.",
+                keys: &[("brash-try A,B TASK", "give the task"), ("brash-try", "see how they go"), ("Enter", "what one did"), ("k", "bring it here, staged"), ("x", "delete it")],
+                demo: &[Type("brash-try claude,qwen add a dark theme"), Run, Out("+ claude  ✓ 4 files   +120 -8"), Out("~ qwen    ⏳ 1m20s"), Key("k"), Out("~ staged here")],
+                example: "brash-try",
+            },
+            Page {
+                title: "The conversations",
+                text: "brash-chats lists those that claude, qwen and codex keep, first those of this directory.",
+                keys: &[("/", "find by title"), ("/ and Enter", "look inside them too"), ("Enter", "go on with it")],
+                demo: &[Type("brash-chats"), Run, Out("* claude  2 h   The login that fails"), Out("  codex   3 d   Move to the new API")],
+                example: "brash-chats",
+            },
+        ],
+    },
+
+    // ── tmux ────────────────────────────────────────────────────────────────────────────
+    Topic {
+        name: "The panes with brash",
+        group: TMUX,
+        about: "Alt+W: what each pane runs and how it went; bring its output, or type in it.",
+        pages: &[
+            Page {
+                title: "What runs where",
+                text: "Alt+W lists the panes of all the sessions that have brash, with the last lines of the one chosen.",
+                keys: &[("Alt+W  brash-panes", "the list"), ("Enter", "go to it"), ("tmux_panes_all = 1", "those without brash too")],
+                demo: &[Key("Alt+W"), Out("* ▸ work:2.1   ⏳ make test    40s"), Out("   work:3.1   ✓ git push      5m ago"), Out("   logs:1.1   ✗ ssh web-1     1h ago")],
+                example: "brash-panes",
+            },
+            Page {
+                title: "From pane to pane",
+                text: "Type something in another pane, or bring what it printed as if it had been printed here. Tab lists the panes.",
+                keys: &[("brash-send TARGET TEXT", "type it there, with Enter (-n: without)"), ("brash-send -o TARGET", "paste the last output there"), ("brash-grab TARGET", "bring its last output here"), ("| grep x", "and filter it, once it is here")],
+                demo: &[Type("brash-grab work:2.1"), Run, Out(" test login … ok"), Out("! test logout … FAILED"), Type("| grep -c ok"), Run, Out(" 1")],
+                example: "brash-grab ",
+            },
+        ],
+    },
+    Topic {
+        name: "Run it beside",
+        group: TMUX,
+        about: "Alt+X runs the line in a pane beside, and tells here how it went.",
+        pages: &[
+            Page {
+                title: "Go on with other things",
+                text: "With your aliases, your variables and this directory. The pane closes if it went well and stays if it failed.",
+                keys: &[("Alt+X", "the line, beside"), ("brash-beside CMD", "the same"), ("tmux_beside = right", "left, below, above, window"), ("tmux_beside_keep = failed", "always, never")],
+                demo: &[Type("make test"), Key("Alt+X"), Pause(700), Out("~ beside: ⏳ make test"), Pause(900), Out("+ beside: ✓ make test · 12s")],
+                example: "brash-beside ",
+            },
+        ],
+    },
+    Topic {
+        name: "Windows",
+        group: TMUX,
+        about: "The windows of tmux on the bar, named after what they run.",
+        pages: &[
+            Page {
+                title: "On the bar",
+                text: "tmux_windows puts the windows of the session on the bar, with those that run something or have failed. A click or Alt and a number goes to one.",
+                keys: &[("tmux_windows = under_center", "where they go; 0: nowhere"), ("Alt+3", "go to the window 3"), ("brash-win [-n NAME] [DIR]", "a new one here"), ("tmux_title  tmux_done", "the name of the window, and its ✓"), ("brash-config tmux", "all its settings")],
+                demo: &[Out("~ 1 brash · 2 make ⏳ · 3 test ✗"), Key("Alt+3"), Out("* 1 brash · 2 make ⏳ · 3 test ✗"), Out("! ✗ 1 failed")],
+                example: "brash-config tmux",
+            },
+        ],
+    },
+
     // ── Look and settings ──────────────────────────────────────────────────────────────
     Topic { name: "Themes", group: LOOK, about: "Dozens of color themes, each previewed on your own bar.", pages: &[INTRO[11]] },
+    Topic {
+        name: "Make a theme",
+        group: LOOK,
+        about: "A theme from a photo, from one color or from a base16 scheme.",
+        pages: &[
+            Page {
+                title: "From a photo",
+                text: "The colors of a photo, made light or dark enough to be read over your background. You see it at once; brash-themes is where it is chosen to stay.",
+                keys: &[("brash-themes from FILE", "from a photo"), ("brash-themes from \"#5f87ff\" blue", "from one color, with a name"), ("brash --import-base16 FILE", "from a base16 scheme"), ("*.theme", "in ~/.config/brash/themes, by hand")],
+                demo: &[Type("brash-themes from beach.jpg"), Run, Out("+ ■ ■ ■ ■ ■  beach"), Out("~ brash-themes keeps it")],
+                example: "brash-themes from ",
+            },
+        ],
+    },
     Topic {
         name: "Bars and prompts",
         group: LOOK,
@@ -560,19 +1101,63 @@ pub const TOPICS: &[Topic] = &[
                 demo: &[Type("brash --dump-config | grep segment"), Run, Out(" [segments]"), Out(" kube = kubectl config current-context"), Out("~ \\x{kube} in a prompt shows it")],
                 example: "",
             },
+            Page {
+                title: "Blocks of color",
+                text: "bar_shape puts each part of what is around the bar in a block of its color, in the way of Powerline. Most shapes need a Nerd Font.",
+                keys: &[("bar_shape = round", "arrow, slant, flame, fade, block"), ("bar_shape_fill = soft", "solid, gradient"), ("bar_shape_gap = 1", "set apart"), ("brash-config", "see each as you choose it")],
+                demo: &[Out("* ~/brash  main  ±2 "), Pause(500), Out("~ [ ~/brash ] [ main ] [ ±2 ]")],
+                example: "brash-config",
+            },
+            Page {
+                title: "Small panes, other machines",
+                text: "The bar can be smaller by itself in a narrow terminal, and have the lines in the warning color over ssh.",
+                keys: &[("compact_below = 80", "columns; narrower than this, it shrinks"), ("compact_mode = simple", "minimal, empty"), ("ssh_border = 1", "the lines warn you over ssh")],
+                demo: &[Type("ssh web-1"), Run, Out("! ───────────────────────────"), Out("! deploy@web-1 ❯")],
+                example: "",
+            },
         ],
     },
     Topic {
         name: "Borders, gradient, stripes",
         group: LOOK,
         about: "Rounded, double or thick borders, a gradient on the bar, stripes, icons and a bar at the side of each block.",
-        pages: &[Page {
-            title: "Small things that add up",
-            text: "border, gradient, block_gap, indent_guides, zebra, icons and more in [style] change how things look. The bar glows and counts the time while a command runs, diffs and JSON are colored, and a long command flashes when it ends.",
-            keys: &[("border = double", "rounded · double · thick"), ("gradient = \"#ff5f87, #5f87ff\"", "on the bar"), ("block_gap = rule", "a fine line between commands"), ("indent_guides = 1", "guides in the indentation"), ("zebra · icons", "stripes · icons in lists and history")],
-            demo: &[Type("grep -n gradient brash.conf"), Run, Out(" 41: # gradient = \"#ff5f87, #5f87ff\""), Out(" 42: # border = rounded"), Out("~ each of them has its default in brash.conf")],
-            example: "brash --dump-config",
-        }],
+        pages: &[
+            Page {
+                title: "Small things that add up",
+                text: "border, gradient, block_gap, indent_guides, zebra, icons and more in [style] change how things look. The bar glows and counts the time while a command runs, diffs and JSON are colored, and a long command flashes when it ends.",
+                keys: &[("border = double", "rounded · double · thick"), ("gradient = \"#ff5f87, #5f87ff\"", "on the bar"), ("block_gap = rule", "a fine line between commands"), ("indent_guides = 1", "guides in the indentation"), ("zebra · icons", "stripes · icons in lists and history")],
+                demo: &[Type("grep -n gradient brash.conf"), Run, Out(" 41: # gradient = \"#ff5f87, #5f87ff\""), Out(" 42: # border = rounded"), Out("~ each of them has its default in brash.conf")],
+                example: "brash --dump-config",
+            },
+            Page {
+                title: "A bar that breathes",
+                text: "bar_mood makes the lines of the bar lean, very slowly, to how things are. It is off until you turn it on.",
+                keys: &[("bar_mood = load", "yellow when the machine is busy"), ("bar_mood = hour", "cold at night, warm at sunrise"), ("bar_mood = result", "red for a while after a failure"), ("bar_mood = all", "the three of them")],
+                demo: &[Type("cargo test"), Run, Out("! ✗ exit 101"), Out("! ─────────────────────"), Pause(900), Out("~ ─────────────────────")],
+                example: "brash-config bar_mood",
+            },
+        ],
+    },
+    Topic {
+        name: "Effects",
+        group: LOOK,
+        about: "Matrix when you do nothing, with a lock if you want; a glitch when something fails.",
+        pages: &[
+            Page {
+                title: "When nothing happens",
+                text: "After a while without a key, something fills the empty part of the screen. Any key ends it. idle_lock asks for your password. It is all off by default.",
+                keys: &[("idle_fx = matrix", "binary, hex, all"), ("idle_after = 120", "seconds"), ("idle_color  idle_density", "how it looks"), ("idle_lock = 1", "ask for your password"), ("animations = 0", "no movement at all")],
+                demo: &[Out("+ ｱ   7   ｹ     3    ﾂ"), Out("+   ﾈ   ﾘ   1    ｻ"), Out("~ 0    ｵ     ﾔ   8"), Key("any key"), Type("")],
+                example: "brash-config",
+            },
+            Page {
+                title: "When something happens",
+                text: "A command that fails can glitch on the bar, and a light can run along it when you change directory. The logo has its entrance too.",
+                keys: &[("error_glitch = 1", "on a failure"), ("cd_sweep = 1", "on a cd"), ("logo_fx = reveal", "scroll, lines, type, none"), ("banner = ~/logo.txt", "your own logo"), ("show_banner = 0", "none")],
+                demo: &[Type("cd /etc"), Run, Out("* ━━━━━━━━━━━━━━──────"), Type("fales"), Run, Out("! f▒l░s"), Out("! ✗ exit 127")],
+                example: "brash-config",
+            },
+        ],
     },
     Topic {
         name: "Settings and keys",
@@ -597,5 +1182,26 @@ pub const TOPICS: &[Topic] = &[
             demo: &[Type("brash-stats"), Run, Out("~ most used     git 412 · cargo 280 · ls 190"), Out("~ fail most     cargo test 31%"), Out("~ most time     cargo build 2h10m"), Out("~ repeated      git status -sb · 40 times")],
             example: "brash-stats",
         }],
+    },
+    Topic {
+        name: "Installing and updating",
+        group: LOOK,
+        about: "Start with brash in each terminal, keep it up to date, use it as your shell.",
+        pages: &[
+            Page {
+                title: "Start with it",
+                text: "brash wraps your own shell: with -c, a script or no terminal it steps aside and lets it work. If it cannot start, your shell does.",
+                keys: &[("brash --autostart", "open it in each terminal"), ("brash --no-autostart", "no longer"), ("chsh -s $(command -v brash)", "as your login shell"), ("shell = zsh", "in [system]: which it wraps")],
+                demo: &[Type("brash --autostart"), Run, Out(" bash: start brash in each terminal? [Y/n]"), Out("+ done")],
+                example: "",
+            },
+            Page {
+                title: "Keep it up to date",
+                text: "Installed with install.sh it updates itself; from a package or cargo it only says that there is a new one.",
+                keys: &[("brash-update", "what is new, and install it"), ("brash-version", "the one you have"), ("auto_upgrade = 0", "do not install by itself"), ("update_notice = 0", "do not even look")],
+                demo: &[Type("brash-update"), Run, Out(" what is new…"), Out(" Update to the new version? [Y/n]")],
+                example: "brash-version",
+            },
+        ],
     },
 ];

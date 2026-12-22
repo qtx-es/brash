@@ -218,9 +218,22 @@ fn sweep(buf: &mut Buffer, rect: Rect, elapsed: u64, accent: Color) {
 const PANE_FROM: u16 = 76;
 const LIST_WIDE: u16 = 32;
 
-fn matches(topic: &Topic, words: &str) -> bool {
-    let hay = format!("{} {} {}", topic.name, topic.about, topic.group).to_lowercase();
+fn has(hay: &str, words: &str) -> bool {
+    let hay = hay.to_lowercase();
     words.to_lowercase().split_whitespace().all(|w| hay.contains(w))
+}
+
+/// The topic is about those words.
+fn matches(topic: &Topic, words: &str) -> bool {
+    has(&format!("{} {} {}", topic.name, topic.about, topic.group), words)
+}
+
+/// The page of a topic that has those words, in what it says or in its keys.
+fn page_with(topic: &Topic, words: &str) -> Option<usize> {
+    topic.pages.iter().position(|p| {
+        let keys: String = p.keys.iter().map(|(k, what)| format!("{k} {what} ")).collect();
+        has(&format!("{} {} {keys}", p.title, p.text), words)
+    })
 }
 
 impl Tour {
@@ -231,29 +244,39 @@ impl Tour {
         let ask = ask.trim();
         if !ask.is_empty() {
             let exact = TOPICS.iter().position(|t| t.name.eq_ignore_ascii_case(ask));
-            let fits: Vec<usize> = (0..TOPICS.len()).filter(|&i| matches(&TOPICS[i], ask)).collect();
-            match (exact, fits.as_slice()) {
-                (Some(i), _) | (None, &[i]) => tour.open(i),
-                _ => {
-                    tour.filter = ask.to_string();
-                    tour.fit();
-                }
+            let about: Vec<usize> = (0..TOPICS.len()).filter(|&i| matches(&TOPICS[i], ask)).collect();
+            if let Some(i) = exact {
+                tour.open(i);
+                return tour;
+            }
+            tour.filter = ask.to_string();
+            match (about.as_slice(), tour.visible().as_slice()) {
+                (&[i], _) | ([], &[i]) => tour.open(i),
+                _ => tour.fit(),
             }
         }
         tour
     }
 
-    /// The topics the menu shows now.
+    /// The topics the menu shows now: first those about what is looked for, then those that say it somewhere.
     fn visible(&self) -> Vec<usize> {
-        (0..TOPICS.len()).filter(|&i| matches(&TOPICS[i], &self.filter)).collect()
+        let (mut about, rest): (Vec<usize>, Vec<usize>) = (0..TOPICS.len()).partition(|&i| matches(&TOPICS[i], &self.filter));
+        about.extend(rest.into_iter().filter(|&i| page_with(&TOPICS[i], &self.filter).is_some()));
+        about
+    }
+
+    /// The page a topic opens at: the one that has what is looked for.
+    fn first_page(&self, topic: usize) -> usize {
+        page_with(&TOPICS[topic], &self.filter).unwrap_or(0)
     }
 
     fn rows(&self) -> Vec<Row> {
         let mut rows = Vec::new();
         let mut last = "";
         for i in self.visible() {
-            if TOPICS[i].group != last {
-                last = TOPICS[i].group;
+            let group = if matches(&TOPICS[i], &self.filter) { TOPICS[i].group } else { "Also in" };
+            if group != last {
+                last = group;
                 rows.push(Row::Group(last));
             }
             rows.push(Row::Topic(i));
@@ -261,12 +284,14 @@ impl Tour {
         rows
     }
 
-    /// The choice is one of those shown.
+    /// The choice is one of those shown: once what is looked for has changed, the one with that name, or the first.
     fn fit(&mut self) {
         let shown = self.visible();
-        if !shown.contains(&self.sel) {
-            self.sel = shown.first().copied().unwrap_or(0);
-            self.since = Instant::now();
+        if !shown.contains(&self.sel) || !self.filter.is_empty() {
+            let first = shown.iter().copied().find(|&i| has(TOPICS[i].name, &self.filter)).or(shown.first().copied()).unwrap_or(0);
+            if first != self.sel {
+                (self.sel, self.since) = (first, Instant::now());
+            }
         }
     }
 
@@ -281,7 +306,7 @@ impl Tour {
     }
 
     fn open(&mut self, topic: usize) {
-        (self.topic, self.page, self.sel, self.since) = (Some(topic), 0, topic, Instant::now());
+        (self.topic, self.page, self.sel, self.since) = (Some(topic), self.first_page(topic), topic, Instant::now());
     }
 
     fn menu(&mut self) {
@@ -298,7 +323,7 @@ impl Tour {
     fn demo(&self) -> &'static [Step] {
         match self.topic {
             Some(t) => TOPICS[t].pages[self.page].demo,
-            None if self.visible().contains(&self.sel) => TOPICS[self.sel].pages[0].demo,
+            None if self.visible().contains(&self.sel) => TOPICS[self.sel].pages[self.first_page(self.sel)].demo,
             None => &[],
         }
     }
@@ -323,16 +348,18 @@ impl Tour {
                 }
                 KeyCode::Enter => {
                     self.typing = false;
-                    if let &[only] = self.visible().as_slice() {
-                        self.open(only);
+                    if self.visible().contains(&self.sel) {
+                        self.open(self.sel);
                     }
                 }
                 KeyCode::Backspace => {
                     self.filter.pop();
                     self.typing = !self.filter.is_empty();
                 }
-                KeyCode::Down => self.step(1),
-                KeyCode::Up => self.step(-1),
+                KeyCode::Down | KeyCode::Up => {
+                    self.step(if k.code == KeyCode::Down { 1 } else { -1 });
+                    return None;
+                }
                 KeyCode::Char(c) if !ctrl => self.filter.push(c),
                 _ => {}
             }
@@ -354,7 +381,10 @@ impl Tour {
             KeyCode::Char('/') => self.typing = true,
             KeyCode::Enter | KeyCode::Right | KeyCode::Char('l' | ' ') if self.visible().contains(&self.sel) => self.open(self.sel),
             // the introduction, from anywhere
-            KeyCode::Char('i') => self.open(0),
+            KeyCode::Char('i') => {
+                self.filter.clear();
+                self.open(0);
+            }
             _ => {}
         }
         None
@@ -507,8 +537,18 @@ impl Tour {
                 py += rows_about + 1;
                 let room = bottom.saturating_sub(1).saturating_sub(py).saturating_sub(2);
                 let boxed = room.min(11);
-                if boxed >= 4 {
-                    Self::demo_box(Rect::new(x, py, w, boxed), topic.pages[0].demo, &c, elapsed, buf);
+                let first = &topic.pages[self.first_page(self.sel)];
+                if first.demo.is_empty() {
+                    // (an index: its first rows)
+                    let wide = first.keys.iter().map(|(k, _)| k.chars().count()).max().unwrap_or(0);
+                    for (k, what) in first.keys.iter().take(room as usize) {
+                        let line = Line::from(vec![Span::styled(format!("{k:<wide$}  "), Style::default().fg(c.accent)), Span::raw(*what)]);
+                        Paragraph::new(line).render(Rect::new(x, py, w, 1), buf);
+                        py += 1;
+                    }
+                    py += 1;
+                } else if boxed >= 4 {
+                    Self::demo_box(Rect::new(x, py, w, boxed), first.demo, &c, elapsed, buf);
                     py += boxed + 1;
                 }
                 if py < bottom {
@@ -580,7 +620,7 @@ impl Tour {
         let keys = page.keys.len() as u16;
         let room = bottom.saturating_sub(y).saturating_sub(keys + 1);
         let boxed = room.clamp(0, 11);
-        if boxed >= 4 {
+        if boxed >= 4 && !page.demo.is_empty() {
             Self::demo_box(Rect::new(left, y, width, boxed), page.demo, &c, elapsed, buf);
             y += boxed + 1;
         }
@@ -689,9 +729,14 @@ mod tests {
                 (tour.topic, tour.page) = (Some(t), i);
                 let screen = drawn(&tour, 80, 24, 60_000);
                 assert!(screen.contains(page.title) && screen.contains("q leave"), "{}: {screen}", topic.name);
-                // the last of its keys is in sight too
-                assert!(screen.contains(page.keys.last().unwrap().1), "{}: {screen}", topic.name);
-                assert!(page.keys.len() <= 5, "{}", page.title);
+                // all of its keys are in sight, and its demonstration has room
+                // (a wide character takes two cells)
+                let bare = |s: &str| s.replace(' ', "");
+                for (k, what) in page.keys {
+                    assert!(bare(&screen).contains(&bare(k)) && screen.contains(what), "{}: {k} {what}: {screen}", topic.name);
+                }
+                assert!(page.keys.len() <= if page.demo.is_empty() { 14 } else { 5 }, "{}", page.title);
+                assert!(page.demo.is_empty() || screen.contains('╭'), "{}: {screen}", page.title);
                 for (w, h) in [(40, 12), (20, 5), (4, 1), (1, 1)] {
                     drawn(&tour, w, h, 500);
                 }
@@ -764,9 +809,11 @@ mod tests {
         for c in "json".chars() {
             press(&mut tour, KeyCode::Char(c));
         }
-        assert_eq!(tour.visible().iter().map(|&i| TOPICS[i].name).collect::<Vec<_>>(), ["JSON as a tree"]);
+        // the one with that name is chosen; under those about it, the ones that say it somewhere
+        assert_eq!(TOPICS[tour.sel].name, "JSON as a tree");
+        assert!(tour.visible().len() > 1 && drawn(&tour, 100, 30, 60_000).contains("ALSO IN"));
         assert!(drawn(&tour, 100, 30, 60_000).contains("JSON as a tree"));
-        // one left: Enter opens it
+        // Enter opens the one that is chosen
         press(&mut tour, KeyCode::Enter);
         assert_eq!(tour.topic.map(|t| TOPICS[t].name), Some("JSON as a tree"));
 
@@ -783,6 +830,75 @@ mod tests {
         // several fit: the menu shows them
         let some = Tour::new(Vec::new(), "output");
         assert!(some.topic.is_none() && some.visible().len() > 1);
+    }
+
+    #[test]
+    fn a_word_that_only_a_page_has_opens_that_page() {
+        let tour = Tour::new(Vec::new(), "compact_below");
+        let t = tour.topic.expect("one topic says it");
+        assert_eq!(TOPICS[t].pages[tour.page].title, "Small panes, other machines");
+        // and the arrows move while it is being written
+        let mut tour = Tour::new(Vec::new(), "");
+        for c in "/git".chars() {
+            press(&mut tour, KeyCode::Char(c));
+        }
+        let before = tour.sel;
+        press(&mut tour, KeyCode::Down);
+        let now = tour.sel;
+        assert_ne!(now, before);
+        press(&mut tour, KeyCode::Enter);
+        assert_eq!(tour.topic, Some(now));
+    }
+
+    #[test]
+    fn every_command_and_every_key_is_in_the_tour_twice_in_its_index_and_where_it_is_told() {
+        let said = |index: bool| -> String {
+            let topics = TOPICS.iter().filter(|t| t.name.starts_with("Every ") == index);
+            topics.flat_map(|t| t.pages).map(|p| format!("{} {} {:?} {}\n", p.title, p.text, p.keys, p.example)).collect()
+        };
+        let (index, told) = (said(true), said(false));
+        let mut missing: Vec<String> = Vec::new();
+        for name in crate::builtins::NAMES {
+            let word = regex::Regex::new(&format!(r"(^|[^\w-]){}($|[^\w-])", regex::escape(name))).unwrap();
+            if !word.is_match(&index) {
+                missing.push(format!("{name} (index)"));
+            }
+            if name.starts_with("brash-") && *name != "brash-tour" && !word.is_match(&told) {
+                missing.push(name.to_string());
+            }
+        }
+        // the keys as they are written here: Alt+Z, Alt+↑
+        for (_, name, key) in crate::keymap::ACTIONS {
+            let key = key.replace("alt+", "Alt+").replace("left", "←").replace("right", "→").replace("up", "↑").replace("down", "↓");
+            let key = match key.strip_prefix("Alt+") {
+                Some(k) => format!("Alt+{}", k.to_uppercase()),
+                None => key,
+            };
+            for (where_, text) in [("index", &index), ("told", &told)] {
+                if !text.contains(&key) {
+                    missing.push(format!("{name} {key} ({where_})"));
+                }
+            }
+        }
+        assert!(missing.is_empty(), "{missing:?}");
+    }
+
+    #[test]
+    fn the_options_it_names_are_in_brash_conf() {
+        let conf = include_str!("../brash.conf");
+        let option = regex::Regex::new(r"^([a-z]+(?:_[a-z]+)*) = |\b([a-z]+_[a-z_]+)\b").unwrap();
+        let mut missing: Vec<&str> = Vec::new();
+        for (key, _) in TOPICS.iter().flat_map(|t| t.pages).flat_map(|p| p.keys) {
+            for c in option.captures_iter(key) {
+                let name = c.get(1).or(c.get(2)).unwrap().as_str();
+                let there = regex::Regex::new(&format!(r"(?m)^[# ]*{name}\s*=")).unwrap();
+                // (`under_center` is a value)
+                if !there.is_match(conf) && !key.contains(&format!("= {name}")) {
+                    missing.push(name);
+                }
+            }
+        }
+        assert!(missing.is_empty(), "{missing:?}");
     }
 
     #[test]

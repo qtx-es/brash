@@ -3,6 +3,21 @@
 `brash-update` prints the entries of the versions after yours before it offers to update.
 The headings are the version numbers (`## 0.1.5`); keep them that way.
 
+## 0.1.63
+
+- **New:** `Alt+Z` (`brash-rehearse`) runs the line in a copy of the folder and shows which files it would change: `Enter` does it for real, `Esc` throws it away.
+- **New:** while you write a line with `|`, how many lines go through each part and the first that come out. Only commands that do nothing but read are run (`pipe_view`).
+- **New:** `Alt++` takes the number under the cursor and the arrows move it, within its limits if they are known (`-crf`, `--quality`, `--jobs`...).
+- **New:** a command that runs again lights what is not as the last time, and says how much (`remember_output`).
+- **New:** `brash-origin FILE` says which command made a file, when and from which others; `--again` puts it on the line (`origins`).
+- **New:** `brash-script` makes a clean script of the session: without what failed, with variables for what is repeated.
+- **New:** `brash-river`, the day as a river of commands, and `brash-sky`, the commits of all the branches as stars.
+- **New:** sizes, times and percentages of the output in a color that goes with how much they are (`heat`).
+- **New:** `brash-themes from photo.jpg` makes a theme of the colors of a photo, that can be read over your background. A theme made so is seen at once.
+- **New:** `bar_mood` makes the lines of the bar lean, very slowly, to how things are: how busy the machine is, the hour, a failure. Off until you turn it on.
+- **Better:** `brash-tour` has now everything brash does, with an index of all the commands and all the keys, and `/` (or `brash-tour WORDS`) finds any word in it, options too.
+- **Better:** the passwords of `mysql -p...`, `curl -u user:...` and `sshpass -p` are taken out too of what is shared or kept.
+
 ## 0.1.62
 
 - **New:** `opencode2` is one more of the AI agents: it answers in brash (`ai = opencode2`), takes tasks of `brash-try`, and `brash-agents` shows it. To

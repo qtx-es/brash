@@ -472,6 +472,131 @@ fn explain(app: &App, buf: &mut Buffer) -> Option<u16> {
     Some(boxed(buf, 0, cols, shown, format!(" {} · {more}esc ", e.of)))
 }
 
+/// Is nothing else open over the bar?
+fn free(app: &App) -> bool {
+    app.palette.is_none() && app.recall.is_none() && app.explain.is_none() && !app.list_shown() && app.blocks.selected.is_none()
+}
+
+/// Is what goes through the pipes of the line shown?
+pub fn shows_flow(app: &App) -> bool {
+    app.knob.is_none() && free(app) && app.flow().is_some()
+}
+
+/// `1234567` as `1 234 567`.
+fn grouped(n: usize) -> String {
+    let s = n.to_string();
+    let mut out = String::new();
+    for (i, c) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i).is_multiple_of(3) {
+            out.push(' ');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// How many lines go through each pipe of the line, and the first ones that come out.
+fn flow(app: &App, buf: &mut Buffer) -> Option<u16> {
+    if !shows_flow(app) {
+        return None;
+    }
+    let flow = app.flow()?;
+    let (cols, avail) = (buf.area.width as usize, buf.area.height as usize);
+    if avail < flow.steps.len() + 3 || cols < 40 {
+        return None;
+    }
+    let th = crate::theme::colors();
+    let faint = Style::default().dim();
+    let inner = cols.min(88) - 4;
+    let counts: Vec<String> = flow
+        .steps
+        .iter()
+        .map(|s| match (s.not_run, s.failed) {
+            (true, _) => "only with ⏎".into(),
+            (_, true) => "✗ failed".into(),
+            _ => format!("{}{}", grouped(s.lines), if s.more { "+" } else { "" }),
+        })
+        .collect();
+    let numbers = counts.iter().map(|c| width(c)).max().unwrap_or(0);
+    let bar = if inner >= 60 { 24 } else { 12 };
+    let texts = flow.steps.iter().map(|s| width(&s.text)).max().unwrap_or(0).min(inner.saturating_sub(numbers + bar + 5));
+    let most = flow.steps.iter().filter(|s| !s.not_run).map(|s| s.lines).max().unwrap_or(1).max(1) as f32;
+    let n = flow.steps.len();
+    let mut rows: Vec<Line<'static>> = Vec::new();
+    for (i, (s, count)) in flow.steps.iter().zip(&counts).enumerate() {
+        let text = cut(&s.text, texts);
+        // (by its logarithm: 3 lines of a million are seen too)
+        let share = if s.lines == 0 { 0.0 } else { ((s.lines as f32 + 1.0).ln() / (most + 1.0).ln()).clamp(0.05, 1.0) };
+        let halves = (share * bar as f32 * 2.0).round() as usize;
+        let color = crate::look::mix(th.accent, th.success, if n > 1 { i as f32 / (n - 1) as f32 } else { 0.0 });
+        let drawn = format!("{}{}", "━".repeat(halves / 2), if halves % 2 == 1 { "╸" } else { "" });
+        let style = if s.failed { Style::default().fg(th.error) } else if s.not_run { faint } else { Style::default().fg(color).bold() };
+        rows.push(Line::from(vec![
+            Span::styled(if i == 0 { "  " } else { "│ " }, Style::default().fg(th.border)),
+            Span::styled(text.clone(), if s.not_run { faint } else { Style::default() }),
+            Span::raw(" ".repeat(texts.saturating_sub(width(&text)) + 2)),
+            Span::styled(format!("{count:>numbers$} "), style),
+            Span::styled(drawn, Style::default().fg(color)),
+        ]));
+    }
+    let room = app.config.extras.pipe_rows.min(avail.saturating_sub(n + 4));
+    if room > 0 && !flow.sample.is_empty() {
+        rows.push(Line::from(Span::styled("─".repeat(inner), Style::default().fg(th.border))));
+        rows.extend(flow.sample.iter().take(room).map(|l| Line::from(Span::styled(cut(l, inner), faint))));
+    }
+    let last = flow.steps.iter().rev().find(|s| !s.not_run)?;
+    let wide = rows.iter().map(Line::width).max().unwrap_or(0).min(inner) as u16 + 4;
+    let area = Rect::new(0, buf.area.bottom() - rows.len() as u16 - 2, wide.max(30), rows.len() as u16 + 2);
+    Clear.render(area, buf);
+    let title = if last.more { " pipe · there is more ".to_string() } else { format!(" pipe · {} line{} ", grouped(last.lines), if last.lines == 1 { "" } else { "s" }) };
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(crate::look::get().border)
+        .border_style(Style::default().fg(th.border))
+        .padding(ratatui::widgets::Padding::horizontal(1))
+        .title_top(Line::from(Span::styled(title, Style::default().fg(th.accent).bold())));
+    Paragraph::new(rows).block(block).render(area, buf);
+    Some(area.y)
+}
+
+/// The number that the arrows move: its name, where it is between its limits, and the keys.
+fn knob(app: &App, buf: &mut Buffer) -> Option<u16> {
+    let k = app.knob.as_ref().filter(|_| free(app))?;
+    let (cols, avail) = (buf.area.width as usize, buf.area.height as usize);
+    if avail < 4 || cols < 30 {
+        return None;
+    }
+    let th = crate::theme::colors();
+    let faint = Style::default().dim();
+    let end = |v: f64| if v.fract() == 0.0 { format!("{v:.0}") } else { format!("{v}") };
+    // (its far end moves when it is only a guess)
+    let (low, high) = (end(k.low), if k.known { end(k.high) } else { "…".into() });
+    let inner = cols.min(58) - 4;
+    let track = inner.saturating_sub(width(&low) + width(&high) + 2);
+    let at = (k.place() * (track - 1) as f32).round() as usize;
+    let color = |i: usize| crate::look::mix(th.accent, th.warn, i as f32 / track.max(1) as f32);
+    let mut spans = vec![Span::styled(format!("{low} "), faint)];
+    spans.extend((0..track).map(|i| match i.cmp(&at) {
+        std::cmp::Ordering::Less => Span::styled("━", Style::default().fg(color(i))),
+        std::cmp::Ordering::Equal => Span::styled("●", Style::default().fg(color(i)).bold()),
+        std::cmp::Ordering::Greater => Span::styled("─", Style::default().fg(th.border)),
+    }));
+    spans.push(Span::styled(format!(" {high}"), faint));
+    let keys = if inner >= 50 { "← → one   ↑ ↓ ten   tab the next number   ⏎ done" } else { "← → one  ↑ ↓ ten  ⏎ done" };
+    let rows = vec![Line::from(spans), Line::from(Span::styled(cut(keys, inner), faint))];
+    let area = Rect::new(0, buf.area.bottom() - 4, inner as u16 + 4, 4);
+    Clear.render(area, buf);
+    let name = if k.name.is_empty() { String::new() } else { format!("{} ", k.name) };
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(crate::look::get().border)
+        .border_style(Style::default().fg(th.accent))
+        .padding(ratatui::widgets::Padding::horizontal(1))
+        .title_top(Line::from(vec![Span::styled(format!(" {}", cut(&name, inner / 2)), faint), Span::styled(format!("{} ", k.text()), Style::default().fg(th.accent).bold())]));
+    Paragraph::new(rows).block(block).render(area, buf);
+    Some(area.y)
+}
+
 /// What can be done with a block: the key and what it does, row by row.
 const BLOCK_KEYS: &[(&str, &str)] = &[
     ("↑ ↓", "other block"), ("⏎", "edit command"), ("space", "fold"),
@@ -544,7 +669,7 @@ pub fn draw(app: &App, buf: &mut Buffer) -> Option<u16> {
         let (list, frame) = (completions(app, buf).map(|r| r.y), picture_frame(app, buf));
         list.into_iter().chain(frame).min()
     });
-    let covered = covered.or_else(|| explain(app, buf)).or_else(|| impact(app, buf));
+    let covered = covered.or_else(|| explain(app, buf)).or_else(|| knob(app, buf)).or_else(|| impact(app, buf)).or_else(|| flow(app, buf));
     // nothing open and nothing touched for a while: the rain falls over the blank cells
     if covered.is_none() {
         let rows = buf.area.height.saturating_sub(block_help_rows(app, buf.area.width, buf.area.height));

@@ -196,6 +196,10 @@ impl App {
         if (key.code == KeyCode::Esc || key.code == KeyCode::Char('c') && key.modifiers == KeyModifiers::CONTROL) && self.stop_asking() {
             return false;
         }
+        // (its own key lets it go)
+        if self.knob.is_some() && self.config.keymap.action(&key) != Some(crate::keymap::Action::Knob) && self.knob_key(&key) {
+            return false;
+        }
         if self.recall.is_none() {
             if let Some(action) = self.config.keymap.action(&key) {
                 if self.run_key_action(action) {

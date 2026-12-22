@@ -50,6 +50,11 @@ mod counted_tests {
     }
 }
 
+/// The same, to the thousandth when it is less than a second.
+pub fn brief(ms: u64) -> String {
+    if ms < 1000 { format!("{ms}ms") } else { time(ms) }
+}
+
 /// `45s`, `1m20s`, `2h5m`.
 pub fn time(ms: u64) -> String {
     let s = (ms + 500) / 1000;

@@ -776,6 +776,22 @@ fn paint_gradient(frame: &mut Frame, area: Rect, line_top: bool, line_bottom: bo
     }
 }
 
+/// The lines of the bar lean to the color of how things are (`bar_mood`).
+fn paint_mood(frame: &mut Frame, app: &App, area: Rect) {
+    let Some((color, much)) = app.mood() else { return };
+    let border = crate::theme::colors().border;
+    let rgb = |c| crate::look::rgb_of(c).unwrap_or(c);
+    for y in [area.y, area.bottom().saturating_sub(1)] {
+        for x in area.x..area.right() {
+            let cell = &mut frame.buffer_mut()[(x, y)];
+            if matches!(cell.symbol(), "─" | "═" | "━" | "╌") {
+                let was = crate::look::rgb_of(cell.fg).unwrap_or(rgb(border));
+                cell.set_fg(crate::look::mix(was, color, much));
+            }
+        }
+    }
+}
+
 /// The bar's upper line fills up as the running command advances.
 fn draw_progress(frame: &mut Frame, app: &App, area: Rect) {
     let Some(p) = app.progress_shown() else { return };
@@ -886,6 +902,7 @@ fn render_bar(frame: &mut Frame, app: &App, area: Rect) {
     render_bar_body(frame, app, area);
     let (top, bottom) = app.mode().lines();
     paint_gradient(frame, area, top, bottom);
+    paint_mood(frame, app, area);
     draw_progress(frame, app, area);
     draw_titles(frame, app, area);
     draw_run_timer(frame, app, area);

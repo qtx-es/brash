@@ -399,6 +399,10 @@ impl View {
                 };
                 self.act(step);
             }
+            Some("show") if !rest.is_empty() => {
+                let step = self.show_commit(rest);
+                self.act(step);
+            }
             // `brash-git log`, `brash-git commit`...
             Some("log") => {
                 let step = Step::Page(Page { title: "log".into(), log: Some((words(&["--"]), 300)), rows: Vec::new(), about: String::new(), of: Of::Nothing });

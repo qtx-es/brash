@@ -53,6 +53,10 @@ brash adds what is around them.
   failed, `Alt+M` which of them wait for you; reviews and messages in `brash-git`; and what each one changed, to undo it.
 * **Pull requests, blame and all your repositories**: `H` and `L` in `brash-git`, and `brash-repos`.
 * **Before you run it**: which files an `rm` or a `mv` touches; `= 3GB / 12MB/s` as you write; and what is in the file chosen with `Tab`: a folder, a `.zip`, a table, an image, a PDF.
+* **Try it first**: `Alt+Z` runs the line in a copy of the folder and shows what it would change; a line with pipes says how many lines go through each one while you write
+  it; `Alt++` moves a number with the arrows.
+* **It remembers**: a command that runs again lights what is not as the last time, `brash-origin` says which command made a file, and `brash-script` makes a clean script of the session.
+* **To look at**: `brash-river`, the day as a river; `brash-sky`, the commits as stars; sizes and times in the color of how big they are; a theme from a photo.
 * **At hand**: `Alt+←`/`Alt+→` through your directories, `Alt+V` for an environment variable, `brash-every`
   repeats a command saying what changed, a long command tells you when it ends, repeated commands are offered
   an alias. The keys can be changed in `[keys]`.

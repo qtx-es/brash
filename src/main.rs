@@ -3,7 +3,19 @@ mod app;
 mod beside;
 mod calc;
 mod extras;
+mod again;
+mod heat;
 mod impact;
+mod knobs;
+mod mood;
+mod origin;
+mod photo;
+mod pipes;
+mod rehearse;
+mod river;
+mod script;
+mod sky;
+mod stage;
 mod peek;
 mod picture;
 mod ports;
@@ -473,6 +485,7 @@ fn view_signature(app: &App) -> u64 {
     // the list that is open, the one chosen in it, and what is shown of it
     app.palette.as_ref().map(|p| (p.selected, &p.query, p.preview_lines())).hash(&mut h);
     app.block_hint().hash(&mut h);
+    app.mood().map(|(c, much)| (c, (much * 40.0) as u8)).hash(&mut h);
     (app.sum_text(), app.impact_hint(), app.assist_hint()).hash(&mut h);
     app.watch_hint().hash(&mut h);
     app.eta_text().hash(&mut h);
@@ -983,7 +996,7 @@ fn panel_signature(app: &App) -> Option<u64> {
     if app.is_running() {
         return None;
     }
-    if app.recall.is_none() && app.completions.is_empty() && app.palette.is_none() && app.explain.is_none() && !panel::shows_impact(app) {
+    if app.recall.is_none() && app.completions.is_empty() && app.palette.is_none() && app.explain.is_none() && app.knob.is_none() && !panel::shows_impact(app) && !panel::shows_flow(app) {
         // nothing open: the rain, if it is falling
         return app.idle_view().map(|v| {
             let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -1000,6 +1013,13 @@ fn panel_signature(app: &App) -> Option<u64> {
     }
     if let Some(seen) = app.impact().filter(|_| panel::shows_impact(app)) {
         (seen.summary(), seen.items.len(), seen.items.first().map(|i| &i.name), seen.items.last().map(|i| &i.name)).hash(&mut h);
+    }
+    if let Some(flow) = app.flow().filter(|_| panel::shows_flow(app)) {
+        flow.steps.iter().for_each(|s| (&s.text, s.lines, s.more, s.not_run, s.failed).hash(&mut h));
+        flow.sample.hash(&mut h);
+    }
+    if let Some(k) = &app.knob {
+        (k.from, k.text(), k.high as u64).hash(&mut h);
     }
     if let Some(p) = &app.recall {
         (&p.query, p.selected, p.matches.len(), p.scope.name()).hash(&mut h);
@@ -1799,6 +1819,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if os_args.get(1).is_some_and(|a| a == "--beside") {
         std::process::exit(beside::main(&os_args.get(2).map(|f| f.to_string_lossy().into_owned()).unwrap_or_default()));
     }
+    if os_args.get(1).is_some_and(|a| a == "--rehearse") {
+        std::process::exit(rehearse::main(&os_args[2..]));
+    }
     if std::env::args().any(|a| a == "--help" || a == "-h") {
         print!("{}", HELP);
         return Ok(());
@@ -2115,6 +2138,41 @@ fn run_loop(
             }
             last_sig = None;
         }
+        app.tick_rehearsal();
+        if let Some(mut scene) = app.scene.take() {
+            match on_own_screen(terminal, app, || stage::show(&mut *scene))? {
+                Some(stage::Out::Line(line)) => app.take_command(&line),
+                Some(stage::Out::Copy(text)) => {
+                    let done = copied(app, "it");
+                    copy_text(app, text, &done);
+                }
+                Some(stage::Out::Say(text, ok)) => {
+                    app.git_branch = git::get_git_branch(&app.cwd);
+                    app.refresh_git_state();
+                    if ok {
+                        app.show_toast(text);
+                    } else {
+                        // (what went wrong does not go away in a few seconds)
+                        app.scrollback.push(ui::ansi_line(&format!("\x1b[31m{text}\x1b[0m")));
+                    }
+                }
+                Some(stage::Out::Back(line, text)) => {
+                    if app.input_chars.is_empty() {
+                        app.take_command(&line);
+                    }
+                    app.show_toast(text);
+                }
+                Some(stage::Out::Commit(hash)) => {
+                    if let Some(top) = git::repo_top(&app.cwd) {
+                        show_magit(terminal, app, &top, &format!("show {hash}"))?;
+                    }
+                    // (and back to where it was)
+                    app.scene = Some(scene);
+                }
+                None => {}
+            }
+            last_sig = None;
+        }
         if let Some(b) = app.assist.board.take() {
             show_board(terminal, app, b)?;
             last_sig = None;
@@ -2243,6 +2301,7 @@ fn run_loop(
             // which breaks scrolling the scrollback with the mouse wheel.
             app.update_preview();
             app.tick_impact();
+            app.tick_pipes();
             let sig = view_signature(app);
             // (the bar is drawn again with new output too: it shows things the signature does not,
             // like the jobs; the terminal is only sent what changed)

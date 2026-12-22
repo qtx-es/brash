@@ -759,7 +759,7 @@ const ALIASES: &[(&str, &str)] = &[
 ];
 
 
-fn builtin_names() -> Vec<&'static str> {
+pub(crate) fn builtin_names() -> Vec<&'static str> {
     let mut v = vec!["default", "terminal"];
     v.extend(THEMES.iter().map(|(n, _)| *n));
     v

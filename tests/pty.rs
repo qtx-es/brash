@@ -2276,7 +2276,7 @@ fn what_another_window_ran_is_in_the_history() {
 
 #[test]
 fn a_flood_shows_its_end_and_keeps_all_of_it() {
-    let s = Session::start("flood", "[system]\nselection = \"on\"\n", &[], &[]);
+    let s = Session::start("floodend", "[system]\nselection = \"on\"\n", &[], &[]);
     wait_ready(&s);
     std::thread::sleep(Duration::from_millis(500));
     s.clear();
@@ -3173,7 +3173,7 @@ fn a_task_is_tried_apart_and_one_is_kept() {
 fn the_conversations_and_the_repositories_are_listed() {
     let (p, path) = pretend("lists");
     let (d, _git) = small_repo("listsrepo");
-    let s = Session::start("lists", &format!("repos = {}\n", d.display()), &[], &[("PATH", &path)]);
+    let s = Session::start("chatslist", &format!("repos = {}\n", d.display()), &[], &[("PATH", &path)]);
     wait_ready(&s);
     let chats = s.home.join(".claude/projects/-x");
     std::fs::create_dir_all(&chats).unwrap();
@@ -3191,4 +3191,158 @@ fn the_conversations_and_the_repositories_are_listed() {
     for d in [d, p] {
         let _ = std::fs::remove_dir_all(d);
     }
+}
+
+/// Can a command be set apart from the rest here? (Some machines do not let it.)
+fn sets_apart() -> bool {
+    cfg!(target_os = "macos") || std::process::Command::new("unshare").args(["-Urm", "true"]).status().is_ok_and(|s| s.success())
+}
+
+#[test]
+fn a_command_is_rehearsed_and_then_done_or_thrown_away() {
+    if !sets_apart() {
+        return;
+    }
+    let s = Session::start("rehearse", "", &[], &[]);
+    let d = s.home.join("work");
+    std::fs::create_dir_all(&d).unwrap();
+    std::fs::write(d.join("old.txt"), "one\n").unwrap();
+    wait_ready(&s);
+    s.send(format!("cd {}\r", d.display()).as_bytes());
+    ended(&s);
+    s.clear();
+    s.send(b"rm old.txt; echo hi > made.txt; echo RAN$((40+2))");
+    std::thread::sleep(Duration::from_millis(200));
+    s.send(b"\x1bz");
+    assert!(s.wait_for("RAN42", SOON), "{:?}", s.text());
+    assert!(s.wait_for("do it for real", SOON), "{:?}", s.text());
+    assert!(d.join("old.txt").exists() && !d.join("made.txt").exists());
+    // thrown away: the command is on the line again
+    s.clear();
+    s.send(b"\x1b");
+    assert!(s.wait_for("nothing has changed", SOON), "{:?}", s.text());
+    assert!(d.join("old.txt").exists());
+    s.clear();
+    s.send(b"\x1bz");
+    assert!(s.wait_for("do it for real", SOON), "{:?}", s.text());
+    s.send(b"\r");
+    until(&s, "done", || !d.join("old.txt").exists() && d.join("made.txt").exists());
+    // and what needs to be root is not tried
+    s.clear();
+    s.send(b"brash-rehearse sudo rm x\r");
+    assert!(s.wait_for("as root", SOON), "{:?}", s.text());
+}
+
+#[test]
+fn what_goes_through_the_pipes_is_seen_while_it_is_written() {
+    let s = Session::start("pipes", "", &[], &[]);
+    wait_ready(&s);
+    s.send(b"seq 1 1234 | grep 7 | tail -n 2");
+    assert!(s.wait_for("1 234", SOON), "{:?}", s.text());
+    assert!(s.wait_for("1227", SOON), "{:?}", s.text());
+    // what may write is not run
+    s.clear();
+    let made = s.home.join("made");
+    s.send(format!(" | tee {}", made.display()).as_bytes());
+    assert!(s.wait_for("only with", SOON), "{:?}", s.text());
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(!made.exists());
+    s.send(b"\r");
+    until(&s, "run", || made.exists());
+}
+
+#[test]
+fn an_output_says_what_is_not_as_the_last_time() {
+    let s = Session::start("again", "", &[], &[]);
+    let f = s.home.join("list");
+    std::fs::write(&f, "web-1 Running\nweb-2 Pending\n").unwrap();
+    wait_ready(&s);
+    let line = format!("cat {}\r", f.display());
+    s.send(line.as_bytes());
+    ended(&s);
+    std::fs::write(&f, "web-1 Running\nweb-2 Running\n").unwrap();
+    s.clear();
+    s.send(line.as_bytes());
+    assert!(s.wait_for("1 other than last time", SOON), "{:?}", s.text());
+    ended(&s);
+    s.clear();
+    s.send(line.as_bytes());
+    assert!(s.wait_for("as last time", SOON), "{:?}", s.text());
+}
+
+#[test]
+fn a_number_is_moved_with_the_arrows() {
+    let s = Session::start("knob", "", &[], &[]);
+    wait_ready(&s);
+    s.send(b"echo --quality 80 N$((1+1))");
+    std::thread::sleep(Duration::from_millis(200));
+    s.send(b"\x1b+");
+    assert!(s.wait_for("the next number", SOON), "{:?}", s.text());
+    s.send(b"\x1b[A\x1b[A\x1b[A\x1b[D");
+    std::thread::sleep(Duration::from_millis(300));
+    s.clear();
+    // (the first Enter lets it go, the second runs it)
+    s.send(b"\r");
+    std::thread::sleep(Duration::from_millis(200));
+    s.send(b"\r");
+    assert!(s.wait_for("--quality 99 N2", SOON), "{:?}", s.text());
+}
+
+#[test]
+fn a_file_says_which_command_made_it() {
+    let s = Session::start("origin", "", &[], &[("XDG_STATE_HOME", "")]);
+    let d = s.home.join("work");
+    std::fs::create_dir_all(&d).unwrap();
+    std::fs::write(d.join("data.csv"), "b\na\n").unwrap();
+    wait_ready(&s);
+    s.send(format!("cd {}\r", d.display()).as_bytes());
+    ended(&s);
+    s.clear();
+    s.send(b"sort data.csv > report.csv\r");
+    ended(&s);
+    std::thread::sleep(Duration::from_millis(800));
+    s.clear();
+    s.send(b"brash-origin report.csv\r");
+    assert!(s.wait_for("sort data.csv > report.csv", SOON) && s.wait_for("data.csv", SOON), "{:?}", s.text());
+    ended(&s);
+    std::fs::remove_file(d.join("report.csv")).unwrap();
+    s.send(b"brash-origin --again report.csv\r");
+    assert!(s.wait_for("makes it again", SOON), "{:?}", s.text());
+    s.send(b"\r");
+    until(&s, "made again", || d.join("report.csv").exists());
+}
+
+#[test]
+fn the_day_the_sky_and_the_script_are_screens() {
+    let (d, _git) = small_repo("screens");
+    let s = Session::start("screens", "", &[], &[]);
+    wait_ready(&s);
+    s.send(format!("cd {}\r", d.display()).as_bytes());
+    ended(&s);
+    s.clear();
+    s.send(b"echo made > thing\r");
+    ended(&s);
+    std::thread::sleep(Duration::from_millis(300));
+    s.send(b"brash-river\r");
+    assert!(s.wait_for("the next that failed", SOON) && s.wait_for("today", SOON), "{:?}", s.text());
+    s.send(b"q");
+    std::thread::sleep(Duration::from_millis(400));
+    s.send(b"brash-sky\r");
+    assert!(s.wait_for("another branch", SOON), "{:?}", s.text());
+    // a commit is seen in brash-git, and then the sky again
+    s.send(b"\r");
+    std::thread::sleep(Duration::from_millis(800));
+    s.clear();
+    s.send(b"q");
+    std::thread::sleep(Duration::from_millis(400));
+    s.send(b"q");
+    std::thread::sleep(Duration::from_millis(400));
+    s.send(b"q");
+    std::thread::sleep(Duration::from_millis(400));
+    s.clear();
+    s.send(b"brash-script\r");
+    assert!(s.wait_for("of this session", SOON), "{:?}", s.text());
+    s.send(b"\r");
+    until(&s, "written", || std::fs::read_to_string(d.join("session.sh")).is_ok_and(|t| t.contains("echo made > thing") && t.contains("set -euo pipefail")));
+    let _ = std::fs::remove_dir_all(d);
 }

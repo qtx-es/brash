@@ -811,6 +811,20 @@ impl App {
                     Err(e) => self.show_toast(e),
                 }
             }
+            A::Rehearse => {
+                self.dismiss_completions();
+                let line: String = self.input_chars.iter().collect();
+                if line.trim().is_empty() {
+                    self.show_toast("write a command first: this shows what it would change, and changes nothing");
+                } else {
+                    self.take_command("");
+                    self.run_command(format!("brash-rehearse {}", line.trim()));
+                }
+            }
+            A::Knob => {
+                self.dismiss_completions();
+                self.toggle_knob();
+            }
             A::Recipes => {
                 self.dismiss_completions();
                 let all = crate::recipes::path().map(|p| crate::recipes::load(&p)).unwrap_or_default();
@@ -1051,12 +1065,15 @@ impl App {
                 return true;
             }
             "brash-themes" if rest.split_whitespace().next() == Some("from") => {
-                let mut words = rest.split_whitespace().skip(1);
-                let unquote = |w: &str| w.trim_matches(|c| c == '"' || c == '\'').to_string();
-                let (color, name) = (words.next().map(unquote), words.next().map(unquote));
-                let said = match color {
-                    Some(c) => crate::gallery::from_color(&c, name.as_deref()),
-                    None => Err("brash-themes from COLOR [NAME]: a theme made from one color, as #5f87ff".to_string()),
+                let words = crate::script::unquoted(rest);
+                let said = match words.get(1) {
+                    Some(what) => crate::gallery::from_what(what, words.get(2).map(String::as_str), &self.cwd).map(|(name, said)| {
+                        // (it is seen at once; brash-themes is where it is chosen to stay)
+                        crate::theme::use_theme(&name, &self.config.colors);
+                        self.repaint = true;
+                        said
+                    }),
+                    None => Err("brash-themes from COLOR|PHOTO [NAME]: a theme made from a color, as #5f87ff, or from a photo".to_string()),
                 };
                 self.show_toast(match &said {
                     Ok(_) => "theme written: brash-themes shows it".to_string(),
@@ -1179,6 +1196,48 @@ impl App {
                 self.assist.board = self.board_of(name);
                 return true;
             }
+            "brash-rehearse" if rest.is_empty() => Err("brash-rehearse COMMAND: runs it in a copy of this folder, and shows what it would change".into()),
+            "brash-rehearse" => match self.rehearse(rest) {
+                Ok(()) => return true,
+                Err(e) => Err(e),
+            },
+            "brash-origin" => match self.origin(rest) {
+                Ok(Some(lines)) => Ok(lines),
+                Ok(None) => return true,
+                Err(e) => Err(e),
+            },
+            "brash-river" if rest.is_empty() => {
+                let view = crate::river::View::new(self.history_store().meta().runs().to_vec());
+                if view.is_empty() {
+                    Err("nothing is known of what ran yet".into())
+                } else {
+                    self.scene = Some(Box::new(view));
+                    return true;
+                }
+            }
+            "brash-script" => {
+                let runs = self.history_store().meta().runs();
+                let view = crate::script::View::new([self.session_runs.clone(), runs.to_vec()], crate::script::file_for(rest, &self.cwd), true);
+                if view.is_empty() {
+                    Err("there are no commands in this session, nor in the last day".into())
+                } else {
+                    self.scene = Some(Box::new(view));
+                    return true;
+                }
+            }
+            "brash-sky" if rest.is_empty() => match crate::git::repo_top(&self.cwd) {
+                Some(top) => {
+                    let name = top.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                    let view = crate::sky::View::new(name, crate::gitrepo::nodes(&top, crate::sky::MOST));
+                    if view.is_empty() {
+                        Err("there are no commits yet".into())
+                    } else {
+                        self.scene = Some(Box::new(view));
+                        return true;
+                    }
+                }
+                None => Err("this directory is not in a git repository".into()),
+            },
             "brash-clips" if rest.is_empty() => match self.open_clips() {
                 Ok(()) => return true,
                 Err(e) => Err(e),
@@ -1259,6 +1318,86 @@ impl App {
                 Ok(None)
             }
         }
+    }
+
+    /// Run `command` in a copy of the folder; what it would change is shown when it ends.
+    fn rehearse(&mut self, command: &str) -> Result<(), String> {
+        let command = command.strip_prefix("brash-rehearse ").unwrap_or(command).trim();
+        let r = crate::rehearse::Rehearsal::new(command, &self.cwd)?;
+        let line = r.line(&crate::app::own_path(), &crate::executor::shell(), &self.cwd, &crate::executor::with_aliases(command));
+        let handle = crate::executor::spawn_command(&line, &self.cwd, self.term_cols, self.term_rows, self.event_tx.clone()).map_err(|e| e.to_string())?;
+        let (last, git) = (self.last, self.git_info());
+        self.begin_run(handle, format!("brash-rehearse {command}"), last, git);
+        self.rehearsing = Some(r);
+        Ok(())
+    }
+
+    /// The rehearsal is over: see what it wrote (in the background: there may be a lot).
+    pub(crate) fn rehearsal_ended(&mut self, code: i32) {
+        let Some(r) = self.rehearsing.take() else { return };
+        // (it could not be done here: it has said why)
+        if !r.ran() {
+            return;
+        }
+        let (slot, cwd) = (self.rehearsed.clone(), self.config.extras.origins.then(|| self.cwd.clone()));
+        std::thread::spawn(move || {
+            let (changes, elsewhere) = r.changes();
+            let mut view = crate::rehearse::view::View::new(r, code, changes, elsewhere);
+            view.origin = cwd;
+            *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(Box::new(view));
+            crate::wake::wake();
+        });
+    }
+
+    /// What a rehearsal would have changed is known: to its screen. (Not over something else that is open.)
+    pub fn tick_rehearsal(&mut self) {
+        if self.is_running() || self.scene.is_some() {
+            return;
+        }
+        let Some(view) = self.rehearsed.lock().unwrap_or_else(|e| e.into_inner()).take() else { return };
+        if view.is_empty() {
+            let more = if view.elsewhere > 0 { " (only out of here, in your home)" } else { "" };
+            self.show_toast(format!("it would change nothing here{more}"));
+            if self.input_chars.is_empty() {
+                self.take_command(view.command());
+            }
+        } else {
+            self.scene = Some(view);
+        }
+    }
+
+    /// `brash-origin [--again] [FILE]`. `None`: it opened a list, or put the command on the line.
+    fn origin(&mut self, rest: &str) -> Result<Option<Vec<String>>, String> {
+        let (again, file) = match rest.strip_prefix("--again") {
+            Some(f) if f.is_empty() || f.starts_with(' ') => (true, f.trim()),
+            _ => (false, rest),
+        };
+        if file.is_empty() {
+            let known = crate::origin::known();
+            if known.is_empty() {
+                return Err(if self.config.extras.origins { "no file made from brash is known yet".into() } else { "nothing is kept: origins = 1 in [style] starts it".into() });
+            }
+            let entry = |(path, about): &(String, String)| crate::palette::Entry {
+                title: format!("{}  {about}", crate::board::short_dir(path)),
+                how: String::new(),
+                action: crate::palette::Action::Run(format!("brash-origin {}{}", if again { "--again " } else { "" }, crate::executor::shell_quote(path))),
+                seen: Vec::new(),
+            };
+            self.palette = Some(crate::palette::Palette::of(known.iter().map(entry).collect(), "", "where it comes from"));
+            return Ok(None);
+        }
+        let found = crate::origin::ask(file, &self.cwd)?;
+        if again {
+            let line = found.again?;
+            self.take_command(&line);
+            self.show_toast("⏎ makes it again");
+            return Ok(None);
+        }
+        let mut lines = found.lines;
+        if found.again.is_ok() {
+            lines.push(format!("  \x1b[2mbrash-origin --again {file}  puts the command on the line\x1b[0m"));
+        }
+        Ok(Some(lines))
     }
 
     fn start_watch(&mut self, rest: &str) -> bool {

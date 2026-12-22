@@ -393,6 +393,29 @@ pub fn log(top: &Path, args: &[String], most: usize, graph: bool) -> Vec<Commit>
     commits(&run(top, &all, None, true).text())
 }
 
+/// A commit with what comes before it.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Node {
+    pub commit: Commit,
+    pub parents: Vec<String>,
+    pub mine: bool,
+}
+
+/// The last `most` commits of all the branches, the newest first.
+pub fn nodes(top: &Path, most: usize) -> Vec<Node> {
+    let me = run(top, &words(&["config", "user.email"]), None, true).text().trim().to_lowercase();
+    // (the branches and the tags: not the stashes, nor what other tools keep)
+    let args = words(&["log", "HEAD", "--branches", "--remotes", "--tags", "--date-order", "--format=%x1f%h%x1f%D%x1f%s%x1f%an%x1f%ct%x1f%p%x1f%ae", "-n", &most.to_string()]);
+    let text = run(top, &args, None, true).text();
+    let all = commits(&text);
+    let rest = text.lines().map(|l| {
+        let mut f = l.split('\x1f').skip(6);
+        let parents = f.next().unwrap_or("").split_whitespace().map(str::to_string).collect();
+        (parents, !me.is_empty() && f.next().is_some_and(|e| e.trim().to_lowercase() == me))
+    });
+    all.into_iter().zip(rest).map(|(commit, (parents, mine))| Node { commit, parents, mine }).collect()
+}
+
 /// Read `status --porcelain=v2 -z --branch`.
 fn read_status(text: &str, repo: &mut Repo) {
     let mut parts = text.split('\0');
