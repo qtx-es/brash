@@ -72,6 +72,10 @@ pub struct Extras {
     pub shape_gap: bool,
     pub images: Pictures,
     pub image_rows: usize,
+    /// the kinds of files that are looked into, a bit for each (`peek::KINDS`)
+    pub previews: u16,
+    pub preview_rows: usize,
+    pub preview_secrets: bool,
     pub git_recent: usize,
     pub git_refresh: f32,
     /// the message of a commit is written in the panel (or in your editor)
@@ -111,6 +115,9 @@ impl Default for Extras {
             shape_gap: false,
             images: Pictures::Auto,
             image_rows: 14,
+            previews: (1 << crate::peek::KINDS.len()) - 1,
+            preview_rows: 14,
+            preview_secrets: false,
             git_recent: 10,
             git_refresh: 3.0,
             git_message_box: true,
@@ -136,9 +143,9 @@ fn name<T: PartialEq>(v: &T, list: &[(&'static str, T)]) -> String {
 }
 
 impl Extras {
-    pub const KEYS: [&str; 22] = [
+    pub const KEYS: [&str; 25] = [
         "impact", "impact_commands", "impact_rows", "impact_confirm", "calc", "calc_prefix", "calc_decimals", "calc_kb", "calc_copy", "clip_history", "slow_note", "bar_shape",
-        "bar_shape_fill", "bar_shape_rows", "bar_shape_gap", "images", "image_rows", "git_recent", "git_refresh", "git_message", "git_confirm", "git_words",
+        "bar_shape_fill", "bar_shape_rows", "bar_shape_gap", "images", "image_rows", "previews", "preview_rows", "preview_secrets", "git_recent", "git_refresh", "git_message", "git_confirm", "git_words",
     ];
 
     /// `key = value` of the file. The error is what is wrong with the value.
@@ -179,6 +186,9 @@ impl Extras {
             "bar_shape_gap" => self.shape_gap = bool()?,
             "images" => self.images = one(key, if value.trim() == "1" { "auto" } else { value }, &PICTURES)?,
             "image_rows" => self.image_rows = number(4, 60)?,
+            "previews" => self.previews = crate::peek::parse_kinds(value)?,
+            "preview_rows" => self.preview_rows = number(3, 60)?,
+            "preview_secrets" => self.preview_secrets = bool()?,
             "git_recent" => self.git_recent = number(0, 200)?,
             "git_refresh" => {
                 self.git_refresh = value.trim().parse::<f32>().ok().filter(|n| *n == 0.0 || (0.5..=3600.0).contains(n)).ok_or_else(|| format!("git_refresh is seconds (0.5 at least; 0: only when you ask), not \"{value}\""))?;
@@ -212,6 +222,9 @@ impl Extras {
             "bar_shape_gap" => b(self.shape_gap),
             "images" => name(&self.images, &PICTURES),
             "image_rows" => self.image_rows.to_string(),
+            "previews" => crate::peek::kinds_text(self.previews),
+            "preview_rows" => self.preview_rows.to_string(),
+            "preview_secrets" => b(self.preview_secrets),
             "git_recent" => self.git_recent.to_string(),
             "git_refresh" => self.git_refresh.to_string(),
             "git_message" => name(&self.git_message_box, &MESSAGES),
@@ -242,11 +255,11 @@ mod tests {
             assert_eq!(o, d, "{k}");
         }
         let mut o = Extras::default();
-        for (k, v) in [("impact", "line"), ("bar_shape", "slant"), ("bar_shape_fill", "soft"), ("images", "blocks"), ("calc_prefix", ":="), ("calc_kb", "1024"), ("slow_note", "0"), ("git_message", "editor"), ("impact_commands", "rm mv")] {
+        for (k, v) in [("impact", "line"), ("bar_shape", "slant"), ("bar_shape_fill", "soft"), ("images", "blocks"), ("calc_prefix", ":="), ("calc_kb", "1024"), ("slow_note", "0"), ("git_message", "editor"), ("impact_commands", "rm mv"), ("previews", "text dirs pdf"), ("previews", "0")] {
             o.set(k, v).unwrap();
             assert_eq!(o.text(k), v, "{k}");
         }
-        for (k, v) in [("impact", "maybe"), ("bar_shape", "star"), ("calc_prefix", "x"), ("calc_kb", "1"), ("slow_note", "1"), ("impact_commands", "ls"), ("image_rows", "2"), ("git_refresh", "-1")] {
+        for (k, v) in [("impact", "maybe"), ("bar_shape", "star"), ("calc_prefix", "x"), ("calc_kb", "1"), ("slow_note", "1"), ("impact_commands", "ls"), ("image_rows", "2"), ("git_refresh", "-1"), ("previews", "text films")] {
             assert!(o.set(k, v).is_err(), "{k} = {v}");
         }
     }

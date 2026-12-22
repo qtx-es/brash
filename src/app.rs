@@ -332,6 +332,8 @@ pub struct App {
     pub panel_room: u16,
     /// what was copied, the newest last
     pub(crate) clips: Vec<String>,
+    /// `brash-peek`: what to look into (the main loop shows it)
+    pub peek: Option<std::path::PathBuf>,
     /// `brash-git`, and what was asked for (the main loop shows it)
     pub magit: Option<String>,
     /// where `Alt+E` is: the block it goes through, and the place in it
@@ -723,6 +725,7 @@ impl App {
             looked: Default::default(),
             pictures: Default::default(),
             picture_sent: None,
+            peek: None,
             cell: (10, 20),
             panel_room: 0,
             clips: Vec::new(),

@@ -238,6 +238,13 @@ fn weigh(path: &Path, files: &mut usize, bytes: &mut u64, until: Instant) -> boo
     true
 }
 
+/// The files and bytes inside a folder, and whether that is all of it.
+pub fn weight(path: &Path, patience: Duration) -> (usize, u64, bool) {
+    let (mut files, mut bytes) = (0, 0);
+    let all = weigh(path, &mut files, &mut bytes, Instant::now() + patience);
+    (files, bytes, all)
+}
+
 fn item(path: &str, cwd: &Path, until: Instant, more: &mut bool) -> Option<Item> {
     use std::os::unix::fs::MetadataExt;
     let full = cwd.join(path);

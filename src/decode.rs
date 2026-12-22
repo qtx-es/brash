@@ -2,7 +2,7 @@
 //! `%20` escapes (`Ctrl`+click on it, `brash-decode`).
 
 /// The bytes of base64, the usual one or the one of addresses, with or without the `=` at the end.
-fn base64(s: &str) -> Option<Vec<u8>> {
+pub fn base64(s: &str) -> Option<Vec<u8>> {
     let s = s.trim_end_matches('=');
     if s.len() % 4 == 1 {
         return None;
@@ -84,6 +84,11 @@ fn date(seconds: i64, local: bool) -> String {
         tm
     };
     format!("{:04}-{:02}-{:02} {:02}:{:02}:{:02}", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec)
+}
+
+/// `2026-12-09`, in UTC.
+pub fn day(seconds: i64) -> String {
+    date(seconds, false).chars().take(10).collect()
 }
 
 fn ago(seconds: i64, now: i64) -> String {

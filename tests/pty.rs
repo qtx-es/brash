@@ -28,7 +28,7 @@ fn binary_is_current() {
         let binary = std::path::Path::new(env!("CARGO_BIN_EXE_brash"));
         let when = |p: &std::path::Path| std::fs::metadata(p).and_then(|m| m.modified()).unwrap();
         let sources = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-        let newest = std::fs::read_dir(&sources).unwrap().chain(std::fs::read_dir(sources.join("magit")).unwrap()).map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|x| x == "rs")).max_by_key(|p| when(p)).unwrap();
+        let newest = std::fs::read_dir(&sources).unwrap().chain(std::fs::read_dir(sources.join("magit")).unwrap()).chain(std::fs::read_dir(sources.join("peek")).unwrap()).map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|x| x == "rs")).max_by_key(|p| when(p)).unwrap();
         if when(binary) < when(&newest) {
             return Some(format!(
                 "{} is older than {}: these tests would try old code. Was a file saved while it was compiled? Run them again. If it stays, `cargo clean -p brash-cli --profile dev`",
@@ -2562,6 +2562,8 @@ fn the_bar_has_the_windows_of_tmux_and_goes_to_them() {
     assert!(t.until(|| front() == "1"), "Alt+1 did not go to the window 1");
     // a click on the first one, in the bar of the second
     assert!(t.wait_for("bt:1", "0 brash"), "{}", t.screen("bt:1"));
+    // (being in it takes its mark away, and the bar moves: the place to click is looked for after that)
+    assert!(t.until(|| !t.screen("bt:1").contains("FAILED")), "{}", t.screen("bt:1"));
     let screen = t.screen("bt:1");
     let (y, line) = screen.lines().enumerate().filter(|(_, l)| l.contains("0 brash ·")).last().unwrap();
     let x = line[..line.find("0 brash ·").unwrap()].chars().count();
@@ -2843,4 +2845,40 @@ fn what_was_copied_and_the_ports_are_listed() {
         assert!(s.wait_for("by force", Duration::from_secs(10)), "{:?}", s.text());
         s.send(b"\x1b");
     }
+}
+
+#[test]
+fn what_is_in_a_file_is_seen_next_to_the_list_and_on_a_screen_of_its_own() {
+    let d = scratch("peek");
+    std::fs::write(d.join("a.txt"), "first thing\nsecond thing\n").unwrap();
+    std::fs::write(d.join("b.csv"), "who,years\nAna,30\n").unwrap();
+    std::fs::write(d.join(".env"), "TOKEN=hunter2\n").unwrap();
+    std::fs::create_dir(d.join("ls")).unwrap();
+    let s = Session::start("peek", "", &[], &[]);
+    wait_ready(&s);
+    s.send(format!("cd {}\r", d.display()).as_bytes());
+    std::thread::sleep(Duration::from_millis(600));
+    s.send(b"cat \t");
+    std::thread::sleep(Duration::from_millis(500));
+    s.send(b"\t");
+    assert!(s.wait_for("second thing", Duration::from_secs(10)), "{:?}", s.text());
+    s.send(b"\t");
+    assert!(s.wait_for("1 row · 2 columns", Duration::from_secs(10)), "{:?}", s.text());
+    // the one chosen, on its own screen, and the one before it
+    s.send(b"\x1bi");
+    assert!(s.wait_for("the ones beside", Duration::from_secs(10)), "{:?}", s.text());
+    s.send(b"\x1b[D");
+    assert!(s.wait_for("2 lines · 25 B", Duration::from_secs(10)), "{:?}", s.text());
+    s.send(b"q");
+    std::thread::sleep(Duration::from_millis(400));
+    s.send(b"\x15brash-peek .env\r");
+    assert!(s.wait_for("it keeps secrets", Duration::from_secs(10)), "{:?}", s.text());
+    s.send(b"q");
+    std::thread::sleep(Duration::from_millis(400));
+    s.send(b"brash-peek nowhere\r");
+    assert!(s.wait_for("nowhere is not there", Duration::from_secs(10)), "{:?}", s.text());
+    s.send(b"echo back-$((40+2))\r");
+    assert!(s.wait_for("back-42", Duration::from_secs(10)), "{:?}", s.text());
+    assert!(!s.text().contains("hunter2"));
+    let _ = std::fs::remove_dir_all(&d);
 }

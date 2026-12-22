@@ -41,10 +41,12 @@ pub enum Action {
     Clips,
     /// who listens on each port (`brash-ports`)
     Ports,
+    /// what is in a file (`brash-peek`)
+    Peek,
 }
 
 /// Every action: its name in `[keys]`, and its key if the file says nothing.
-pub const ACTIONS: [(Action, &str, &str); 13] = [
+pub const ACTIONS: [(Action, &str, &str); 14] = [
     (Action::CdBack, "cd_back", "alt+left"),
     (Action::CdForward, "cd_forward", "alt+right"),
     (Action::Variables, "variables", "alt+v"),
@@ -58,6 +60,7 @@ pub const ACTIONS: [(Action, &str, &str); 13] = [
     (Action::Git, "git", "alt+g"),
     (Action::Clips, "clips", "alt+k"),
     (Action::Ports, "ports", "alt+n"),
+    (Action::Peek, "peek", "alt+i"),
 ];
 
 /// A key as it is compared: letters lowercase, with shift told apart only where it means

@@ -386,6 +386,7 @@ commands: each command is a fresh `shell -c`, unless you turn on the
 | `brash-stats`, `brash-grep`, `brash-trust`, `brash-doctor` | what the history says of you; lines of the output that match; a project's `.brash`; what the terminal does |
 | `brash-win`, `brash-send`, `brash-panes`, `brash-beside`, `brash-grab` | [windows and panes of tmux](#tmux) |
 | `brash-git [log\|commit\|branch...]` | [the repository on a screen](#git-on-a-screen-of-its-own): stage, commit, branches, rebases... (`Alt+G`) |
+| `brash-peek [file]` | [what is in a file](#what-is-in-a-file), a folder or a `.zip` (`Alt+I`) |
 | `brash-clips`, `brash-ports [words]` | [what you copied before](#what-you-copied-before) (`Alt+K`); [which program has each port](#which-program-has-a-port) (`Alt+N`) |
 | `brash-alias`, `brash-notify` | [short names](#short-names-for-long-commands) and [being told](#telling-you-when-a-command-ends) |
 | `recipe` | your [commands with holes](#recipes) |
@@ -1025,6 +1026,37 @@ WezTerm and iTerm2 it is the picture itself; in the others, blocks of color. Ins
 `set -g allow-passthrough on` and kitty or Ghostty outside; without them, blocks. `images` is `auto`, `kitty`, `iterm`, `blocks` or `0`
 (off), and `image_rows` how tall it may be (14).
 
+### What is in a file
+
+Next to the list of `Tab`, brash shows what is in the file or folder chosen. `Alt+I`, or `brash-peek FILE`, shows all of it on a screen of
+its own: `↑` `↓` move, `←` `→` go to the files beside it, `Enter` goes into a folder and `Backspace` out of it, `e` opens your editor, `q` leaves.
+
+| Name in `previews` | What is shown |
+|---|---|
+| `text` | the first lines, with the colors of the language, and how many there are |
+| `dirs` | what is in the folder, how much it takes, and its git branch |
+| `archives` | the names in a `.zip`, `.tar`, `.tar.gz`..., and whether it would leave them loose. `.xz`, `.bz2` and `.zst` need their program; `.7z` and `.rar`, `bsdtar` |
+| `tables` | the first rows of a CSV or TSV, in columns |
+| `data` | the keys of JSON, YAML and TOML, and what is in them if there is room |
+| `markdown` | with its titles, lists and code as they are meant to look |
+| `logs` | the end, and how many errors and warnings there are |
+| `binaries` | for which machine a program is, what it needs and who built it; of others, the first bytes |
+| `certs` | whose a certificate is and how many days it has left. Of a private key, only its kind |
+| `pdf` | the first page: drawn in kitty, Ghostty, WezTerm and iTerm2, as text in the others (needs `poppler`) |
+| `svg` | the drawing (needs `rsvg-convert` or `resvg`) |
+| `video` | a moment of it, its size and how long it lasts (needs `ffmpeg`) |
+| `audio` | title, artist, album and cover |
+| `fonts` | how its letters look |
+
+| Option in `[style]` | Default | What |
+|---|---|---|
+| `previews` | `all` | `all`, `0`, or some of those names |
+| `preview_rows` | `14` | rows of text at most |
+| `preview_secrets` | `0` | `1`: show also what is in files like `.env`, `.netrc` or a kubeconfig |
+
+Passwords in other files are covered with dots. It is all done apart, so `Tab` never waits for it. `images` and `image_rows` rule the
+drawings; with `images = 0` there is only text.
+
 ### tmux
 
 Where brash runs in tmux it works with it:
@@ -1138,6 +1170,7 @@ beside = "alt+x"                                  # run the line in a pane besid
 git = "alt+g"                                     # brash-git
 clips = "alt+k"                                   # what was copied before
 ports = "alt+n"                                   # which program has each port
+peek = "alt+i"                                    # what is in the file chosen in the list, or under the cursor
 ```
 
 A key is its modifiers (`ctrl`, `alt`, `shift`) and a name, joined with `+`: `alt+left`, `ctrl+shift+k`,
@@ -1361,7 +1394,7 @@ is `\x{kube}`), `ttl` (seconds a result is reused) and `copy` (the segments a cl
 | `tmux_done` | `1` | `0` or `1`: inside tmux, a command that takes longer than `notify_after` and ends while its window is not the one in front puts how it went in the name of the window (`◆ ✓ make`, `◆ ✗ make`) until you are back in it (any key, or the window in front again). |
 | `tmux_state`, `tmux_windows...`, `tmux_panes_all`, `tmux_beside...`, `tmux_grab_lines` | | The rest of what brash does with tmux: they are in [their own table](#tmux). |
 | `bar_shape`, `bar_shape_fill`, `bar_shape_rows`, `bar_shape_gap` | `none` | [Blocks of color](#blocks-of-color) for what is around the bar. |
-| `git_...`, `impact...`, `calc...`, `images`, `image_rows`, `clip_history`, `slow_note` | | Each with what it sets: [git](#git-on-a-screen-of-its-own), [see before running](#see-before-running), [sums](#sums-on-the-line), [pictures](#pictures-in-the-list-of-tab), [copies](#what-you-copied-before), [slower than usual](#slower-than-usual). |
+| `git_...`, `impact...`, `calc...`, `images`, `image_rows`, `preview...`, `clip_history`, `slow_note` | | Each with what it sets: [git](#git-on-a-screen-of-its-own), [see before running](#see-before-running), [sums](#sums-on-the-line), [pictures](#pictures-in-the-list-of-tab), [what is in a file](#what-is-in-a-file), [copies](#what-you-copied-before), [slower than usual](#slower-than-usual). |
 | `compact_below` | `0` | Columns. In a terminal or tmux pane narrower than this the bar takes `compact_mode` (it is the whole again when it grows). `0`: never. |
 | `compact_mode` | `simple` | What the bar shows when it is that narrow: `simple`, `minimal` or `empty` (never more than `mode` says). |
 | `ssh_border` | `0` | `0` or `1`: the lines of the bar are in the warning color while brash runs in an SSH session (`$SSH_CONNECTION` or `$SSH_TTY`), so that you can tell the machine at a glance. |
@@ -2431,6 +2464,7 @@ python3 scripts/demo.py target/release/brash blocks output   # some of them
 | `src/magit.rs`, `src/magit/`, `src/gitrepo.rs` | `brash-git`: its keys, menus and screen; what it knows of a repository |
 | `src/extras.rs`, `src/live.rs` | the options of what follows, and how the bar uses it |
 | `src/impact.rs`, `src/calc.rs`, `src/ports.rs`, `src/picture.rs`, `src/shapes.rs` | what a command would touch, sums, ports, pictures, blocks of color |
+| `src/peek.rs`, `src/peek/` | what is in each kind of file, and its own screen |
 | `src/fish.rs` | the fish that stays to be asked by `Tab` |
 | `src/ready.rs` | the shell that waits for the next command, without the persistent shell |
 | `src/session.rs` | the persistent shell |

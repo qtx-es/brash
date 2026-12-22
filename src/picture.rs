@@ -1,4 +1,5 @@
-//! The picture of an image file that is chosen in the list of `Tab`, next to the list. Where the terminal can show
+//! What is in the file that is chosen in the list of `Tab`, next to the list: the picture of an image, or what `peek` finds
+//! in it. Where the terminal can show
 //! pictures (kitty and Ghostty, WezTerm and iTerm2, also through tmux) it is the picture; elsewhere, blocks of color.
 
 use std::path::{Path, PathBuf};
@@ -8,6 +9,7 @@ use image::{DynamicImage, ImageDecoder, ImageReader, Rgba, RgbaImage};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Style};
+use ratatui::text::Line;
 
 use crate::extras::Pictures;
 
@@ -73,6 +75,22 @@ pub struct Want {
     pub rows: u16,
     pub cell: (u16, u16),
     pub setting: Pictures,
+    /// the columns and rows there are for text
+    pub text: (u16, u16),
+    /// the kinds of files that are looked into (`previews`), and whether also those that keep passwords
+    pub kinds: u16,
+    pub secrets: bool,
+    /// on a screen of its own: all of it
+    pub full: bool,
+    /// when it was written, and its size: it is looked at again if it changes
+    pub stamp: Option<(std::time::SystemTime, u64)>,
+}
+
+impl Want {
+    pub fn stamp_of(path: &Path) -> Option<(std::time::SystemTime, u64)> {
+        let m = std::fs::metadata(path).ok()?;
+        Some((m.modified().ok()?, m.len()))
+    }
 }
 
 #[derive(Debug)]
@@ -90,6 +108,8 @@ pub struct Picture {
     png: Vec<u8>,
     /// for the blocks: a color for each quarter of a cell
     dots: Option<RgbaImage>,
+    /// what is written, under the picture if there is one
+    pub lines: Vec<Line<'static>>,
     /// there is something to show (and not only what is known of it)
     pub ready: bool,
 }
@@ -98,6 +118,8 @@ pub struct Picture {
 struct State {
     busy: bool,
     wanted: Option<Want>,
+    /// what is being looked at now
+    doing: Option<Want>,
     kept: Vec<Arc<Picture>>,
 }
 
@@ -129,12 +151,12 @@ impl Viewer {
     pub fn get(&self, want: &Want) -> Option<Arc<Picture>> {
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(p) = st.kept.iter().find(|p| p.want == *want) {
-            let p = p.clone();
-            if p.ready || st.busy {
-                return Some(p);
+            if p.ready {
+                return Some(p.clone());
             }
         }
-        st.wanted = Some(want.clone());
+        // (what is asked for already is not asked for again: that would stop it)
+        st.wanted = (st.doing.as_ref() != Some(want)).then(|| want.clone());
         if !st.busy {
             st.busy = true;
             let state = self.state.clone();
@@ -161,9 +183,13 @@ fn work(state: &Mutex<State>) {
         let want = {
             let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
             match st.wanted.take() {
-                Some(w) => w,
+                Some(w) => {
+                    st.doing = Some(w.clone());
+                    w
+                }
                 None => {
                     st.busy = false;
+                    st.doing = None;
                     return;
                 }
             }
@@ -179,8 +205,17 @@ fn work(state: &Mutex<State>) {
             crate::wake::wake();
         };
         // (a broken file must not take the thread with it)
-        let made = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| make(&want, &put))).unwrap_or_else(|_| Err("not an image that can be read".into()));
-        put(made.unwrap_or_else(|about| Picture { want, id: 0, about, cols: 0, rows: 0, way: Way::Blocks, png: Vec::new(), dots: None, ready: true }));
+        let stopped = std::cell::Cell::new(false);
+        let stop = || {
+            stopped.set(stopped.get() || state.lock().unwrap_or_else(|e| e.into_inner()).wanted.is_some());
+            stopped.get()
+        };
+        let made = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| make(&want, &put, &stop))).unwrap_or_else(|_| Err("it cannot be read".into()));
+        // (left half-way: it says nothing of the file)
+        if stopped.get() {
+            continue;
+        }
+        put(made.unwrap_or_else(|about| Picture { want, id: 0, about, cols: 0, rows: 0, way: Way::Blocks, png: Vec::new(), dots: None, lines: Vec::new(), ready: true }));
     }
 }
 
@@ -192,7 +227,37 @@ fn next_id() -> u32 {
     ((std::process::id() & 0xfff) << 12 | (n & 0xfff)).max(1)
 }
 
-fn make(want: &Want, early: &dyn Fn(Picture)) -> Result<Picture, String> {
+fn make(want: &Want, early: &dyn Fn(Picture), stop: &dyn Fn() -> bool) -> Result<Picture, String> {
+    let is_picture = is_image(&want.path.to_string_lossy());
+    if is_picture && want.setting != Pictures::Off {
+        return image_file(want, early);
+    }
+    let way = way(want.setting);
+    let cell = (u32::from(want.cell.0.max(1)), u32::from(want.cell.1.max(1)));
+    // (what is written under a picture has its room)
+    let rows = want.rows.saturating_sub(3).max(4);
+    let ask = crate::peek::Ask {
+        path: &want.path,
+        cols: usize::from(want.text.0),
+        rows: usize::from(want.text.1),
+        full: want.full,
+        // (its pictures are off: nothing is shown of it)
+        kinds: if is_picture { 0 } else { want.kinds },
+        secrets: want.secrets,
+        sharp: way != Way::Blocks,
+        pictures: want.setting != Pictures::Off,
+        pixels: (u32::from(want.cols) * cell.0, u32::from(rows) * cell.1),
+        stop,
+    };
+    let Some(found) = crate::peek::look(&ask)? else { return Err(String::new()) };
+    match found.image {
+        Some(img) => placed(&Want { rows, ..want.clone() }, img, found.about, found.lines).map(|p| Picture { want: want.clone(), ..p }),
+        None => Ok(Picture { want: want.clone(), id: next_id(), about: found.about, cols: 0, rows: 0, way: Way::Blocks, png: Vec::new(), dots: None, lines: found.lines, ready: true }),
+    }
+}
+
+/// An image, that says its size before it is read.
+fn image_file(want: &Want, early: &dyn Fn(Picture)) -> Result<Picture, String> {
     let meta = std::fs::metadata(&want.path).map_err(|_| "it is not there".to_string())?;
     if !meta.is_file() {
         return Err("not a file".into());
@@ -215,13 +280,20 @@ fn make(want: &Want, early: &dyn Fn(Picture)) -> Result<Picture, String> {
         std::mem::swap(&mut w, &mut h);
     }
     let about = format!("{w}×{h} · {kind} · {size}");
-    let (cols, rows, pw, ph) = fit(w, h, want.cols, want.rows, want.cell);
-    let way = way(want.setting);
-    let of = |ready: bool, png: Vec<u8>, dots: Option<RgbaImage>| Picture { want: want.clone(), id: next_id(), about: about.clone(), cols, rows, way, png, dots, ready };
+    let (cols, rows, ..) = fit(w, h, want.cols, want.rows, want.cell);
     // its place and its size are known at once: a big one takes a moment more
-    early(of(false, Vec::new(), None));
+    early(Picture { want: want.clone(), id: next_id(), about: about.clone(), cols, rows, way: way(want.setting), png: Vec::new(), dots: None, lines: Vec::new(), ready: false });
     let mut img = DynamicImage::from_decoder(decoder).map_err(bad)?;
     img.apply_orientation(turned);
+    placed(want, img, about, Vec::new())
+}
+
+/// The picture in its cells, ready for the terminal.
+fn placed(want: &Want, img: DynamicImage, about: String, lines: Vec<Line<'static>>) -> Result<Picture, String> {
+    let (w, h) = (img.width(), img.height());
+    let (cols, rows, pw, ph) = fit(w, h, want.cols, want.rows, want.cell);
+    let way = way(want.setting);
+    let of = |ready: bool, png: Vec<u8>, dots: Option<RgbaImage>| Picture { want: want.clone(), id: next_id(), about, cols, rows, way, png, dots, lines, ready };
     let (cw, ch) = (u32::from(want.cell.0.max(1)), u32::from(want.cell.1.max(1)));
     let (box_w, box_h) = (u32::from(cols) * cw, u32::from(rows) * ch);
     // in the middle of its cells, with its own proportions
@@ -245,7 +317,7 @@ fn make(want: &Want, early: &dyn Fn(Picture)) -> Result<Picture, String> {
         return Ok(of(true, Vec::new(), Some(dots)));
     }
     let mut png = Vec::new();
-    DynamicImage::ImageRgba8(canvas).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).map_err(bad)?;
+    DynamicImage::ImageRgba8(canvas).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).map_err(|_| "it cannot be drawn".to_string())?;
     Ok(of(true, png, None))
 }
 
@@ -294,6 +366,16 @@ pub fn forget(id: u32, tmux: bool) -> Vec<u8> {
 }
 
 impl Picture {
+    /// The columns of what is written.
+    pub fn text_cols(&self) -> u16 {
+        self.lines.iter().map(Line::width).max().unwrap_or(0) as u16
+    }
+
+    /// Of files like this one nothing is shown.
+    pub fn is_nothing(&self) -> bool {
+        self.ready && self.cols == 0 && self.lines.is_empty() && self.about.is_empty()
+    }
+
     /// What has to be sent before its characters are written: (what, through tmux).
     pub fn to_send(&self) -> Option<(Vec<u8>, bool)> {
         let Way::Kitty { tmux } = self.way else { return None };
@@ -412,13 +494,6 @@ fn color(c: [f64; 3]) -> Color {
     Color::Indexed(16 + 36 * step(r) + 6 * step(g) + step(b))
 }
 
-/// The file a word of the line names.
-pub fn file_of(word: &str, cwd: &str) -> Option<PathBuf> {
-    let word = word.rsplit_once('=').map_or(word, |(_, p)| p);
-    let path = crate::impact::one_path(word)?;
-    is_image(&path).then(|| Path::new(cwd).join(path))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -450,7 +525,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("a b.png");
         RgbaImage::from_fn(200, 100, |x, _| if x < 100 { Rgba([255, 0, 0, 255]) } else { Rgba([0, 0, 255, 255]) }).save(&path).unwrap();
-        let want = Want { path: path.clone(), cols: 20, rows: 10, cell: (10, 20), setting: Pictures::Blocks };
+        let want = Want { path: path.clone(), cols: 20, rows: 10, cell: (10, 20), setting: Pictures::Blocks, text: (40, 10), kinds: 0, secrets: false, full: false, stamp: None };
         let v = Viewer::default();
         let p = v.wait(&want);
         assert!(p.about.starts_with("200×100 · PNG"), "{}", p.about);
@@ -469,8 +544,8 @@ mod tests {
         std::fs::write(dir.join("no.png"), "hello").unwrap();
         let p = v.wait(&Want { path: dir.join("no.png"), ..want });
         assert_eq!((p.cols, p.about.as_str()), (0, "not an image that can be read"));
-        assert_eq!(file_of("--in=a\\ b.png", dir.to_str().unwrap()), Some(path));
-        assert_eq!(file_of("a.txt", "/"), None);
+        assert_eq!(crate::peek::path_of("--in=a\\ b.png", dir.to_str().unwrap()), Some(path));
+        assert_eq!(crate::peek::path_of("nowhere.txt", "/"), None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

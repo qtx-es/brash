@@ -285,6 +285,9 @@ fn rows(config: &Config) -> Vec<Row> {
         row(TYPING, "completion_keep", "style", false, "fish stays for Tab", "The fish that Tab asks for options and subcommands stays open, so it answers sooner the first time too. Read when brash starts.", "1", ON_OFF, b(config.completion_keep)),
         extra(TYPING, "images", true, "Pictures", "An image chosen in the list of Tab is shown next to it: as it is in kitty, Ghostty, WezTerm and iTerm2 (inside tmux, with allow-passthrough on), and in blocks of color in the others.", &[("auto", "as the terminal can"), ("blocks", "always blocks"), ("kitty", "kitty's way"), ("iterm", "iTerm2's way"), ("0", "off")]),
         extra(TYPING, "image_rows", false, "…rows at most", "How tall a picture may be.", &[("8", "8"), ("14", "14"), ("20", "20"), ("30", "30")]),
+        extra(TYPING, "previews", true, "What is in the files", "Next to the list of Tab, what is in the file or the folder chosen: text, tables, what a .zip would leave, a page of a PDF, until when a certificate is good... Alt+I shows it on a screen of its own.", &[("all", "all"), ("dirs archives tables data logs certs", "all but text and drawings"), ("dirs", "only folders"), ("0", "off")]),
+        extra(TYPING, "preview_rows", false, "…rows at most", "How many rows of text the box may take.", &[("8", "8"), ("14", "14"), ("20", "20"), ("30", "30")]),
+        extra(TYPING, "preview_secrets", false, "…also passwords", "Show what is in files like .env, .netrc or a kubeconfig. A private key is never shown.", ON_OFF),
         extra(TYPING, "impact", true, "See before running", "While you write rm, mv, cp, chmod and the like, how many files it touches, how big they are and which. Nothing is run to know it.", &[("panel", "the files, in a box"), ("line", "a few words"), ("0", "off")]),
         extra(TYPING, "impact_rows", false, "…files shown", "How many files the box shows at most: what would be overwritten and the biggest go first.", &[("4", "4"), ("8", "8"), ("16", "16")]),
         extra(TYPING, "impact_commands", true, "…of", "The commands it looks at.", &[("rm rmdir mv cp chmod chown chgrp shred truncate unlink git", "all"), ("rm rmdir shred truncate unlink git", "those that delete"), ("rm mv cp", "rm, mv and cp")]),
@@ -353,6 +356,7 @@ fn rows(config: &Config) -> Vec<Row> {
         key("git", "Git", "The repository on a screen of its own: stage, commit, branches, log... (brash-git).", "alt+g", &[("ctrl+alt+g", "Ctrl+Alt+G"), ("f9", "F9")]),
         key("clips", "Copied before", "What was copied from brash, to paste it again (brash-clips).", "alt+k", &[("ctrl+alt+k", "Ctrl+Alt+K"), ("f10", "F10")]),
         key("ports", "Ports", "Which program has each port (brash-ports).", "alt+n", &[("ctrl+alt+n", "Ctrl+Alt+N"), ("f11", "F11")]),
+        key("peek", "What is in a file", "The file chosen in the list, or the one the cursor is on, on a screen of its own (brash-peek).", "alt+i", &[("ctrl+alt+i", "Ctrl+Alt+I"), ("f8", "F8")]),
         key("sudo", "Sudo", "sudo before what is written, or taken off if it is there; on an empty line, the last command with sudo, to see before it runs.", "alt+s", &[("ctrl+alt+s", "Ctrl+Alt+S"), ("f3", "F3")]),
         key("jobs", "Jobs", "The jobs in the background: bring one back, send it behind, end it.", "alt+j", &[("ctrl+alt+j", "Ctrl+Alt+J"), ("f2", "F2")]),
         key("history_up", "History up by prefix", "↑ through the commands that begin like what is written (up: the arrow alone).", "alt+up", &[("up", "↑ alone"), ("ctrl+alt+up", "Ctrl+Alt+↑")]),
@@ -1081,6 +1085,17 @@ impl Screen {
                     lines.push(said(r.key == "images", "  sunset.png · 1920×1080 · PNG", &format!("  up to {v} rows")));
                 }
             }
+            "previews" | "preview_rows" => {
+                let bits = crate::peek::parse_kinds(v).unwrap_or(1);
+                if bits == 0 {
+                    lines.push(said(true, "only the names of the files", ""));
+                } else {
+                    lines.push(Line::from(Span::styled("┌ app-1.0.zip ───────────┐", Style::default().fg(th.border))));
+                    lines.push(ok("  all of it in app-1.0/"));
+                    lines.push(said(true, &if r.key == "previews" { format!("  {}", crate::peek::kinds_text(bits).replace(' ', ", ")) } else { format!("  up to {v} rows") }, ""));
+                }
+            }
+            "preview_secrets" => lines.push(if on { warn("  DB_PASSWORD=hunter2", false) } else { said(true, "  .env: it keeps secrets, not shown", "") }),
             k if k.starts_with("impact") => {
                 lines.push(Line::from(vec![prompt(), Span::raw("rm *.log")]));
                 lines.push(match (k, v) {

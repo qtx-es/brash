@@ -4,6 +4,7 @@ mod beside;
 mod calc;
 mod extras;
 mod impact;
+mod peek;
 mod picture;
 mod ports;
 mod shapes;
@@ -2032,6 +2033,13 @@ fn run_loop(
         }
         if let Some(view) = app.side.take() {
             on_own_screen(terminal, app, || view.show())?;
+            last_sig = None;
+        }
+        if let Some(path) = app.peek.take() {
+            let view = peek::view::View::new(path, &app.config.extras);
+            let editor = editor::command();
+            let cwd = app.cwd.clone();
+            on_own_screen(terminal, app, || view.show(&editor, &cwd))?;
             last_sig = None;
         }
         if let Some(ask) = app.magit.take() {

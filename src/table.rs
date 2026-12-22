@@ -42,7 +42,7 @@ fn delimited(line: &str, d: char) -> Vec<String> {
 }
 
 /// Is it written with a separator? Almost every line has to have as many fields as the first.
-fn separated(lines: &[&str]) -> Option<Vec<Vec<String>>> {
+pub fn separated(lines: &[&str]) -> Option<Vec<Vec<String>>> {
     for d in ['\t', ',', ';', '|'] {
         // (the rule under the header of psql, mysql or Markdown is not a row)
         let rows: Vec<Vec<String>> = lines

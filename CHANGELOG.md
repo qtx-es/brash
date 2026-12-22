@@ -3,6 +3,15 @@
 `brash-update` prints the entries of the versions after yours before it offers to update.
 The headings are the version numbers (`## 0.1.5`); keep them that way.
 
+## 0.1.60
+
+- **New:** what is in the file or folder chosen with `Tab` is shown next to the list: text and code in colors, folders, tables, JSON, YAML and TOML,
+  Markdown, the end of a log and its errors, programs, and whether a `.zip` or `.tar.gz` would leave its files loose (`previews`).
+- **New:** also until when a certificate is good, the title and the cover of a song and how a font looks; and a page of a PDF, a SVG or a moment of a
+  video if `poppler`, `rsvg-convert` or `ffmpeg` are installed.
+- **New:** `brash-peek [FILE]` (`Alt+I`) shows it on a screen of its own; the arrows go through the files beside it.
+- Files that keep passwords (`.env`, `.netrc`...) are not shown (`preview_secrets = 1` does), and a private key never is.
+
 ## 0.1.59
 
 - **New:** `brash-git` (`Alt+G`), the repository on a screen of its own, in the way of magit: stage, unstage or discard a file, a piece or some

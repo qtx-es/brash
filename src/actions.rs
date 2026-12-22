@@ -776,6 +776,13 @@ impl App {
                     None => self.show_toast("this directory is not in a git repository"),
                 }
             }
+            A::Peek => {
+                // (the one chosen in the list is known before it closes)
+                if let Err(e) = self.open_peek("") {
+                    self.show_toast(e);
+                }
+                self.dismiss_completions();
+            }
             A::Clips | A::Ports => {
                 self.dismiss_completions();
                 if let Err(e) = if action == A::Clips { self.open_clips() } else { self.open_ports("") } {
@@ -1145,6 +1152,10 @@ impl App {
                 None => Err("this directory is not in a git repository".into()),
             },
             "brash-clips" if rest.is_empty() => match self.open_clips() {
+                Ok(()) => return true,
+                Err(e) => Err(e),
+            },
+            "brash-peek" => match self.open_peek(rest) {
                 Ok(()) => return true,
                 Err(e) => Err(e),
             },

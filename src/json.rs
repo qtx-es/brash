@@ -175,7 +175,78 @@ pub fn parse(text: &str) -> Option<Node> {
 
 // ── looking at it ───────────────────────────────────────────────────────────
 
+/// A row of a tree that is drawn elsewhere.
+pub struct Row {
+    pub depth: usize,
+    pub key: Option<String>,
+    pub value: String,
+    /// it has others in it
+    pub holds: bool,
+}
+
 impl Node {
+    /// What is in it, in at most `room` rows: the outer names, and inside of those there is room for (`scripts` first:
+    /// it is what is looked for in a `package.json`). `all`: every one, open.
+    pub fn outline(&self, room: usize, all: bool) -> Vec<Row> {
+        let row = |n: &Node, depth: usize| Row {
+            depth,
+            key: n.key.clone(),
+            value: match &n.value {
+                Value::Leaf(s) => s.clone(),
+                Value::Array(v) => format!("[{}]", v.len()),
+                Value::Object(v) => format!("{{{}}}", v.len()),
+            },
+            holds: n.inside().is_some(),
+        };
+        fn open(n: &Node, depth: usize, room: usize, row: &dyn Fn(&Node, usize) -> Row, out: &mut Vec<Row>) {
+            for c in n.inside().unwrap_or(&[]) {
+                if out.len() >= room {
+                    return;
+                }
+                out.push(row(c, depth));
+                open(c, depth + 1, room, row, out);
+            }
+        }
+        let mut out = Vec::new();
+        let Some(top) = self.inside() else { return vec![row(self, 0)] };
+        if all {
+            open(self, 0, room, &row, &mut out);
+            return out;
+        }
+        let mut left = room.saturating_sub(top.len());
+        let mut order: Vec<usize> = (0..top.len()).filter(|&i| top[i].inside().is_some_and(|v| !v.is_empty())).collect();
+        order.sort_by_key(|&i| top[i].key.as_deref() != Some("scripts"));
+        let mut opened = std::collections::HashSet::new();
+        for i in order {
+            let n = top[i].inside().map_or(0, <[Node]>::len);
+            if n <= left {
+                left -= n;
+                opened.insert(i);
+            }
+        }
+        for (i, n) in top.iter().enumerate() {
+            out.push(row(n, 0));
+            if opened.contains(&i) {
+                out.extend(n.inside().unwrap_or(&[]).iter().map(|c| row(c, 1)));
+            }
+        }
+        if out.len() > room && room > 1 {
+            let more = out.len() + 1 - room;
+            out.truncate(room - 1);
+            out.push(Row { depth: 0, key: None, value: format!("… {more} more"), holds: true });
+        }
+        out
+    }
+
+    /// `12 keys`, `340 values`.
+    pub fn how_many(&self) -> String {
+        match &self.value {
+            Value::Leaf(_) => "a value".into(),
+            Value::Array(v) => format!("{} value{}", v.len(), if v.len() == 1 { "" } else { "s" }),
+            Value::Object(v) => format!("{} key{}", v.len(), if v.len() == 1 { "" } else { "s" }),
+        }
+    }
+
     fn inside(&self) -> Option<&[Node]> {
         match &self.value {
             Value::Leaf(_) => None,

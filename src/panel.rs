@@ -176,10 +176,15 @@ fn completions(app: &App, buf: &mut Buffer) -> Option<Rect> {
 
 /// The least and the most columns of a picture.
 const PICTURE_COLS: (u16, u16) = (20, 80);
+/// The most columns of what is written of a file.
+const TEXT_COLS: u16 = 100;
+
+/// An area, and the columns and rows in it for a picture and for a text.
+type Room = (Rect, (u16, u16), (u16, u16));
 
 /// Where the picture of the file that is chosen goes: next to the list, on the side with more room, or above it. The
-/// area for its box, and the most columns and rows of the picture itself.
-pub fn picture_room(app: &App, cols: u16, avail: u16) -> Option<(Rect, (u16, u16))> {
+/// area for its box, the most columns and rows of the picture itself, and those of a text.
+pub fn picture_room(app: &App, cols: u16, avail: u16) -> Option<Room> {
     if avail < 6 || cols < PICTURE_COLS.0 + 2 {
         return None;
     }
@@ -198,16 +203,19 @@ pub fn picture_room(app: &App, cols: u16, avail: u16) -> Option<(Rect, (u16, u16
     } else {
         return None;
     };
-    Some((area, ((area.width - 2).min(PICTURE_COLS.1), (area.height - 2).min(most))))
+    let tall = (area.height - 2).min(app.config.extras.preview_rows as u16);
+    Some((area, ((area.width - 2).min(PICTURE_COLS.1), (area.height - 2).min(most)), ((area.width - 4).min(TEXT_COLS), tall)))
 }
 
 /// The box of the picture and the cells of the picture in it.
 fn picture_box(app: &App, cols: u16, avail: u16) -> Option<(std::sync::Arc<crate::picture::Picture>, Rect, Rect)> {
     let p = app.picture(avail)?;
-    let (area, _) = picture_room(app, cols, avail)?;
+    let (area, ..) = picture_room(app, cols, avail)?;
     // what is known of it is on the lower edge: it has to fit
-    let w = (p.cols.max(width(&p.about) as u16 + 2) + 2).min(area.width);
-    let h = p.rows.max(1) + 2;
+    let text = if p.lines.is_empty() { 0 } else { p.text_cols() + 2 };
+    let name = p.want.path.file_name().map_or(0, |n| width(&n.to_string_lossy()) as u16).min(40);
+    let w = (p.cols.max(text).max(name + 3).max(width(&p.about) as u16 + 2) + 2).min(area.width);
+    let h = ((p.rows + p.lines.len() as u16).max(1) + 2).min(area.height);
     // next to the list, on its side; above it, where it begins
     let x = if area.x > 0 || area.width == cols { area.x } else { area.right() - w };
     let frame = Rect::new(x, area.bottom().saturating_sub(h), w, h);
@@ -228,13 +236,15 @@ fn picture_frame(app: &App, buf: &mut Buffer) -> Option<u16> {
     let room = frame.width.saturating_sub(4) as usize;
     let mut block = Block::default().borders(Borders::ALL).border_type(crate::look::get().border).border_style(Style::default().fg(theme.border)).title_top(Line::from(Span::styled(format!(" {} ", cut(&name, room)), Style::default().fg(theme.accent).bold())));
     let mut inside = Vec::new();
-    if p.cols > 0 {
+    if p.cols > 0 || !p.lines.is_empty() {
         block = block.title_bottom(Line::from(Span::styled(cut(&format!(" {} ", p.about), room + 2), Style::default().dim())).right_aligned());
     } else {
         inside.push(Line::from(Span::styled(cut(&p.about, room + 2), Style::default().dim())).centered());
     }
     Clear.render(frame, buf);
     Paragraph::new(inside).block(block).render(frame, buf);
+    let text = Rect::new(frame.x + 2, frame.y + 1 + p.rows, frame.width.saturating_sub(4), frame.height.saturating_sub(2 + p.rows));
+    Paragraph::new(p.lines.clone()).render(text, buf);
     Some(frame.y)
 }
 

@@ -105,7 +105,7 @@ pub const TOPICS: &[Topic] = &[
         about: "Which files an rm touches, sums on the line, what you copied before.",
         pages: &[Page {
             title: "Seen before it runs",
-            text: "While you write rm, mv, cp or chmod, a box says which files it touches. A line that begins with = is a sum. An image chosen with Tab is shown next to the list.",
+            text: "While you write rm, mv, cp or chmod, a box says which files it touches. A line that begins with = is a sum. What is in the file chosen with Tab is shown next to the list (Alt+I: all of it).",
             keys: &[("= 6*7", "a sum; → puts it on the line"), ("Alt+K", "what you copied before"), ("Alt+N", "which program has each port")],
             demo: &[Type("rm *.log"), Out("* rm · 14 files · 315.0 KB"), Out("   log14.log   42.0 KB"), Out("   log13.log   39.0 KB"), Pause(900), Run, Type("= 3GB / 12MB/s"), Out("* = 4 min 10 s")],
             example: "= 3GB / 12MB/s",

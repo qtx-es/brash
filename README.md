@@ -49,7 +49,7 @@ brash adds what is around them.
 * **Commands of several lines**, your editor one key away, `Alt+E` through the errors, and the session saved as
   a script, Markdown or a recording, with passwords and tokens hidden.
 * **`brash-git`** (`Alt+G`), the repository on a screen of its own, in the way of magit: stage by lines, commit, rebase, stash.
-* **Before you run it**: which files an `rm` or a `mv` touches; `= 3GB / 12MB/s` as you write; the picture of an image chosen with `Tab`.
+* **Before you run it**: which files an `rm` or a `mv` touches; `= 3GB / 12MB/s` as you write; and what is in the file chosen with `Tab`: a folder, a `.zip`, a table, an image, a PDF.
 * **At hand**: `Alt+←`/`Alt+→` through your directories, `Alt+V` for an environment variable, `brash-every`
   repeats a command saying what changed, a long command tells you when it ends, repeated commands are offered
   an alias. The keys can be changed in `[keys]`.

@@ -135,20 +135,47 @@ impl App {
 
     // ── pictures ────────────────────────────────────────────────────────────
 
-    /// The picture of the file chosen with `Tab`, in the room there is (`avail` rows above the bar).
-    pub fn picture(&self, avail: u16) -> Option<Arc<crate::picture::Picture>> {
-        let o = &self.config.extras;
-        if o.images == Pictures::Off || !self.completion_chosen || self.completions.is_empty() || self.is_running() {
-            return None;
-        }
-        let name = self.completions.get(self.completion_idx)?;
-        if !crate::picture::is_image(name.trim_end_matches(['"', '\'', ' '])) {
+    /// The file or folder chosen with `Tab`, if it is one.
+    fn chosen_file(&self) -> Option<std::path::PathBuf> {
+        if !self.completion_chosen || self.completions.is_empty() || self.is_running() {
             return None;
         }
         let word: String = self.input_chars.get(self.completion_base..self.input_cursor)?.iter().collect();
-        let path = crate::picture::file_of(word.trim_end(), &self.cwd)?;
-        let (_, room) = crate::panel::picture_room(self, self.term_cols, avail)?;
-        self.pictures.get(&crate::picture::Want { path, cols: room.0, rows: room.1, cell: self.cell, setting: o.images })
+        // (the first word of a command is a program: `test` is no file because there is a folder with that name)
+        let before = self.input_chars[..self.completion_base].iter().rev().find(|c| !c.is_whitespace());
+        if before.is_none_or(|c| matches!(c, '|' | ';' | '&' | '(')) && !word.contains('/') {
+            return None;
+        }
+        crate::peek::path_of(word.trim_end(), &self.cwd)
+    }
+
+    /// What is in the file chosen with `Tab`, in the room there is (`avail` rows above the bar).
+    pub fn picture(&self, avail: u16) -> Option<Arc<crate::picture::Picture>> {
+        let o = &self.config.extras;
+        if (o.images == Pictures::Off && o.previews == 0) || !self.completion_chosen {
+            return None;
+        }
+        let path = self.chosen_file()?;
+        let (_, room, text) = crate::panel::picture_room(self, self.term_cols, avail)?;
+        let stamp = crate::picture::Want::stamp_of(&path);
+        let want = crate::picture::Want { path, cols: room.0, rows: room.1, cell: self.cell, setting: o.images, text, kinds: o.previews, secrets: o.preview_secrets, full: false, stamp };
+        self.pictures.get(&want).filter(|p| !p.is_nothing())
+    }
+
+    /// `brash-peek [FILE]`, `Alt+I`: the file named, the one chosen in the list, or the one the cursor is on.
+    pub(crate) fn open_peek(&mut self, named: &str) -> Result<(), String> {
+        let path = if named.is_empty() {
+            let c = &self.input_chars;
+            let edge = |c: &char| c.is_whitespace() || matches!(c, '|' | ';' | '&' | '<' | '>');
+            let from = c[..self.input_cursor].iter().rposition(edge).map_or(0, |i| i + 1);
+            let to = c[self.input_cursor..].iter().position(edge).map_or(c.len(), |i| self.input_cursor + i);
+            let word: String = c[from..to].iter().collect();
+            self.chosen_file().or_else(|| crate::peek::path_of(&word, &self.cwd)).unwrap_or_else(|| std::path::PathBuf::from(&self.cwd))
+        } else {
+            crate::peek::path_of(named, &self.cwd).ok_or_else(|| format!("{named} is not there"))?
+        };
+        self.peek = Some(path);
+        Ok(())
     }
 
     // ── what was copied ─────────────────────────────────────────────────────

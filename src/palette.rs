@@ -89,6 +89,7 @@ fn entries(recipes: &[crate::recipes::Recipe], keys: &crate::keymap::Keymap) -> 
         configured("Git: stage, commit, branches, log... (brash-git)", crate::keymap::Action::Git),
         configured("Paste again something copied before", crate::keymap::Action::Clips),
         configured("Who uses each port", crate::keymap::Action::Ports),
+        configured("See what is in a file, a folder or a .zip", crate::keymap::Action::Peek),
         Entry { title: "Work out a sum: 3GB / 12MB/s, 0xff, 20% * 80".into(), how: "= ...".into(), action: Line("= ".into()), seen: Vec::new() },
         run("New tmux window in this directory", "brash-win"),
         configured("See the tmux panes with brash, and go to one", crate::keymap::Action::Panes),
