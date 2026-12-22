@@ -2,15 +2,63 @@
 //!
 //! tmux names a window after the program in the foreground of the pane's terminal, which is
 //! always brash (commands run in a terminal of its own). So brash leaves the name it wants in a
-//! pane option, and makes the window's `automatic-rename-format` use it. tmux goes on naming
-//! the window: it follows the active pane, and a name given by hand stays.
+//! variable of tmux's with the number of the pane, and makes the window's `automatic-rename-format`
+//! use it. tmux goes on naming the window: it follows the active pane, and a name given by hand stays.
+//!
+//! A variable and not an option of the pane, which would be simpler: tmux paints the whole window again,
+//! with all its panes, each time any option is set.
 
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 const OPTION: &str = "@brash_title";
 /// The program which, in the foreground of the pane, means that brash is gone.
 const GONE: &str = "@brash_gone";
+
+/// The variable of tmux's that has what `option` had, for the pane `%N`: `BRASH_TITLE_N`.
+fn variable(option: &str, pane: &str) -> String {
+    format!("{}_{}", option.trim_start_matches('@').to_uppercase(), pane.trim_start_matches('%'))
+}
+
+/// What is left there, in a format: the variable of the pane, or the option (a tmux without hidden variables, or an older brash).
+fn left(option: &str) -> String {
+    format!("#{{{option}}}#{{E:##{{{}_#{{s/%//:pane_id}}#}}}}", option.trim_start_matches('@').to_uppercase())
+}
+
+/// Leave `values` for the pane (`None`: take it away).
+fn leave(pane: &str, values: &[(&str, Option<&str>)]) {
+    let names: Vec<String> = values.iter().map(|(o, _)| variable(o, pane)).collect();
+    let (mut hidden, mut option) = (Vec::new(), Vec::new());
+    for ((o, value), name) in values.iter().zip(&names) {
+        if !hidden.is_empty() {
+            hidden.push(";");
+            option.push(";");
+        }
+        match value {
+            Some(v) => {
+                hidden.extend(["set-environment", "-gh", "--", name, v]);
+                option.extend(["set-option", "-p", "-t", pane, "--", o, v]);
+            }
+            None => {
+                hidden.extend(["set-environment", "-gu", "--", name]);
+                option.extend(["set-option", "-p", "-u", "-t", pane, "--", o]);
+            }
+        }
+    }
+    // (tmux before 3.2 has no hidden variables; taking one away does not fail there, so the option goes too)
+    if tmux(&hidden).is_none() || values.iter().all(|v| v.1.is_none()) {
+        tmux(&option);
+    }
+}
+
+/// The name was changed: tmux looks at it when the pane prints something.
+static RENAMED: AtomicBool = AtomicBool::new(false);
+
+/// Has the main loop to print something for tmux to look at the name?
+pub fn renamed() -> bool {
+    RENAMED.swap(false, Ordering::Relaxed)
+}
 /// Longest program name shown.
 const MAX_NAME: usize = 30;
 
@@ -154,7 +202,8 @@ pub(crate) fn tmux(args: &[&str]) -> Option<String> {
 /// shell brash was started from is back, so a brash that was killed leaves nothing behind. (Not
 /// "while brash is in the foreground": some programs, like emacs, take the foreground.)
 fn format_with(old: &str) -> String {
-    format!("#{{?#{{&&:#{{{OPTION}}},#{{!=:#{{pane_current_command}},#{{{GONE}}}}}}},#{{{OPTION}}},{old}}}")
+    let (title, gone) = (left(OPTION), left(GONE));
+    format!("#{{?#{{&&:{title},#{{!=:#{{pane_current_command}},{gone}}}}},{title},{old}}}")
 }
 
 /// The name of the process that started brash, as tmux would say it ("" if it is brash).
@@ -198,7 +247,7 @@ impl Teller {
             match what {
                 Told::State(text) if Some(i) == last_state => {
                     if let Some(pane) = &self.stated {
-                        tmux(&["set-option", "-p", "-t", pane, "--", STATE, &argument(&text)]);
+                        leave(pane, &[(STATE, Some(&argument(&text)))]);
                     }
                 }
                 Told::Running(command) if Some(i) == last_name => self.show(command.as_deref()),
@@ -211,7 +260,7 @@ impl Teller {
 
     fn prepare(pane: &str) -> Option<()> {
         let old = tmux(&["show-options", "-wAqv", "-t", pane, "automatic-rename-format"])?;
-        if !old.contains(OPTION) {
+        if !old.contains(&left(OPTION)) {
             tmux(&["set-option", "-w", "-t", pane, "automatic-rename-format", &format_with(&old)])?;
         }
         Some(())
@@ -229,7 +278,9 @@ impl Teller {
             _ => &self.parent,
         };
         let title = title(&self.mark, command);
-        tmux(&["set-option", "-p", "-t", pane, "--", GONE, gone, ";", "set-option", "-p", "-t", pane, "--", OPTION, &title]);
+        leave(pane, &[(GONE, Some(gone)), (OPTION, Some(&title))]);
+        RENAMED.store(true, Ordering::Relaxed);
+        crate::wake::wake();
         self.told = Some(command.map(str::to_string));
     }
 
@@ -240,7 +291,9 @@ impl Teller {
             return;
         }
         let title = done_title(&self.mark, ok, command);
-        tmux(&["set-option", "-p", "-t", pane, "--", OPTION, &title]);
+        leave(pane, &[(OPTION, Some(&title))]);
+        RENAMED.store(true, Ordering::Relaxed);
+        crate::wake::wake();
         // (what is told is the same as when nothing runs, so the name stays until something else is told)
         self.told = Some(None);
         self.marked = true;
@@ -497,7 +550,7 @@ pub fn go(target: &str) -> bool {
 
 // ── what a pane says of itself ──────────────────────────────────────────────
 
-/// The pane option where brash says what it runs: `PID|START|END|CODE|MS|SOCKET|DIRECTORY|COMMAND`.
+/// Where brash says, for its pane, what it runs: `PID|START|END|CODE|MS|SOCKET|DIRECTORY|COMMAND`.
 const STATE: &str = "@brash_state";
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -571,7 +624,7 @@ struct Window {
     look: Look,
 }
 
-const WINDOWS: &str = "#{window_id}|#{window_index}|#{window_active}|#{s/[|]/ /:window_name}|#{@brash_state}";
+const WINDOWS: &str = "#{window_id}|#{window_index}|#{window_active}|#{s/[|]/ /:window_name}|";
 
 /// The windows in what `list-panes -s` says with that format: a line for each pane.
 fn windows_of(text: &str, mark: &str) -> Vec<Window> {
@@ -682,7 +735,7 @@ pub fn windows() -> crate::prompt::Prompt {
         g.asking = true;
         std::thread::spawn(move || {
             // (`-u`: names as they are, whatever the locale)
-            let all = tmux(&["-u", "list-panes", "-s", "-t", &pane, "-F", WINDOWS]).map(|t| windows_of(&t, &mark)).unwrap_or_default();
+            let all = tmux(&["-u", "list-panes", "-s", "-t", &pane, "-F", &format!("{WINDOWS}{}", left(STATE))]).map(|t| windows_of(&t, &mark)).unwrap_or_default();
             let mut g = ASK.lock().unwrap_or_else(|e| e.into_inner());
             let changed = g.all != all;
             (g.all, g.at, g.asking) = (all, Some(Instant::now()), false);
@@ -706,7 +759,7 @@ pub struct Row {
     pub when: String,
 }
 
-const PANES: &str = "#{pane_id}|#{s/[|]/ /:session_name}:#{window_index}.#{pane_index}|#{s/[|]/ /:pane_current_command}|#{s/[|]/ /:pane_current_path}|#{@brash_state}";
+const PANES: &str = "#{pane_id}|#{s/[|]/ /:session_name}:#{window_index}.#{pane_index}|#{s/[|]/ /:pane_current_command}|#{s/[|]/ /:pane_current_path}|";
 
 fn rows_of(text: &str, o: &Options, own: &str, home: &str, now: u64) -> Vec<Row> {
     let mut rows = Vec::new();
@@ -749,14 +802,14 @@ fn rows_of(text: &str, o: &Options, own: &str, home: &str, now: u64) -> Vec<Row>
 
 pub fn panes(o: &Options) -> Result<Vec<Row>, String> {
     let own = pane().ok_or("brash-panes works inside tmux")?;
-    let text = tmux(&["-u", "list-panes", "-a", "-F", PANES]).ok_or("tmux does not say what panes there are")?;
+    let text = tmux(&["-u", "list-panes", "-a", "-F", &format!("{PANES}{}", left(STATE))]).ok_or("tmux does not say what panes there are")?;
     let home = dirs::home_dir().map(|h| h.to_string_lossy().into_owned()).unwrap_or_default();
     Ok(rows_of(&text, o, &own, &home, crate::recall::now()))
 }
 
 /// The pane `target` names, and what its brash says of itself.
 pub(crate) fn pane_of(target: &str) -> Option<(String, Option<State>)> {
-    let said = tmux(&["-u", "display-message", "-p", "-t", target, "#{pane_id}|#{@brash_state}"])?;
+    let said = tmux(&["-u", "display-message", "-p", "-t", target, &format!("#{{pane_id}}|{}", left(STATE))])?;
     let (pane, state) = said.split_once('|')?;
     pane.starts_with('%').then(|| (pane.to_string(), State::parse(state)))
 }
@@ -792,10 +845,10 @@ pub fn place() -> String {
 impl Drop for Teller {
     fn drop(&mut self) {
         if let Some(pane) = &self.pane {
-            tmux(&["set-option", "-p", "-u", "-t", pane, OPTION]);
+            leave(pane, &[(OPTION, None), (GONE, None)]);
         }
         if let Some(pane) = &self.stated {
-            tmux(&["set-option", "-p", "-u", "-t", pane, STATE]);
+            leave(pane, &[(STATE, None)]);
         }
     }
 }
@@ -907,7 +960,7 @@ mod tests {
     fn the_old_format_is_kept_for_when_brash_is_not_there() {
         assert_eq!(
             format_with("#{pane_current_command}"),
-            "#{?#{&&:#{@brash_title},#{!=:#{pane_current_command},#{@brash_gone}}},#{@brash_title},#{pane_current_command}}"
+            "#{?#{&&:#{@brash_title}#{E:##{BRASH_TITLE_#{s/%//:pane_id}#}},#{!=:#{pane_current_command},#{@brash_gone}#{E:##{BRASH_GONE_#{s/%//:pane_id}#}}}},#{@brash_title}#{E:##{BRASH_TITLE_#{s/%//:pane_id}#}},#{pane_current_command}}"
         );
     }
 }

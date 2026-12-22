@@ -479,7 +479,7 @@ pub fn preview_argv(kind: &Kind, value: &str, cwd: &str) -> Option<Vec<String>> 
         Kind::Branch(Scope::Switch) => sh("git log --oneline --decorate --color=never -n 8 \"$1\" -- 2>/dev/null || git log --oneline --decorate --color=never -n 8 --remotes=\"*/$1\" --", value),
         Kind::Branch(_) => s(&["git", "log", "--oneline", "--decorate", "--color=never", "-n", "8", value, "--"]),
         // (the last lines with something: the bar of brash is at the bottom of the screen, and it is of no use here)
-        Kind::Pane => sh("bar=0; [ -n \"$(tmux show-options -pqv -t \"$1\" @brash_state)\" ] && bar=4; tmux -u capture-pane -p -t \"$1\" | awk -v b=$bar 'NF { l[++n] = $0 } END { for (i = n - b - 7; i <= n - b; i++) if (i > 0) print l[i] }'", value),
+        Kind::Pane => sh("bar=0; [ -n \"$(tmux show-options -pqv -t \"$1\" @brash_state; tmux show-environment -gh \"BRASH_STATE_${1#%}\" 2>/dev/null)\" ] && bar=4; tmux -u capture-pane -p -t \"$1\" | awk -v b=$bar 'NF { l[++n] = $0 } END { for (i = n - b - 7; i <= n - b; i++) if (i > 0) print l[i] }'", value),
         Kind::Process => s(&["ps", "-o", "pid=,user=,etime=,pcpu=,pmem=,args=", "-p", value]),
         Kind::Container { program, .. } => sh(&format!("{program} logs --tail 8 \"$1\" 2>&1"), value),
         Kind::Query(q) if q.argv.first().map(String::as_str) == Some("kubectl") && q.argv.iter().any(|a| a == "pods" || a == "pod") => sh("kubectl logs --tail=8 \"$1\" 2>&1", value),

@@ -39,15 +39,26 @@ pub struct Agent {
     pub begin: &'static [&'static str],
     /// to let it change files without asking, and nothing else
     pub edits: &'static [&'static str],
+    /// what it is told by the environment, both times
+    env: &'static [(&'static str, &'static str)],
 }
+
+/// Two agents for OpenCode, whose own ones may run commands without asking: one to answer, that can do nothing else, and
+/// one that can change the files of its directory. (What is in this variable goes over the files of the user.)
+const OPENCODE: &str = r#"{"agents":{
+"brash":{"mode":"primary","permissions":[{"action":"*","resource":"*","effect":"deny"}]},
+"brash-edit":{"mode":"primary","permissions":[{"action":"*","resource":"*","effect":"deny"},{"action":"read","resource":"*","effect":"allow"},{"action":"glob","resource":"*","effect":"allow"},{"action":"grep","resource":"*","effect":"allow"},{"action":"edit","resource":"*","effect":"allow"}]}
+}}"#;
 
 /// In the order they are looked for when none is chosen.
 pub const AGENTS: &[Agent] = &[
-    Agent { name: "claude", once: &["-p", "--tools", "", "--no-session-persistence"], way: Way::Input, model: "--model", begin: &[], edits: &["-p", "--permission-mode", "acceptEdits"] },
-    Agent { name: "qwen", once: &["--approval-mode", "plan", "--chat-recording", "false", "-o", "text"], way: Way::Input, model: "--model", begin: &["-i"], edits: &["--approval-mode", "auto-edit", "-o", "text"] },
-    Agent { name: "agy", once: &["--mode", "plan", "-p"], way: Way::Argument, model: "--model", begin: &["-i"], edits: &["--mode", "accept-edits", "-p"] },
-    Agent { name: "codex", once: &["exec", "--sandbox", "read-only", "--skip-git-repo-check", "-"], way: Way::Input, model: "--model", begin: &[], edits: &["exec", "--sandbox", "workspace-write", "-"] },
-    Agent { name: "gemini", once: &["-p", ""], way: Way::Input, model: "--model", begin: &["-i"], edits: &["--approval-mode", "auto_edit", "-p", ""] },
+    Agent { name: "claude", once: &["-p", "--tools", "", "--no-session-persistence"], way: Way::Input, model: "--model", begin: &[], edits: &["-p", "--permission-mode", "acceptEdits"], env: &[] },
+    Agent { name: "qwen", once: &["--approval-mode", "plan", "--chat-recording", "false", "-o", "text"], way: Way::Input, model: "--model", begin: &["-i"], edits: &["--approval-mode", "auto-edit", "-o", "text"], env: &[] },
+    Agent { name: "agy", once: &["--mode", "plan", "-p"], way: Way::Argument, model: "--model", begin: &["-i"], edits: &["--mode", "accept-edits", "-p"], env: &[] },
+    Agent { name: "codex", once: &["exec", "--sandbox", "read-only", "--skip-git-repo-check", "-"], way: Way::Input, model: "--model", begin: &[], edits: &["exec", "--sandbox", "workspace-write", "-"], env: &[] },
+    Agent { name: "gemini", once: &["-p", ""], way: Way::Input, model: "--model", begin: &["-i"], edits: &["--approval-mode", "auto_edit", "-p", ""], env: &[] },
+    // (--standalone: without a server that stays, which would not read the variable)
+    Agent { name: "opencode2", once: &["run", "--standalone", "--agent", "brash"], way: Way::Input, model: "--model", begin: &["--prompt"], edits: &["run", "--standalone", "--agent", "brash-edit"], env: &[("OPENCODE_CONFIG_CONTENT", OPENCODE)] },
 ];
 
 pub fn agent(name: &str) -> Option<&'static Agent> {
@@ -149,8 +160,8 @@ pub fn ask(who: &Who, question: &str, stop: &AtomicBool) -> Result<String, Strin
         (None, Some(a)) => {
             let mut c = Command::new(a.name);
             if !who.model.is_empty() {
-                // (`codex exec` takes its options after its name)
-                if a.name == "codex" {
+                // (`codex exec` and `opencode2 run` take their options after that name)
+                if !a.once[0].starts_with('-') {
                     c.args([a.once[0], a.model, &who.model]).args(&a.once[1..]);
                 } else {
                     c.args([a.model, &who.model]).args(a.once);
@@ -158,6 +169,7 @@ pub fn ask(who: &Who, question: &str, stop: &AtomicBool) -> Result<String, Strin
             } else {
                 c.args(a.once);
             }
+            c.envs(a.env.iter().copied());
             way = a.way;
             c
         }
@@ -167,7 +179,9 @@ pub fn ask(who: &Who, question: &str, stop: &AtomicBool) -> Result<String, Strin
         // (the most the system takes in one argument is 128 KB)
         c.arg(shortened(question, 100_000));
     }
-    c.current_dir(nowhere());
+    // (some believe the variable before the directory they are in)
+    let dir = nowhere();
+    c.env("PWD", &dir).current_dir(dir);
     run(c, if way == Way::Input { question } else { "" }, &who.name, who.patience, stop)
 }
 
@@ -458,6 +472,17 @@ mod tests {
         // more than what fits in a pipe, both ways
         let long = "x".repeat(300_000);
         assert_eq!(ask(&own("cat", 20), &long, &go).unwrap().len(), long.len());
+    }
+
+    #[test]
+    fn what_opencode_is_told_can_be_read() {
+        let j = crate::json::parse(OPENCODE);
+        assert!(j.is_some(), "{OPENCODE}");
+        // the last rule that fits is the one that counts: first nothing, and then what may be done
+        for name in ["\"brash\"", "\"brash-edit\""] {
+            let rules = OPENCODE.split(name).nth(1).unwrap().split('[').nth(1).unwrap();
+            assert!(rules.starts_with(r#"{"action":"*","resource":"*","effect":"deny"}"#), "{name}");
+        }
     }
 
     #[test]

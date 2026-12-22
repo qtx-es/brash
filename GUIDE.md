@@ -1012,7 +1012,7 @@ forward. They are the ones of the directories you work in and those beside them,
 
 ### Your AI agents
 
-brash works with the agents that are installed, `claude`, `qwen`, `agy`, `codex` and `gemini`, by running their commands. It has no key, talks to no
+brash works with the agents that are installed, `claude`, `qwen`, `agy`, `codex`, `gemini` and `opencode2`, by running their commands. It has no key, talks to no
 service and shows no price: it is as if you had run them. **Nothing goes to them until you press the key**, what looks like a password is taken
 out, and with `ai_confirm` (on) you see what goes before it does. They are asked without tools and from an empty directory, so they can only answer; and what
 they answer never runs by itself.
@@ -1148,7 +1148,7 @@ Where brash runs in tmux it works with it:
 - `\F{tmux}` in a prompt writes `session:window`, and `\F{windows}` the windows, wherever you want them.
 - In narrow panes, `compact_below = 80` makes the bar smaller by itself.
 
-For the other panes to know, each brash leaves in its own pane (the option `@brash_state`) the command that runs, its directory and how it went. What
+For the other panes to know, each brash leaves in tmux (a hidden variable, `BRASH_STATE_` and the number of its pane) the command that runs, its directory and how it went. What
 looks like a password is hidden in it, and of a command typed with a space before it only the program is told. `tmux_state = 0` tells nothing.
 
 All of it is set in `[style]` (or with `brash-config tmux`):

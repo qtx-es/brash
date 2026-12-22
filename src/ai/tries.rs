@@ -136,7 +136,7 @@ fn alone(agent: &super::Agent, copy: &Path, dir: &Path, text: &str) -> Result<()
     let from = if by_argument { "/dev/null".to_string() } else { file("asked") };
     let mut c = Command::new("sh");
     c.args(["-c", &format!("{} <{from} >{} 2>&1; echo $? >{}", line.join(" "), file("log"), file("end"))]);
-    c.current_dir(copy).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).env("NO_COLOR", "1").env_remove("CLAUDECODE").env_remove("CLAUDE_CODE_ENTRYPOINT");
+    c.envs(agent.env.iter().copied()).env("PWD", copy).current_dir(copy).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).env("NO_COLOR", "1").env_remove("CLAUDECODE").env_remove("CLAUDE_CODE_ENTRYPOINT");
     let mut child = crate::executor::detach_from_tty(&mut c).spawn().map_err(|e| e.to_string())?;
     std::thread::spawn(move || {
         let _ = child.wait();

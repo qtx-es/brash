@@ -448,7 +448,7 @@ pub fn is_alias(name: &str) -> bool {
 }
 
 /// The AI agents: programs that take the whole terminal and say how to resume their session.
-const AGENTS: &[&str] = &["claude", "codex", "gemini", "qwen", "agy", "copilot", "cursor-agent", "kimi", "droid", "crush", "aider", "opencode", "amp"];
+const AGENTS: &[&str] = &["claude", "codex", "gemini", "qwen", "agy", "copilot", "cursor-agent", "kimi", "droid", "crush", "aider", "opencode", "opencode2", "amp"];
 
 /// What the script `name` of `PATH` only passes on to, if that is all it does (`claude!` being
 /// `exec claude --yes "$@"`): it is taken as an alias would be.
@@ -944,7 +944,7 @@ fn needs_passthrough_base(command: &str) -> bool {
             r"^(su|login|newgrp|sg|passwd|chsh|chfn|visudo|sudoedit|machinectl|chroot|nsenter)\b|",
             r"^(ftp|sftp|gdb|lldb|mutt|neomutt|irssi|weechat|tig|lazygit|btm|glances|nmtui|cfdisk)\b|",
             // AI agents and other full-screen TUIs
-            r"^(claude|codex|gemini|qwen|agy|copilot|cursor-agent|kimi|droid|crush|aider|opencode|amp|k9s|lazydocker|nvtop|iotop|iftop|nethogs|bmon|cmus|ncmpcpp|newsboat|calcurse|alsamixer|pulsemixer|gdu|broot|xplr|joshuto|zenith|vimdiff|view|rvim|ex|ed|ne|jed)\b|",
+            r"^(claude|codex|gemini|qwen|agy|copilot|cursor-agent|kimi|droid|crush|aider|opencode2?|amp|k9s|lazydocker|nvtop|iotop|iftop|nethogs|bmon|cmus|ncmpcpp|newsboat|calcurse|alsamixer|pulsemixer|gdu|broot|xplr|joshuto|zenith|vimdiff|view|rvim|ex|ed|ne|jed)\b|",
             // more REPLs / database clients
             r"^(redis-cli|mongosh|mongo|cqlsh|clickhouse-client|sqlcmd|duckdb|R|julia|scala|clj|lein|bc|dc|octave|gnuplot|maxima|sbcl|swipl|racket|guile|ts-node|php -a|perl -de0)\b|",
             // commands that open an editor or ask step by step

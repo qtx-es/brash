@@ -65,9 +65,14 @@ fn agent_of(args: &[String]) -> Option<&'static str> {
         "sh" | "bash" | "zsh" | "dash" if args.get(1).is_some_and(|a| a.contains('/')) => (base(&args[1]), &args[2..]),
         _ => (first, &args[1..]),
     };
-    let name = name.trim_end_matches(".js");
+    let name = name.trim_end_matches(".js").trim_end_matches(".exe");
     let a = super::AGENTS.iter().find(|a| a.name == name)?;
     // (what is asked by brash and by scripts is not open anywhere)
+    if a.name == "opencode2" {
+        // (there `--prompt` opens it, and what does something else has a name of its own)
+        let other = rest.iter().any(|w| matches!(w.as_str(), "run" | "serve" | "service" | "acp" | "api" | "auth" | "mcp" | "models" | "session" | "stats" | "upgrade" | "plugin" | "debug"));
+        return (!other).then_some(a.name);
+    }
     let once = rest.iter().any(|w| matches!(w.as_str(), "-p" | "--print" | "exec" | "--prompt" | "--output-format" | "-o" | "mcp" | "serve" | "daemon"));
     (!once).then_some(a.name)
 }
@@ -259,7 +264,7 @@ pub fn board(items: impl Fn() -> Vec<Live> + Send + Sync + 'static) -> crate::bo
     Board {
         title: "agents".into(),
         keys: vec![("⏎", "go to it"), ("t", "tell it something"), ("x", "end it")],
-        empty: "no agent is open: claude, qwen, agy, codex or gemini".into(),
+        empty: "no agent is open: claude, qwen, agy, codex, gemini or opencode2".into(),
         load: std::sync::Arc::new(load),
         act: Box::new(|k, i| {
             let Some((pid, pane)) = i.id.split_once('|') else { return Do::Nothing };
@@ -472,6 +477,8 @@ mod tests {
         assert_eq!(agent_of(&args("sh -c claude")), None);
         assert_eq!(agent_of(&args("claude -p hello")), None);
         assert_eq!(agent_of(&args("vim claude")), None);
+        assert_eq!(agent_of(&args("/usr/lib/bin/opencode2.exe --prompt hello")), Some("opencode2"));
+        assert_eq!(agent_of(&args("opencode2 serve --stdio")), None);
         assert_eq!(agent_of(&args("node")), None);
         let p = ps_line("  12   1 01-02:03:04 /opt/bin/agy -c", 1_000_000).unwrap();
         assert_eq!((p.pid, p.parent, p.since, agent_of(&p.args)), (12, 1, 1_000_000 - 93_784, Some("agy")));

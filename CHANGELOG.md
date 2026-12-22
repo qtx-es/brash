@@ -3,6 +3,14 @@
 `brash-update` prints the entries of the versions after yours before it offers to update.
 The headings are the version numbers (`## 0.1.5`); keep them that way.
 
+## 0.1.62
+
+- **New:** `opencode2` is one more of the AI agents: it answers in brash (`ai = opencode2`), takes tasks of `brash-try`, and `brash-agents` shows it. To
+  answer it is given an agent that can do nothing else, since its own ones may run commands.
+- **Fixed:** in tmux, a command in one pane made the whole window be painted again, with all its panes, several times. What each brash tells the others goes
+  now in hidden variables of tmux's (options of the pane in a tmux before 3.2).
+- **Better:** when a pane or the window changes size, the output and the bar are painted at once.
+
 ## 0.1.61
 
 With the AI agents you have (`claude`, `qwen`, `agy`, `codex`, `gemini`): brash runs their commands and has no key nor service of its own.

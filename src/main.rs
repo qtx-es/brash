@@ -2071,6 +2071,7 @@ fn run_loop(
     let mut frames = 0; // of output, one right after another
     let mut typing = false; // the last event was a letter
     let mut pending_resize: Option<std::time::Instant> = None;
+    let mut held = false; // the terminal was told to wait for the end of what is painted
     let mut relay_top: u16 = 0; // where the bar was when a full-screen program took over
     let mut relay_resized = false;
     let mut title = tmux::Title::new(app.config.tmux_title, app.config.tmux.state, &app.config.tmux_mark);
@@ -2169,6 +2170,9 @@ fn run_loop(
             if t.elapsed() >= Duration::from_millis(120) {
                 pending_resize = None;
                 if !app.relay.active && !app.relay.starting {
+                    // (the output and the bar are two steps: the terminal shows them at once)
+                    held = true;
+                    execute!(io::stdout(), crossterm::terminal::BeginSynchronizedUpdate)?;
                     repaint(terminal, app, &mut fill_row)?;
                     last_sig = None;
                 }
@@ -2350,6 +2354,10 @@ fn run_loop(
             }
         }
 
+        if std::mem::take(&mut held) {
+            execute!(io::stdout(), crossterm::terminal::EndSynchronizedUpdate)?;
+        }
+
         // Poll for crossterm events (timeout drives spinner refresh; short while relaying)
         // no waiting when there is more output to show: that is what slows a fast program down
         // (what comes from other threads ends the wait: see `wake`)
@@ -2529,6 +2537,12 @@ fn run_loop(
             let mut out = io::stdout();
             let _ = out.write_all(&std::mem::take(&mut app.notice));
             let _ = out.flush();
+        }
+        if tmux::renamed() {
+            // (a byte that shows nothing: tmux looks at the name of the window when its pane prints)
+            use std::io::Write;
+            let mut out = io::stdout();
+            let _ = out.write_all(b"\0").and_then(|()| out.flush());
         }
         if let Some((what, text)) = app.clipboard.take() {
             let done = copied(app, what);

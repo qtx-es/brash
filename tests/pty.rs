@@ -2579,7 +2579,7 @@ fn brash_panes_lists_the_others_and_goes_to_one() {
     t.another();
     assert!(t.wait_for("bt:1", "────"));
     t.line("bt:1", "sh -c 'echo x | cat; exit 4'");
-    assert!(t.until(|| t.run(&["show-options", "-pqv", "-t", "bt:1", "@brash_state"]).is_some_and(|s| s.contains("|4|"))), "the pane says nothing");
+    assert!(t.until(|| t.run(&["show-environment", "-gh", "BRASH_STATE_1"]).is_some_and(|s| s.contains("|4|"))), "the pane says nothing");
     t.line("bt:0", "brash-panes");
     assert!(t.wait_for("bt:0", "exit 4"), "{}", t.screen("bt:0"));
     let screen = t.screen("bt:0");
@@ -2589,7 +2589,27 @@ fn brash_panes_lists_the_others_and_goes_to_one() {
     // and one that leaves says nothing any more
     t.run(&["set-option", "-t", "bt", "remain-on-exit", "on"]);
     t.line("bt:1", "exit");
-    assert!(t.until(|| t.run(&["show-options", "-pqv", "-t", "bt:1", "@brash_state"]).is_none_or(|s| s.trim().is_empty())));
+    assert!(t.until(|| t.run(&["show-environment", "-gh", "BRASH_STATE_1"]).is_none_or(|s| s.trim().is_empty())));
+}
+
+/// tmux paints the window again, with all its panes, when an option is set: what brash tells must not be one.
+#[test]
+fn a_command_in_a_pane_sets_no_option_of_tmux() {
+    let Some(t) = Tmux::start("quiet", "") else { return };
+    assert!(t.wait_for("bt:0", "────"));
+    t.line("bt:0", "sleep 1");
+    let name = || t.run(&["display-message", "-p", "-t", "bt:0", "#{window_name}"]).unwrap_or_default();
+    assert!(t.until(|| name().contains("sleep")), "{}", name());
+    assert!(t.until(|| name().contains("brash")), "{}", name());
+    assert!(t.until(|| t.run(&["show-environment", "-gh", "BRASH_STATE_0"]).is_some_and(|s| s.contains("sleep 1"))));
+    let options = t.run(&["show-options", "-p", "-t", "bt:0"]).unwrap();
+    assert!(!options.contains("@brash"), "{options}");
+    // and when it leaves nothing of it stays, not even what an older one said by options
+    t.run(&["set-option", "-t", "bt", "remain-on-exit", "on"]);
+    t.run(&["set-option", "-p", "-t", "bt:0", "@brash_state", "old"]);
+    t.line("bt:0", "exit");
+    assert!(t.until(|| t.run(&["show-environment", "-gh"]).is_some_and(|s| !s.contains("BRASH_"))), "{:?}", t.run(&["show-environment", "-gh"]));
+    assert!(t.until(|| t.run(&["show-options", "-p", "-t", "bt:0"]).is_some_and(|s| !s.contains("@brash"))));
 }
 
 #[test]
@@ -2954,6 +2974,27 @@ fn until(s: &Session, what: &str, done: impl Fn() -> bool) {
 }
 
 const SOON: Duration = Duration::from_secs(10);
+
+/// OpenCode goes by $PWD and not by its directory, and its own agents may run commands.
+#[test]
+fn opencode_is_asked_where_there_is_nothing_and_with_nothing_allowed() {
+    use std::os::unix::fs::PermissionsExt;
+    let p = scratch("aiopen");
+    let program = p.join("opencode2");
+    std::fs::write(&program, format!("#!/bin/sh\nprintf '%s\\n' \"$*\" \"$PWD\" \"$OPENCODE_CONFIG_CONTENT\" >{0}/told\ncat >{0}/asked\necho 'echo open-$((40+2))'\necho 'it says a number'\n", p.display())).unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!("{}:{}", p.display(), std::env::var("PATH").unwrap());
+    let s = Session::start("aiopen", "ai = opencode2\nai_model = a/b\n", &[], &[("PATH", &path)]);
+    wait_ready(&s);
+    s.send(b"? say a number\r");
+    assert!(s.wait_for("it says a number", SOON), "{:?}", s.text());
+    let told = std::fs::read_to_string(p.join("told")).unwrap();
+    let mut lines = told.lines();
+    assert_eq!(lines.next(), Some("run --model a/b --standalone --agent brash"));
+    assert!(lines.next().unwrap().ends_with("brash/ask"), "{told}");
+    assert!(told.contains(r#""brash":{"mode":"primary","permissions":[{"action":"*","resource":"*","effect":"deny"}]}"#), "{told}");
+    assert!(std::fs::read_to_string(p.join("asked")).unwrap().contains("say a number"));
+}
 
 #[test]
 fn words_become_a_command_that_waits_for_enter_and_a_failure_is_explained() {

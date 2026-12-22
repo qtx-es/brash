@@ -75,7 +75,7 @@ fn not_allowed(output: &str) -> bool {
 
 /// How each AI agent says to resume a session: what goes before the id.
 const RESUME: &[&str] = &[
-    "claude --resume ", "codex resume ", "qwen --resume ", "agy --conversation=", "gemini --resume ", "opencode -s ", "opencode --session ", "copilot --resume=",
+    "claude --resume ", "codex resume ", "qwen --resume ", "agy --conversation=", "gemini --resume ", "opencode -s ", "opencode --session ", "opencode2 -s ", "opencode2 --session ", "copilot --resume=",
     "cursor-agent --resume=", "cursor-agent --resume ", "kimi -r ", "droid --resume ", "amp threads continue ",
 ];
 
