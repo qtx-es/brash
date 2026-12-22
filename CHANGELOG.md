@@ -3,6 +3,25 @@
 `brash-update` prints the entries of the versions after yours before it offers to update.
 The headings are the version numbers (`## 0.1.5`); keep them that way.
 
+## 0.1.61
+
+With the AI agents you have (`claude`, `qwen`, `agy`, `codex`, `gemini`): brash runs their commands and has no key nor service of its own.
+Nothing is sent until you press the key, passwords are taken out of it, and `ai = 0` turns it off.
+
+- **New:** `? words` puts the command that does it on the line, for you to read and run.
+- **New:** `brash-why` (`Alt+A`) explains why the last command failed and proposes what to run.
+- **New:** in `brash-git`, `a` reviews the changes with a note under each line, writes the message of the commit in the style of the repository
+  (`Ctrl+R` in its box), or explains a commit.
+- **New:** `brash-agents` (`Alt+M`): the agents that are open, which work, which have ended and which wait for your answer, to go to them. It tells you
+  when one waits (`agent_notify`). `\F{agents}` and `\F{ai}` put that, the context and the cost on the bar.
+- **New:** `brash-tell` gives the last output, a file or your changes to an agent open in another pane of tmux.
+- **New:** when an agent ends, brash says what it changed, and `brash-touched` takes back any part of it.
+- **New:** `brash-try claude,qwen TASK` gives a task to several, each in a copy of the repository, to compare them and keep one.
+- **New:** `brash-chats` finds any conversation you had with them and goes on with it.
+- **New:** pull requests and issues in `brash-git` (`H`), with `gh` or `glab`: read, comment, approve, merge, create.
+- **New:** who wrote each line, and the history of a file or of some lines, in `brash-git` (`L`); `,` goes back commit by commit.
+- **New:** `brash-repos`: all your repositories, first those with something to commit or push.
+
 ## 0.1.60
 
 - **New:** what is in the file or folder chosen with `Tab` is shown next to the list: text and code in colors, folders, tables, JSON, YAML and TOML,

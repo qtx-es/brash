@@ -943,7 +943,7 @@ fn draw_command_right(frame: &mut Frame, app: &App, area: Rect, line_top: bool, 
     // seconds, over what would be there
     let toast = app.toast_text();
     // the upgrade's news is not a passing message: it stays while it is true
-    let toast = toast.map(str::to_string).or_else(|| app.block_hint()).or_else(|| app.impact_hint()).or_else(crate::upgrade::notice);
+    let toast = toast.map(str::to_string).or_else(|| app.block_hint()).or_else(|| app.assist_hint()).or_else(|| app.impact_hint()).or_else(crate::upgrade::notice);
     // a new release, said faintly where the right prompt goes, only if it fits whole
     let news = crate::upgrade::available();
     let prompt = app.bar_command_right();

@@ -3,7 +3,7 @@ use crate::gitrepo::tests::{git, repo};
 use std::path::Path;
 
 fn options() -> Options {
-    Options { recent: 10, refresh: 0.0, message_box: true, confirm: true, words: true }
+    Options { recent: 10, refresh: 0.0, message_box: true, confirm: true, words: true, ai: Err("off".into()), ai_confirm: true }
 }
 
 /// A view that is given keys as one would write them: `⏎`, `⇥` and `⎋` are those keys, `^s` is with Ctrl.

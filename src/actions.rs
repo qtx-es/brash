@@ -22,7 +22,7 @@ pub struct Pin {
 
 fn own(command: &str) -> bool {
     // (what `brash-grab` brings is output like any other)
-    (command.starts_with("brash-") && !command.starts_with("brash-grab ")) || command.starts_with("recipe")
+    (command.starts_with("brash-") && !command.starts_with("brash-grab ")) || command.starts_with("recipe") || command.starts_with("? ")
 }
 
 /// What to add after sharing, if something was hidden.
@@ -35,7 +35,7 @@ pub(crate) fn hidden_note(hidden: usize) -> String {
 
 impl App {
     /// The block of the last command that is not one of these.
-    fn last_block(&self) -> Option<usize> {
+    pub(crate) fn last_block(&self) -> Option<usize> {
         (0..self.blocks.len()).rev().find(|&i| self.blocks.get(i).is_some_and(|b| !own(&b.command)))
     }
 
@@ -783,6 +783,14 @@ impl App {
                 }
                 self.dismiss_completions();
             }
+            A::Why | A::Agents => {
+                self.dismiss_completions();
+                if action == A::Agents {
+                    self.assist.board = self.board_of("brash-agents");
+                } else if let Err(e) = self.ask_why(None, "") {
+                    self.show_toast(e);
+                }
+            }
             A::Clips | A::Ports => {
                 self.dismiss_completions();
                 if let Err(e) = if action == A::Clips { self.open_clips() } else { self.open_ports("") } {
@@ -1151,6 +1159,26 @@ impl App {
                 }
                 None => Err("this directory is not in a git repository".into()),
             },
+            "brash-why" => match self.ask_why(None, rest) {
+                Ok(()) => return true,
+                Err(e) => Err(e),
+            },
+            "brash-tell" => match self.tell_agent(None, rest) {
+                Ok(()) => return true,
+                Err(e) => Err(e),
+            },
+            "brash-touched" if rest.is_empty() => match self.see_touched() {
+                Ok(()) => return true,
+                Err(e) => Err(e),
+            },
+            "brash-try" if !rest.is_empty() => match self.start_tries(line, rest) {
+                Ok(()) => return true,
+                Err(e) => Err(e),
+            },
+            "brash-agents" | "brash-chats" | "brash-repos" | "brash-try" if rest.is_empty() => {
+                self.assist.board = self.board_of(name);
+                return true;
+            }
             "brash-clips" if rest.is_empty() => match self.open_clips() {
                 Ok(()) => return true,
                 Err(e) => Err(e),

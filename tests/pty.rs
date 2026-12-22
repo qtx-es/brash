@@ -28,7 +28,7 @@ fn binary_is_current() {
         let binary = std::path::Path::new(env!("CARGO_BIN_EXE_brash"));
         let when = |p: &std::path::Path| std::fs::metadata(p).and_then(|m| m.modified()).unwrap();
         let sources = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-        let newest = std::fs::read_dir(&sources).unwrap().chain(std::fs::read_dir(sources.join("magit")).unwrap()).chain(std::fs::read_dir(sources.join("peek")).unwrap()).map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|x| x == "rs")).max_by_key(|p| when(p)).unwrap();
+        let newest = std::fs::read_dir(&sources).unwrap().chain(std::fs::read_dir(sources.join("magit")).unwrap()).chain(std::fs::read_dir(sources.join("peek")).unwrap()).chain(std::fs::read_dir(sources.join("ai")).unwrap()).map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|x| x == "rs")).max_by_key(|p| when(p)).unwrap();
         if when(binary) < when(&newest) {
             return Some(format!(
                 "{} is older than {}: these tests would try old code. Was a file saved while it was compiled? Run them again. If it stays, `cargo clean -p brash-cli --profile dev`",
@@ -370,8 +370,9 @@ fn the_doctor_says_how_long_things_took() {
     let path = format!("{}:{}", d.display(), std::env::var("PATH").unwrap());
     let conf = "completion_from = fish\ncompletion_keep = 0\nbar_above_left = \"\\x{slug}\"\n[segments]\nslug = \"sleep 0.1; echo SLUG\"\n[system]\npersistent_shell = 1\n";
     let s = Session::start("doctor", conf, &[], &[("PATH", &path), ("SHELL", "/bin/bash")]);
+    // (looked for before `wait_ready`, that forgets what was seen: it is painted once, sooner or later than the first command)
+    assert!(s.wait_for("SLUG", Duration::from_secs(20)), "{:?}", s.text());
     wait_ready(&s);
-    assert!(s.wait_for("SLUG", Duration::from_secs(10)), "{:?}", s.text());
     s.send(b"brash-doctor\r");
     for said in ["took:", "Tab, to ask fish or bash  ", "slow: it does not stop you", "segment slug", "your shell, to start"] {
         assert!(s.wait_for(said, Duration::from_secs(10)), "{said}: {:?}", s.text());
@@ -2881,4 +2882,267 @@ fn what_is_in_a_file_is_seen_next_to_the_list_and_on_a_screen_of_its_own() {
     assert!(s.wait_for("back-42", Duration::from_secs(10)), "{:?}", s.text());
     assert!(!s.text().contains("hunter2"));
     let _ = std::fs::remove_dir_all(&d);
+}
+
+/// A directory with pretend agents and a pretend `gh`, and the `PATH` that has it first.
+fn pretend(tag: &str) -> (PathBuf, String) {
+    let d = scratch(tag);
+    let put = |name: &str, text: &str| {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::write(d.join(name), text).unwrap();
+        std::fs::set_permissions(d.join(name), std::fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    // (alone, `-p`, it answers by what it is asked; in a terminal, or let to edit, it changes files)
+    put(
+        "claude",
+        r#"#!/bin/sh
+case " $* " in
+*" acceptEdits "*) cat >/dev/null; echo two >>one; echo made >two; exit 0 ;;
+*" -p "*) ;;
+*) echo "claude is open"; read x; echo two >>one; echo made >two; exit 0 ;;
+esac
+q=$(cat); printf '%s' "$q" >"$(dirname "$0")/asked"
+case "$q" in
+"Review these"*) echo "one:2: high: that is not a number" ;;
+"Write the message"*) printf 'Count to two\n\nIt was one.\n' ;;
+"Write the title"*) printf 'Count more\n\nThe why of it.\n' ;;
+"A command"*) printf 'The file is **not there**.\n\n```sh\necho mended-$((6*7))\n```\n' ;;
+*) printf 'echo asked-$((40+2))\nit says a number\n' ;;
+esac
+"#,
+    );
+    put(
+        "gh",
+        r#"#!/bin/sh
+echo "$*" >>"$(dirname "$0")/gh.log"
+case "$1 $2" in
+"pr list") echo '[{"number":42,"title":"Greet by name","author":{"login":"ana"},"isDraft":false,"reviewDecision":"APPROVED","statusCheckRollup":[],"headRefName":"x","updatedAt":"2026-01-01T00:00:00Z","additions":1,"deletions":0,"labels":[]}]' ;;
+"pr view") echo '{"number":42,"title":"Greet by name","author":{"login":"ana"},"state":"OPEN","body":"It says hello","comments":[],"reviews":[],"updatedAt":"2026-01-01T00:00:00Z"}' ;;
+"pr diff") printf 'diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1 +1 @@\n-old\n+brandnew\n' ;;
+"pr create") cat >"$(dirname "$0")/body" ;;
+*) echo done ;;
+esac
+"#,
+    );
+    let path = format!("{}:{}", d.display(), std::env::var("PATH").unwrap());
+    (d, path)
+}
+
+/// A repository with a commit, and a function that runs git in it.
+fn small_repo(tag: &str) -> (PathBuf, impl Fn(&[&str]) -> String) {
+    let d = scratch(tag);
+    let at = d.clone();
+    let git = move |args: &[&str]| {
+        let o = std::process::Command::new("git").args(args).current_dir(&at).env("GIT_CONFIG_GLOBAL", "/dev/null").output().unwrap();
+        String::from_utf8_lossy(&o.stdout).into_owned()
+    };
+    for a in [&["init", "-q", "-b", "main"][..], &["config", "user.name", "T"], &["config", "user.email", "t@example.org"], &["config", "commit.gpgsign", "false"]] {
+        git(a);
+    }
+    std::fs::write(d.join("one"), "1\n").unwrap();
+    git(&["add", "-A"]);
+    git(&["commit", "-qm", "First"]);
+    (d, git)
+}
+
+fn until(s: &Session, what: &str, done: impl Fn() -> bool) {
+    let start = Instant::now();
+    while !done() {
+        assert!(start.elapsed() < Duration::from_secs(15), "{what}: {:?}", s.text());
+        std::thread::sleep(Duration::from_millis(30));
+    }
+}
+
+const SOON: Duration = Duration::from_secs(10);
+
+#[test]
+fn words_become_a_command_that_waits_for_enter_and_a_failure_is_explained() {
+    let (p, path) = pretend("aiask");
+    let s = Session::start("aiask", "", &[], &[("PATH", &path)]);
+    wait_ready(&s);
+    s.send(b"? say a number\r");
+    assert!(s.wait_for("it says a number", SOON), "{:?}", s.text());
+    std::thread::sleep(Duration::from_millis(400));
+    assert!(!s.text().contains("asked-42"), "it was run by itself");
+    s.send(b"\r");
+    assert!(s.wait_for("asked-42", SOON), "{:?}", s.text());
+    ended(&s);
+    s.clear();
+    // what is sent is seen before, without the passwords
+    s.send(b"cat nothing; echo TOKEN=hunter2hunter2; false\r");
+    assert!(s.wait_for("exit 1", SOON), "{:?}", s.text());
+    s.send(b"\x1ba");
+    assert!(s.wait_for("This goes to", SOON), "{:?}", s.text());
+    assert!(!std::fs::read_to_string(p.join("asked")).unwrap().contains("cat nothing"));
+    s.send(b"\r");
+    assert!(s.wait_for("not there", SOON), "{:?}", s.text());
+    let asked = std::fs::read_to_string(p.join("asked")).unwrap();
+    assert!(asked.contains("cat nothing") && !asked.contains("hunter2"), "{asked}");
+    s.send(b"\r");
+    std::thread::sleep(Duration::from_millis(500));
+    s.send(b"\r");
+    assert!(s.wait_for("mended-42", SOON), "{:?}", s.text());
+    let _ = std::fs::remove_dir_all(&p);
+}
+
+#[test]
+fn it_reviews_what_is_staged_and_writes_the_message() {
+    let (p, path) = pretend("aigit");
+    let (d, git) = small_repo("aigitrepo");
+    std::fs::write(d.join("one"), "1\ntwo\n").unwrap();
+    let s = Session::start("aigit", "ai_confirm = 0\n", &[], &[("PATH", &path)]);
+    wait_ready(&s);
+    s.send(format!("cd {}\r", d.display()).as_bytes());
+    std::thread::sleep(Duration::from_millis(600));
+    s.send(b"brash-git review\r");
+    assert!(s.wait_for("that is not a number", SOON), "{:?}", s.text());
+    assert!(std::fs::read_to_string(p.join("asked")).unwrap().contains("    2 +two"));
+    // from the note to its line, and stage that piece
+    s.send(b"\r");
+    std::thread::sleep(Duration::from_millis(300));
+    s.send(b"s");
+    until(&s, "staged", || git(&["diff", "--cached", "--name-only"]).trim() == "one");
+    std::thread::sleep(Duration::from_millis(500));
+    s.send(b"a");
+    assert!(s.wait_for("with a message it writes", SOON), "{:?}", s.text());
+    s.send(b"c");
+    assert!(s.wait_for("Count to two", SOON), "{:?}", s.text());
+    assert_eq!(git(&["log", "--format=%s"]).trim(), "First", "it is not committed by itself");
+    s.send(b"\x13");
+    until(&s, "committed", || git(&["log", "-1", "--format=%B"]).trim() == "Count to two\n\nIt was one.");
+    for d in [d, p] {
+        let _ = std::fs::remove_dir_all(d);
+    }
+}
+
+#[test]
+fn pull_requests_are_read_merged_and_made() {
+    let (p, path) = pretend("hub");
+    let (d, git) = small_repo("hubrepo");
+    let far = scratch("hubfar");
+    std::process::Command::new("git").args(["init", "-q", "--bare"]).current_dir(&far).status().unwrap();
+    git(&["remote", "add", "origin", far.to_str().unwrap()]);
+    git(&["push", "-q", "-u", "origin", "main"]);
+    git(&["switch", "-qc", "more"]);
+    std::fs::write(d.join("one"), "1\n2\n").unwrap();
+    git(&["commit", "-qam", "More"]);
+    let s = Session::start("hub", "ai_confirm = 0\n", &[], &[("PATH", &path)]);
+    wait_ready(&s);
+    s.send(format!("cd {}\r", d.display()).as_bytes());
+    std::thread::sleep(Duration::from_millis(600));
+    s.send(b"brash-git prs\r");
+    assert!(s.wait_for("Greet by name", SOON), "{:?}", s.text());
+    s.send(b"\r");
+    assert!(s.wait_for("brandnew", SOON), "{:?}", s.text());
+    s.send(b"H");
+    assert!(s.wait_for("all in one commit", SOON), "{:?}", s.text());
+    s.send(b"-d");
+    std::thread::sleep(Duration::from_millis(200));
+    s.send(b"s");
+    // (the question is drawn over the menu, and only the letters that change are written)
+    std::thread::sleep(Duration::from_millis(500));
+    let log = || std::fs::read_to_string(p.join("gh.log")).unwrap();
+    assert!(!log().contains("pr merge"));
+    s.send(b"y");
+    until(&s, "merged", || log().contains("pr merge 42 --squash --delete-branch"));
+    std::thread::sleep(Duration::from_millis(500));
+    // back to the first screen, and a new one, with its text written by the agent
+    s.send(b"q");
+    std::thread::sleep(Duration::from_millis(200));
+    s.send(b"q");
+    std::thread::sleep(Duration::from_millis(200));
+    s.send(b"H");
+    assert!(s.wait_for("from this branch", SOON), "{:?}", s.text());
+    s.send(b"n");
+    assert!(s.wait_for("ask to merge it into main", SOON), "{:?}", s.text());
+    s.send(b"\x12");
+    assert!(s.wait_for("The why of it", SOON), "{:?}", s.text());
+    s.send(b"\x13");
+    until(&s, "made", || log().contains("pr create --title Count more --body-file - --base main --head more"));
+    until(&s, "its text", || std::fs::read_to_string(p.join("body")).unwrap_or_default() == "The why of it.");
+    assert!(git(&["ls-remote", "origin"]).contains("refs/heads/more"));
+    for d in [d, p, far] {
+        let _ = std::fs::remove_dir_all(d);
+    }
+}
+
+#[test]
+fn what_an_agent_changed_is_told_and_taken_back() {
+    let (p, path) = pretend("touched");
+    let (d, git) = small_repo("touchedrepo");
+    std::fs::write(d.join("one"), "1\nmine\n").unwrap();
+    let s = Session::start("touched", "", &[], &[("PATH", &path)]);
+    wait_ready(&s);
+    s.send(format!("cd {}\r", d.display()).as_bytes());
+    std::thread::sleep(Duration::from_millis(600));
+    s.send(b"claude\r");
+    assert!(s.wait_for("claude is open", SOON), "{:?}", s.text());
+    // (the files are looked at apart, as it opens)
+    std::thread::sleep(Duration::from_millis(1500));
+    s.send(b"go\r");
+    assert!(s.wait_for("claude changed 2 files", SOON), "{:?}", s.text());
+    assert!(!git(&["status", "--porcelain"]).contains('A'), "the index was touched");
+    s.send(b"brash-touched\r");
+    assert!(s.wait_for("what claude changed", SOON), "{:?}", s.text());
+    s.send(b"X");
+    assert!(s.wait_for("Undo all of it (2 files)?", SOON), "{:?}", s.text());
+    s.send(b"y");
+    until(&s, "undone", || std::fs::read_to_string(d.join("one")).unwrap() == "1\nmine\n" && !d.join("two").exists());
+    for d in [d, p] {
+        let _ = std::fs::remove_dir_all(d);
+    }
+}
+
+#[test]
+fn a_task_is_tried_apart_and_one_is_kept() {
+    let (p, path) = pretend("tries");
+    let (d, git) = small_repo("triesrepo");
+    let s = Session::start("tries", "", &[], &[("PATH", &path)]);
+    wait_ready(&s);
+    s.send(format!("cd {}\r", d.display()).as_bytes());
+    std::thread::sleep(Duration::from_millis(600));
+    s.send(b"brash-try claude count to two\r");
+    assert!(s.wait_for("alone: it can change files", SOON), "{:?}", s.text());
+    let copy = std::fs::read_dir(s.home.join(".local/share/brash/tries")).unwrap().next().unwrap().unwrap().path().join("claude");
+    until(&s, "it ends", || copy.with_file_name("claude.end").exists());
+    assert_eq!(std::fs::read_to_string(d.join("one")).unwrap(), "1\n", "the repository is as it was");
+    s.send(b"brash-try\r");
+    assert!(s.wait_for("has ended", SOON), "{:?}", s.text());
+    s.send(b"ky");
+    until(&s, "kept", || git(&["diff", "--cached", "--name-only"]).trim() == "one\ntwo");
+    std::thread::sleep(Duration::from_millis(400));
+    s.send(b"xy");
+    until(&s, "deleted", || !copy.exists());
+    until(&s, "its branch", || !git(&["branch", "--list"]).contains("try/"));
+    s.send(b"q");
+    std::thread::sleep(Duration::from_millis(400));
+    s.send(b"brash-git blame one:1\r");
+    assert!(s.wait_for("see the commit", SOON), "{:?}", s.text());
+    for d in [d, p] {
+        let _ = std::fs::remove_dir_all(d);
+    }
+}
+
+#[test]
+fn the_conversations_and_the_repositories_are_listed() {
+    let (p, path) = pretend("lists");
+    let (d, _git) = small_repo("listsrepo");
+    let s = Session::start("lists", &format!("repos = {}\n", d.display()), &[], &[("PATH", &path)]);
+    wait_ready(&s);
+    let chats = s.home.join(".claude/projects/-x");
+    std::fs::create_dir_all(&chats).unwrap();
+    std::fs::write(chats.join("1.jsonl"), format!("{{\"type\":\"user\",\"sessionId\":\"ab-1\",\"cwd\":\"{}\",\"message\":{{\"role\":\"user\",\"content\":\"mend the login\"}}}}\n", d.display())).unwrap();
+    s.send(b"brash-repos\r");
+    assert!(s.wait_for("not pushed", SOON), "{:?}", s.text());
+    s.send(b"q");
+    std::thread::sleep(Duration::from_millis(400));
+    s.send(b"brash-chats\r");
+    assert!(s.wait_for("mend the login", SOON), "{:?}", s.text());
+    s.send(b"\r");
+    assert!(s.wait_for("claude is open", SOON), "{:?}", s.text());
+    s.send(b"\r");
+    std::thread::sleep(Duration::from_millis(500));
+    for d in [d, p] {
+        let _ = std::fs::remove_dir_all(d);
+    }
 }

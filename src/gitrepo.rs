@@ -26,18 +26,29 @@ impl Out {
 
 /// `git args` in `top`, given `input`. It never asks anything: there is no terminal for it (what has to ask is run again in one).
 pub fn run(top: &Path, args: &[String], input: Option<&[u8]>, looks: bool) -> Out {
-    let mut c = Command::new("git");
-    if looks {
+    run_tool(None, top, args, input, looks)
+}
+
+/// The same with another program that knows of repositories (`gh`, `glab`).
+pub fn run_tool(tool: Option<&str>, top: &Path, args: &[String], input: Option<&[u8]>, looks: bool) -> Out {
+    let name = tool.unwrap_or("git");
+    let mut c = Command::new(name);
+    if looks && tool.is_none() {
         // (what only looks takes no lock, and starts no programs that a repository could name)
         c.args(["-c", "core.fsmonitor=false"]).env("GIT_OPTIONAL_LOCKS", "0");
     }
-    // a file called `*.txt` is that file
-    c.args(["--literal-pathspecs", "-c", "core.quotePath=false", "-c", "color.ui=false"]).args(args);
+    if tool.is_none() {
+        // a file called `*.txt` is that file
+        c.args(["--literal-pathspecs", "-c", "core.quotePath=false", "-c", "color.ui=false"]);
+    } else {
+        c.env("GH_PROMPT_DISABLED", "1").env("GH_NO_UPDATE_NOTIFIER", "1").env("NO_PROMPT", "1").env("NO_COLOR", "1").env("GH_PAGER", "cat").env("PAGER", "cat");
+    }
+    c.args(args);
     c.current_dir(top).env("GIT_EDITOR", "true").env("GIT_PAGER", "cat").env("LANGUAGE", "en");
     c.stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = match crate::executor::detach_from_tty(&mut c).spawn() {
         Ok(c) => c,
-        Err(e) => return Out { ok: false, out: Vec::new(), err: format!("git: {e}") },
+        Err(e) => return Out { ok: false, out: Vec::new(), err: format!("{name}: {e}") },
     };
     // (written apart: git may be printing meanwhile)
     let writer = input.and_then(|text| {

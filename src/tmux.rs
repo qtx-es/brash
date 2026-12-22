@@ -267,7 +267,7 @@ impl Teller {
 }
 
 /// Is the window of `pane` the one in front, in a session that a terminal is looking at?
-fn in_front(pane: &str) -> bool {
+pub(crate) fn in_front(pane: &str) -> bool {
     tmux(&["display-message", "-p", "-t", pane, "#{window_active}#{session_attached}"]).is_some_and(|a| a.trim() == "11")
 }
 

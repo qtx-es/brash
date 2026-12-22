@@ -4,8 +4,10 @@
 
 use std::collections::{HashMap, HashSet};
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crossterm::event::{Event, KeyCode, KeyModifiers};
@@ -17,7 +19,12 @@ use ratatui::widgets::{Block, Borders, Clear, Paragraph, Widget};
 
 use crate::gitrepo::{self, words, Area, Commit, Diff, File, Out, Repo};
 
+mod ai;
+mod blame;
+mod hub;
 mod menus;
+mod touched;
+pub(crate) use touched::name_of;
 
 /// What `brash-git NAME` opens.
 pub const PLACES: &[(&str, &str)] = &[
@@ -33,6 +40,11 @@ pub const PLACES: &[(&str, &str)] = &[
     ("tag", "create, delete, push"),
     ("diff", "between commits, staged, a file"),
     ("reset", "go back to a commit"),
+    ("prs", "pull requests"),
+    ("issues", "issues"),
+    ("review", "the changes, looked at by your AI"),
+    ("blame", "who wrote each line of a file"),
+    ("history", "the commits of a file"),
 ];
 
 /// How long a command is waited for before the screen goes on without it.
@@ -43,12 +55,14 @@ const MOST_LINES: usize = 20_000;
 /// Something for git to do.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Op {
+    /// `gh`, `glab`; `None`: git
+    tool: Option<&'static str>,
     args: Vec<String>,
     input: Option<Vec<u8>>,
 }
 
 fn op(args: &[&str]) -> Op {
-    Op { args: words(args), input: None }
+    Op { tool: None, args: words(args), input: None }
 }
 
 /// What a key asks for.
@@ -76,6 +90,32 @@ enum Step {
     Ignore(String),
     Refresh,
     Quit,
+    /// something that takes time, done apart: what is said meanwhile, and it
+    Wait(String, Job),
+    /// one and then the other
+    Both(Box<Step>, Box<Step>),
+    /// what goes in the box of the message
+    Fill(String),
+    /// what was said of the lines of these changes
+    Notes(Area, Vec<crate::ai::Note>),
+}
+
+/// What is done apart (it stops if the flag is on), and what comes after in the screen.
+type Job = Box<dyn FnOnce(&Path, &AtomicBool) -> After + Send>;
+type After = Box<dyn FnOnce(&mut View) -> Step + Send>;
+
+/// What is waited for. Dropping it stops it.
+struct Waiting {
+    what: String,
+    since: Instant,
+    rx: Receiver<After>,
+    stop: Arc<AtomicBool>,
+}
+
+impl Drop for Waiting {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
 }
 
 type Then = Box<dyn Fn(&str) -> Step>;
@@ -179,7 +219,13 @@ struct Message {
     /// what goes in it
     changes: Vec<Line<'static>>,
     top: usize,
+    /// what `Ctrl+S` does, in a word
+    verb: &'static str,
+    /// what is done with the text, if it is not the input of `args`
+    makes: Option<Makes>,
 }
+
+type Makes = Box<dyn Fn(&str) -> Vec<Op>>;
 
 impl Message {
     fn place(&self) -> (usize, usize) {
@@ -266,6 +312,25 @@ enum Kind {
     Line(Area, usize, usize, usize),
     Commit(String),
     Stash(usize),
+    /// what was said of a line by the review
+    Note(usize),
+    Pull(u64),
+    Issue(u64),
+    /// a line of a file, as `blame` numbers them
+    Blame(usize),
+    /// a file of some changes, and which piece of it
+    Touched(usize, Option<usize>),
+}
+
+/// What a page is of, for the keys that are its own.
+#[derive(Default)]
+enum Of {
+    #[default]
+    Nothing,
+    Pull(u64),
+    Issue(u64),
+    Blame(blame::File),
+    Touched(crate::ai::touched::Changes),
 }
 
 #[derive(Debug, Clone)]
@@ -290,6 +355,7 @@ struct Page {
     rows: Vec<Row>,
     /// what `y` copies
     about: String,
+    of: Of,
 }
 
 #[derive(Default)]
@@ -321,6 +387,10 @@ pub struct Options {
     pub message_box: bool,
     pub confirm: bool,
     pub words: bool,
+    /// who is asked, or why nobody
+    pub ai: Result<crate::ai::Who, String>,
+    /// say what is going to be sent, and to whom
+    pub ai_confirm: bool,
 }
 
 pub struct View {
@@ -361,6 +431,13 @@ pub struct View {
     copied: Option<String>,
     /// the rows of the list, the last time it was drawn
     page: usize,
+    /// and its columns
+    wide: usize,
+    waiting: Option<Waiting>,
+    /// what is left of the changes of an agent, once something was undone
+    left: Option<crate::ai::touched::Changes>,
+    /// what the review said, and of which changes
+    notes: Vec<(Area, crate::ai::Note)>,
 }
 
 fn visible(text: &str) -> String {
@@ -522,6 +599,10 @@ impl View {
             searched: String::new(),
             copied: None,
             page: 20,
+            wide: 100,
+            waiting: None,
+            left: None,
+            notes: Vec::new(),
         };
         v.build();
         v.places[0].cur = v.rows.iter().position(|r| matches!(r.kind, Kind::File(..))).or_else(|| v.rows.iter().position(|r| r.head)).unwrap_or(0);
@@ -614,6 +695,11 @@ impl View {
             rows.push(Row { id: name.into(), kind: Kind::Section(name), line, right: String::new(), back: None, head: true });
             !folded
         };
+        if !self.notes.is_empty() && section(&mut rows, &self.closed, "Review", self.notes.len()) {
+            for (i, (_, n)) in self.notes.iter().enumerate() {
+                rows.extend(self.note_rows(i, n, true));
+            }
+        }
         for (area, name) in [(Area::Conflict, "Conflicts"), (Area::Untracked, "Untracked"), (Area::Unstaged, "Changes"), (Area::Staged, "Staged")] {
             let files: Vec<(usize, &File)> = repo.files.iter().enumerate().filter(|(_, f)| f.0 == area).map(|(i, f)| (i, &f.1)).collect();
             if files.is_empty() || !section(&mut rows, &self.closed, name, files.len()) {
@@ -661,6 +747,12 @@ impl View {
                     }
                     for (l, (line, back)) in paint_hunk(&hunk.lines, self.options.words).into_iter().enumerate() {
                         rows.push(Row { id: format!("{id}\0{l}"), kind: Kind::Line(area, i, h, l), line, right: String::new(), back, head: false });
+                        if !self.notes.is_empty() && hunk.lines[l].first() != Some(&b'-') {
+                            let at = hunk.line_number(l);
+                            for (k, (_, n)) in self.notes.iter().enumerate().filter(|(_, (a, n))| *a == area && n.line == at && n.path == f.path) {
+                                rows.extend(self.note_rows(k, n, false));
+                            }
+                        }
                     }
                     shown += hunk.lines.len();
                     if shown > MOST_LINES {
@@ -758,12 +850,18 @@ impl View {
             self.finished(told);
             new = true;
         }
+        if let Some(after) = self.waiting.as_ref().and_then(|w| w.rx.try_recv().ok()) {
+            self.waiting = None;
+            let step = after(self);
+            self.act(step);
+            new = true;
+        }
         if self.said.as_ref().is_some_and(|s| s.2.elapsed() > Duration::from_secs(if s.1 { 4 } else { 12 })) {
             self.said = None;
             new = true;
         }
         let every = self.options.refresh;
-        if every > 0.0 && self.loading.is_none() && self.running.is_none() && self.mark.is_none() && self.message.is_none() && self.loaded.elapsed().as_secs_f32() > every {
+        if every > 0.0 && self.waiting.is_none() && self.loading.is_none() && self.running.is_none() && self.mark.is_none() && self.message.is_none() && self.loaded.elapsed().as_secs_f32() > every {
             self.reload(Duration::ZERO);
         }
         new
@@ -780,16 +878,16 @@ impl View {
             let what = format!("wait for this to end first: {}", r.what);
             return self.say(what, false);
         }
-        let what = ops.first().map(|o| shown_command(&o.args)).unwrap_or_default();
+        let what = ops.first().map(shown_op).unwrap_or_default();
         let (tx, rx) = channel();
         let top = self.top_dir.clone();
         std::thread::spawn(move || {
             let mut told = Vec::new();
             for o in ops {
                 let since = Instant::now();
-                let out = gitrepo::run(&top, &o.args, o.input.as_deref(), false);
+                let out = gitrepo::run_tool(o.tool, &top, &o.args, o.input.as_deref(), false);
                 let ok = out.ok;
-                told.push(Told { command: shown_command(&o.args), out, ms: since.elapsed().as_millis() });
+                told.push(Told { command: shown_op(&o), out, ms: since.elapsed().as_millis() });
                 if !ok {
                     break;
                 }
@@ -802,6 +900,19 @@ impl View {
         if let Some(told) = soon {
             self.finished(told);
         }
+    }
+
+    fn wait_for(&mut self, what: String, job: Job) {
+        let (tx, rx) = channel();
+        let stop = Arc::new(AtomicBool::new(false));
+        let (top, s) = (self.top_dir.clone(), stop.clone());
+        std::thread::spawn(move || {
+            let after = job(&top, &s);
+            let _ = tx.send(after);
+            crate::wake::wake();
+        });
+        // (one at a time: what was waited for before is left)
+        self.waiting = Some(Waiting { what, since: Instant::now(), rx, stop });
     }
 
     fn finished(&mut self, told: Vec<Told>) {
@@ -885,6 +996,17 @@ impl View {
                 self.diffs.clear();
                 self.reload(SOON);
             }
+            Step::Wait(what, job) => self.wait_for(what, job),
+            Step::Both(a, b) => return self.act(*a) && self.act(*b),
+            Step::Fill(text) => match self.message.as_mut() {
+                Some(m) => {
+                    m.text = text.chars().collect();
+                    m.cursor = m.text.iter().position(|c| *c == '\n').unwrap_or(m.text.len());
+                }
+                // (the box was closed meanwhile: it is there for the next)
+                None => self.draft = text.chars().collect(),
+            },
+            Step::Notes(area, notes) => self.take_notes(area, notes),
             // (they need the terminal: `run` does them)
             Step::Terminal(_) | Step::Interactive(_) => {}
             Step::Quit => return false,
@@ -958,6 +1080,7 @@ impl View {
     fn commit_here(&self) -> Option<String> {
         match &self.here()?.kind {
             Kind::Commit(h) => Some(h.clone()),
+            Kind::Blame(i) => self.blamed().and_then(|f| f.lines.get(*i)).filter(|l| !l.is_new()).map(|l| l.hash.clone()),
             _ => None,
         }
     }
@@ -967,7 +1090,7 @@ impl View {
             Some((Area::Staged, ..)) => return Step::Fail("it is staged already (u: unstage)".into()),
             Some((Area::Unstaged, ..)) => {
                 return match self.hunk_patch(false) {
-                    Some((_, p)) => Step::Git(vec![Op { args: words(&["apply", "--cached", "--whitespace=nowarn", "-"]), input: Some(p) }], if self.mark.is_some() { "lines staged" } else { "piece staged" }.into()),
+                    Some((_, p)) => Step::Git(vec![Op { tool: None, args: words(&["apply", "--cached", "--whitespace=nowarn", "-"]), input: Some(p) }], if self.mark.is_some() { "lines staged" } else { "piece staged" }.into()),
                     None => Step::Fail("no line of those has changed".into()),
                 }
             }
@@ -988,7 +1111,7 @@ impl View {
     fn unstage(&self) -> Step {
         if let Some((Area::Staged, ..)) = self.chosen_hunk() {
             return match self.hunk_patch(true) {
-                Some((_, p)) => Step::Git(vec![Op { args: words(&["apply", "--cached", "--reverse", "--whitespace=nowarn", "-"]), input: Some(p) }], if self.mark.is_some() { "lines unstaged" } else { "piece unstaged" }.into()),
+                Some((_, p)) => Step::Git(vec![Op { tool: None, args: words(&["apply", "--cached", "--reverse", "--whitespace=nowarn", "-"]), input: Some(p) }], if self.mark.is_some() { "lines unstaged" } else { "piece unstaged" }.into()),
                 None => Step::Fail("no line of those has changed".into()),
             };
         }
@@ -1018,7 +1141,7 @@ impl View {
             }
             args.push("-".into());
             let what = if self.mark.is_some() { "these lines" } else { "this piece" };
-            return asked(format!("Discard {what} of {}?", visible(&path)), Step::Discard(vec![Op { args, input: Some(p.clone()) }], "discarded".into(), Some(p)));
+            return asked(format!("Discard {what} of {}?", visible(&path)), Step::Discard(vec![Op { tool: None, args, input: Some(p.clone()) }], "discarded".into(), Some(p)));
         }
         if let Some(Kind::Stash(i)) = self.here().map(|r| r.kind.clone()) {
             let Some(s) = self.repo.stashes.get(i) else { return Step::Nothing };
@@ -1052,7 +1175,7 @@ impl View {
     /// Bring back what the last discard threw away.
     fn bring_back(&mut self) -> Step {
         match self.undo.take() {
-            Some(p) => Step::Git(vec![Op { args: words(&["apply", "--whitespace=nowarn", "-"]), input: Some(p) }], "it is back, not staged".into()),
+            Some(p) => Step::Git(vec![Op { tool: None, args: words(&["apply", "--whitespace=nowarn", "-"]), input: Some(p) }], "it is back, not staged".into()),
             None => Step::Fail("nothing was discarded here (a file deleted by x cannot come back)".into()),
         }
     }
@@ -1080,7 +1203,7 @@ impl View {
             first = false;
         }
         rows.extend(patch_rows(&gitrepo::parse_diffs(&patch.out), self.options.words));
-        Step::Page(Page { title: format!("commit {hash}"), log: None, rows, about: full })
+        Step::Page(Page { title: format!("commit {hash}"), log: None, rows, about: full, of: Of::Nothing })
     }
 
     /// Differences asked with these arguments, to read them.
@@ -1098,7 +1221,7 @@ impl View {
         if rows.is_empty() {
             return Step::Say("there are no differences".into());
         }
-        Step::Page(Page { title: title.into(), log: None, rows, about: String::new() })
+        Step::Page(Page { title: title.into(), log: None, rows, about: String::new(), of: Of::Nothing })
     }
 
     /// Read the list of commits again.
@@ -1130,7 +1253,7 @@ impl View {
         if rows.is_empty() {
             return Step::Say("git has not been told to do anything yet".into());
         }
-        Step::Page(Page { title: "what git was told, the newest first".into(), log: None, rows, about: String::new() })
+        Step::Page(Page { title: "what git was told, the newest first".into(), log: None, rows, about: String::new(), of: Of::Nothing })
     }
 
     fn back(&mut self) {
@@ -1208,17 +1331,28 @@ impl View {
     fn key(&mut self, code: KeyCode, mods: KeyModifiers) -> Step {
         let (ctrl, alt) = (mods.contains(KeyModifiers::CONTROL), mods.contains(KeyModifiers::ALT));
         let leaves = code == KeyCode::Esc || ctrl && matches!(code, KeyCode::Char('c' | 'g'));
+        if leaves && self.waiting.take().is_some() {
+            return Step::Say("stopped".into());
+        }
         if let Some((_, step)) = self.confirm.take() {
             return match code {
                 KeyCode::Char('y' | 'Y') | KeyCode::Enter => step,
                 _ => Step::Say("left as it was".into()),
             };
         }
-        if let Some(m) = self.message.as_mut() {
+        if self.message.is_some() {
+            if leaves && self.message.as_ref().is_some_and(|m| m.makes.is_some()) {
+                self.message = None;
+                return Step::Say("left".into());
+            }
             if leaves {
                 self.draft = self.message.take().map(|m| m.text).unwrap_or_default();
                 return Step::Say(if self.draft.is_empty() { "not committed".into() } else { "not committed: the message is kept for the next".into() });
             }
+            if ctrl && code == KeyCode::Char('r') {
+                return self.write_message();
+            }
+            let Some(m) = self.message.as_mut() else { return Step::Nothing };
             let finishes = ctrl && matches!(code, KeyCode::Char('s' | 'd') | KeyCode::Enter) || alt && code == KeyCode::Enter;
             if !finishes {
                 m.key(code, ctrl, alt);
@@ -1230,7 +1364,12 @@ impl View {
             }
             let Some(m) = self.message.take() else { return Step::Nothing };
             self.draft.clear();
-            let mut ops = vec![Op { args: m.args, input: Some(format!("{}{}", m.about.unwrap_or_default(), text.trim_end()).into_bytes()) }];
+            // (what was being written for it comes late)
+            self.waiting = None;
+            if let Some(makes) = m.makes {
+                return Step::Git(makes(text.trim()), m.done);
+            }
+            let mut ops = vec![Op { tool: None, args: m.args, input: Some(format!("{}{}", m.about.unwrap_or_default(), text.trim_end()).into_bytes()) }];
             ops.extend(m.then);
             return Step::Git(ops, m.done);
         }
@@ -1386,7 +1525,9 @@ impl View {
             KeyCode::Char('Z') => return self.bring_back(),
             KeyCode::Char('s') if self.pages.is_empty() => return self.stage(),
             KeyCode::Char('u') if self.pages.is_empty() => return self.unstage(),
-            KeyCode::Char('x') | KeyCode::Delete if self.pages.is_empty() => return self.discard(),
+            KeyCode::Char('x') | KeyCode::Delete if self.pages.is_empty() => return if self.on_notes() { self.drop_notes() } else { self.discard() },
+            KeyCode::Char('x' | 'X') if matches!(self.pages.last().map(|p| &p.of), Some(Of::Touched(_))) => return self.take_back(code == KeyCode::Char('X')),
+            KeyCode::Char(',') => return self.blame_before(),
             KeyCode::Char('S') => {
                 return if self.repo.files.iter().any(|f| f.0 == Area::Conflict) {
                     Step::Fail("there are conflicts: resolve them one by one (s)".into())
@@ -1405,6 +1546,11 @@ impl View {
                     return self.show_diff(&name, &words(&["stash", "show", "-p", &name]));
                 }
                 Some(Kind::Section(_)) => self.fold(None),
+                Some(Kind::Note(i)) => self.go_to_note(i),
+                Some(Kind::Pull(n)) => return self.see_pull(n),
+                Some(Kind::Issue(n)) => return self.see_issue(n),
+                Some(Kind::Blame(_)) => return self.commit_here().map_or(Step::Fail("it is not committed yet".into()), |h| self.show_commit(&h)),
+                Some(Kind::Touched(..)) => return self.edit(),
                 Some(Kind::File(..) | Kind::Hunk(..) | Kind::Line(..)) => return self.edit(),
                 _ => {}
             },
@@ -1427,6 +1573,8 @@ impl View {
             Kind::File(_, i) => (i, None),
             Kind::Hunk(_, i, h) => (i, Some((h, 0))),
             Kind::Line(_, i, h, l) => (i, Some((h, l))),
+            Kind::Note(i) => return self.edit_note(i),
+            Kind::Touched(..) | Kind::Blame(_) => return self.edit_on_page(),
             _ => return Step::Nothing,
         };
         let Some((area, f)) = self.file_at(i) else { return Step::Nothing };
@@ -1470,7 +1618,7 @@ fn with_files(args: &[&str], files: &[File]) -> Op {
     let mut all = words(args);
     all.push("--".into());
     all.extend(files.iter().flat_map(|f| f.from.iter().cloned().chain([f.path.clone()])));
-    Op { args: all, input: None }
+    Op { tool: None, args: all, input: None }
 }
 
 fn counted(files: &[File]) -> String {
@@ -1484,6 +1632,14 @@ fn counted(files: &[File]) -> String {
 fn shown_command(args: &[String]) -> String {
     let quoted: Vec<String> = args.iter().map(|a| if !a.is_empty() && a.chars().all(|c| c.is_ascii_alphanumeric() || "-_./=:@{}~^+,".contains(c)) { a.clone() } else { crate::executor::shell_quote(a) }).collect();
     format!("git {}", quoted.join(" "))
+}
+
+fn shown_op(o: &Op) -> String {
+    let line = shown_command(&o.args);
+    match o.tool {
+        Some(t) => format!("{t}{}", line.strip_prefix("git").unwrap_or(&line)),
+        None => line,
+    }
 }
 
 /// A command for the terminal that, if it fails, waits for what it said to be read.

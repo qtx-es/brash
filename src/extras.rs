@@ -82,6 +82,20 @@ pub struct Extras {
     pub git_message_box: bool,
     pub git_confirm: bool,
     pub git_words: bool,
+    /// which agent is asked: `auto`, one of them, a command of one's own, `0`
+    pub ai: String,
+    pub ai_model: String,
+    pub ai_prefix: String,
+    /// see what goes before it does
+    pub ai_confirm: bool,
+    /// seconds
+    pub ai_timeout: usize,
+    /// say what an agent changed when it ends
+    pub agent_changes: bool,
+    /// say that one of them waits
+    pub agent_notify: bool,
+    /// where the repositories are
+    pub repos: String,
 }
 
 const IMPACTS: [(&str, Impact); 3] = [("panel", Impact::Panel), ("line", Impact::Line), ("0", Impact::Off)];
@@ -123,6 +137,14 @@ impl Default for Extras {
             git_message_box: true,
             git_confirm: true,
             git_words: true,
+            ai: "auto".into(),
+            ai_model: String::new(),
+            ai_prefix: "?".into(),
+            ai_confirm: true,
+            ai_timeout: 120,
+            agent_changes: true,
+            agent_notify: true,
+            repos: "auto".into(),
         }
     }
 }
@@ -143,9 +165,10 @@ fn name<T: PartialEq>(v: &T, list: &[(&'static str, T)]) -> String {
 }
 
 impl Extras {
-    pub const KEYS: [&str; 25] = [
+    pub const KEYS: [&str; 33] = [
         "impact", "impact_commands", "impact_rows", "impact_confirm", "calc", "calc_prefix", "calc_decimals", "calc_kb", "calc_copy", "clip_history", "slow_note", "bar_shape",
         "bar_shape_fill", "bar_shape_rows", "bar_shape_gap", "images", "image_rows", "previews", "preview_rows", "preview_secrets", "git_recent", "git_refresh", "git_message", "git_confirm", "git_words",
+        "ai", "ai_model", "ai_prefix", "ai_confirm", "ai_timeout", "agent_changes", "agent_notify", "repos",
     ];
 
     /// `key = value` of the file. The error is what is wrong with the value.
@@ -196,6 +219,27 @@ impl Extras {
             "git_message" => self.git_message_box = one(key, value, &MESSAGES)?,
             "git_confirm" => self.git_confirm = bool()?,
             "git_words" => self.git_words = bool()?,
+            "ai" => {
+                self.ai = match value.trim() {
+                    "" => return Err("ai is auto, the name of an agent, a command that reads the question from its input, or 0".into()),
+                    "off" => "0".into(),
+                    "1" => "auto".into(),
+                    v => v.to_string(),
+                }
+            }
+            "ai_model" => self.ai_model = value.trim().to_string(),
+            "ai_prefix" => {
+                let p = value.trim();
+                if p.is_empty() || p.chars().count() > 3 || p.chars().any(|c| c.is_alphanumeric() || c.is_whitespace()) {
+                    return Err(format!("ai_prefix is one to three signs, like ? or ??, not \"{value}\""));
+                }
+                self.ai_prefix = p.to_string();
+            }
+            "ai_confirm" => self.ai_confirm = bool()?,
+            "ai_timeout" => self.ai_timeout = number(5, 3600)?,
+            "agent_changes" => self.agent_changes = bool()?,
+            "agent_notify" => self.agent_notify = bool()?,
+            "repos" => self.repos = if value.trim().is_empty() { "auto".into() } else { value.trim().to_string() },
             _ => return Err(format!("unknown key \"{key}\"")),
         }
         Ok(())
@@ -230,6 +274,14 @@ impl Extras {
             "git_message" => name(&self.git_message_box, &MESSAGES),
             "git_confirm" => b(self.git_confirm),
             "git_words" => b(self.git_words),
+            "ai" => self.ai.clone(),
+            "ai_model" => self.ai_model.clone(),
+            "ai_prefix" => self.ai_prefix.clone(),
+            "ai_confirm" => b(self.ai_confirm),
+            "ai_timeout" => self.ai_timeout.to_string(),
+            "agent_changes" => b(self.agent_changes),
+            "agent_notify" => b(self.agent_notify),
+            "repos" => self.repos.clone(),
             _ => String::new(),
         }
     }

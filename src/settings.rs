@@ -119,6 +119,7 @@ const HISTORY: &str = "History";
 const OUTPUT: &str = "Output";
 const PROJECTS: &str = "Projects";
 const GIT: &str = "Git";
+const AI: &str = "AI agents";
 const TMUX: &str = "tmux";
 const NOTIFY: &str = "Notifications";
 const SAFETY: &str = "Care";
@@ -318,6 +319,14 @@ fn rows(config: &Config) -> Vec<Row> {
         extra(GIT, "git_refresh", false, "Look again every", "brash-git sees what changes outside of it. Seconds between two looks.", &[("0", "only with g"), ("1", "1 s"), ("3", "3 s"), ("10", "10 s")]),
         extra(GIT, "git_confirm", false, "Ask before discarding", "x asks before it discards a change (Z brings it back). Deleting a file git does not know is always asked.", ON_OFF),
         extra(GIT, "git_words", false, "Mark what changed", "In a line that changed, the part that is different stands out.", ON_OFF),
+        extra(GIT, "repos", true, "Your repositories", "Where brash-repos looks for them. By itself: those of the directories you work in, and the ones beside them.", &[("auto", "by itself"), ("~/repos", "~/repos"), ("~/code", "~/code"), ("~/src ~/work", "~/src and ~/work")]),
+        extra(AI, "ai", true, "Who is asked", "The agent that answers in brash: the one that is installed, run as you run it. brash has no key and talks to no service.", &[("auto", "the first installed"), ("claude", "claude"), ("qwen", "qwen"), ("agy", "agy"), ("codex", "codex"), ("gemini", "gemini"), ("0", "nobody")]),
+        extra(AI, "ai_model", true, "With which model", "The name of a model, as that agent calls it. A small one answers sooner.", &[("", "its own"), ("haiku", "haiku (claude)"), ("sonnet", "sonnet (claude)"), ("opus", "opus (claude)")]),
+        extra(AI, "ai_prefix", true, "Before the words", "What a line begins with (and a space) to ask for a command.", &[("?", "?"), ("??", "??"), (",", ",")]),
+        extra(AI, "ai_confirm", false, "See what is sent", "Before an output or some changes go to it, they are shown, with how many passwords were taken out.", ON_OFF),
+        extra(AI, "ai_timeout", false, "Wait for it", "After these seconds without an answer it is stopped.", &[("30", "30 s"), ("60", "1 min"), ("120", "2 min"), ("300", "5 min")]),
+        extra(AI, "agent_changes", false, "Say what it changed", "When an agent ends, which files it changed. brash-touched shows them and takes back what you do not want.", ON_OFF),
+        extra(AI, "agent_notify", false, "Say that one waits", "When an agent, in any pane, waits for your answer or ends.", ON_OFF),
         row(TMUX, "tmux_title", "style", false, "Name of the window", "Inside tmux, the window has the name of the program brash is running.", "1", ON_OFF, b(config.tmux_title)),
         row(TMUX, "tmux_mark", "style", true, "…its mark", "What goes before that name, to tell that the window is in brash.", "◆", &[("◆", "◆"), ("❯", "❯"), ("", "nothing")], &config.tmux_mark),
         row(TMUX, "tmux_done", "style", false, "…how it went", "A long command that ends while its window is out of sight puts ✓ or ✗ in the name, until you are back.", "1", ON_OFF, b(config.tmux_done)),
@@ -353,6 +362,8 @@ fn rows(config: &Config) -> Vec<Row> {
         key("panes", "tmux panes", "The panes of tmux with brash, to go to one (brash-panes).", "alt+w", &[("ctrl+alt+w", "Ctrl+Alt+W"), ("f7", "F7")]),
         key("beside", "Run beside", "The line runs in a tmux pane beside this one (brash-beside).", "alt+x", &[("ctrl+alt+x", "Ctrl+Alt+X"), ("f8", "F8")]),
         key("recipes", "Recipes", "The recipes you keep (recipe add NAME command with {{holes}}), to choose one and fill it in.", "alt+r", &[("ctrl+alt+r", "Ctrl+Alt+R"), ("f6", "F6")]),
+        key("why", "Why did it fail", "Your AI explains the last output, and proposes what to run (brash-why).", "alt+a", &[("ctrl+alt+a", "Ctrl+Alt+A"), ("f8", "F8")]),
+        key("agents", "Agents", "The AI agents that are open: which work, and which wait for you (brash-agents).", "alt+m", &[("ctrl+alt+m", "Ctrl+Alt+M"), ("f7", "F7")]),
         key("git", "Git", "The repository on a screen of its own: stage, commit, branches, log... (brash-git).", "alt+g", &[("ctrl+alt+g", "Ctrl+Alt+G"), ("f9", "F9")]),
         key("clips", "Copied before", "What was copied from brash, to paste it again (brash-clips).", "alt+k", &[("ctrl+alt+k", "Ctrl+Alt+K"), ("f10", "F10")]),
         key("ports", "Ports", "Which program has each port (brash-ports).", "alt+n", &[("ctrl+alt+n", "Ctrl+Alt+N"), ("f11", "F11")]),
@@ -1129,6 +1140,25 @@ impl Screen {
                 let factor = v.parse().unwrap_or(0.0);
                 lines.push(Line::from(vec![prompt(), Span::raw("make")]));
                 lines.push(Line::from(vec![Span::styled("✓ 40s", Style::default().fg(th.success)), Span::styled(crate::progress::slower(12_000, 40_000, factor).map_or(String::new(), |t| format!("  · {t}")), Style::default().fg(th.warn))]));
+            }
+            "ai" => match v {
+                "0" => lines.push(said(true, "nothing is asked to anybody", "")),
+                _ => {
+                    lines.push(Line::from(vec![prompt(), Span::raw(format!("{} the biggest files here", self.extras_now().ai_prefix))]));
+                    lines.push(said(true, &format!("⠋ {} thinks… 2s", if v == "auto" { "claude" } else { v }), ""));
+                    lines.push(Line::from(vec![prompt(), Span::raw("du -ah . | sort -rh | head"), Span::styled("  (you press Enter)", faint)]));
+                }
+            },
+            "ai_model" => lines.push(said(!v.is_empty(), &format!("claude --model {v} -p"), "claude -p")),
+            "ai_prefix" => lines.push(Line::from(vec![prompt(), Span::raw(format!("{v} undo the last commit but keep the files"))])),
+            "ai_confirm" => lines.push(if on { warn("Send the changes to claude? 84 lines, without 1 that looks like a password  y  n", false) } else { said(true, "it is sent when you press the key", "") }),
+            "ai_timeout" => lines.push(said(true, &format!("it did not answer in {v} s"), "")),
+            "agent_changes" => lines.push(said(on, "claude changed 3 files +42 −7: app.rs, ui.rs, x.md · brash-touched", "nothing is said (nor kept)")),
+            "agent_notify" => lines.push(if on { warn("claude waits for you · ~/repos/api · Alt+M", false) } else { said(true, "nothing is said: brash-agents shows them", "") }),
+            "repos" => {
+                lines.push(Line::from("~/repos/api    main  ~2 ?1  ↑1"));
+                lines.push(Line::from("~/repos/brash  main  ✓"));
+                lines.push(said(v != "auto", &format!("(in {v})"), "(brash-repos)"));
             }
             "git_message" => lines.push(said(v == "box", "c c opens a box, ^S commits", "c c opens your editor")),
             "git_recent" => lines.push(said(v != "0", &format!("▾ Recent commits {v}"), "(l l shows the log)")),

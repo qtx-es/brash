@@ -51,6 +51,10 @@ mod keymap;
 mod hosts;
 mod aliases;
 mod asking;
+mod ai;
+mod assist;
+mod board;
+mod repos;
 mod ask;
 mod sessions;
 mod look;
@@ -469,7 +473,7 @@ fn view_signature(app: &App) -> u64 {
     // the list that is open, the one chosen in it, and what is shown of it
     app.palette.as_ref().map(|p| (p.selected, &p.query, p.preview_lines())).hash(&mut h);
     app.block_hint().hash(&mut h);
-    (app.sum_text(), app.impact_hint()).hash(&mut h);
+    (app.sum_text(), app.impact_hint(), app.assist_hint()).hash(&mut h);
     app.watch_hint().hash(&mut h);
     app.eta_text().hash(&mut h);
     (&app.typing_next, &app.queue).hash(&mut h);
@@ -835,12 +839,60 @@ fn on_own_screen<T>(terminal: &mut Term, app: &mut App, view: impl FnOnce() -> i
     taken
 }
 
-/// `brash-git`: the repository on a screen of its own.
-fn show_magit(terminal: &mut Term, app: &mut App, ask: &str) -> io::Result<()> {
-    let Some(top) = git::repo_top(&app.cwd) else { return Ok(()) };
+fn magit_options(app: &App) -> magit::Options {
     let o = &app.config.extras;
-    let options = magit::Options { recent: o.git_recent, refresh: o.git_refresh, message_box: o.git_message_box, confirm: o.git_confirm, words: o.git_words };
-    let copied_text = on_own_screen(terminal, app, || magit::View::new(top, options).show(ask))?;
+    magit::Options { recent: o.git_recent, refresh: o.git_refresh, message_box: o.git_message_box, confirm: o.git_confirm, words: o.git_words, ai: ai::who(o), ai_confirm: o.ai_confirm }
+}
+
+/// `brash-touched`: what an agent changed, to take back what is not wanted.
+fn show_changes(terminal: &mut Term, app: &mut App, whose: &str, changes: ai::touched::Changes) -> io::Result<Option<ai::touched::Changes>> {
+    let options = magit_options(app);
+    let (copied_text, left) = on_own_screen(terminal, app, || magit::View::new(changes.top.clone(), options).show_changes(whose, changes))?;
+    if let Some(text) = copied_text {
+        app.keep_clip(&text);
+        app.last_copied = Some(text);
+    }
+    app.refresh_git_state();
+    Ok(left)
+}
+
+/// A list of brash's own, and what is chosen in it. After looking at one of them, the list is there again.
+fn show_board(terminal: &mut Term, app: &mut App, mut board: board::Board) -> io::Result<()> {
+    loop {
+        let name = format!("brash-{}", match board.title.as_str() {
+            "agents" => "agents",
+            "repositories" => "repos",
+            "tries" => "try",
+            _ => "",
+        });
+        match on_own_screen(terminal, app, || board.show())? {
+            None => return Ok(()),
+            Some(board::Outcome::Run(line)) => {
+                app.run_command(line);
+                return Ok(());
+            }
+            Some(board::Outcome::Pane(pane)) => {
+                if !tmux::go(&pane) {
+                    app.show_toast("that pane is not there any more");
+                }
+                return Ok(());
+            }
+            Some(board::Outcome::Git(top)) => show_magit(terminal, app, &top, "")?,
+            Some(board::Outcome::Changes(whose, changes)) => {
+                show_changes(terminal, app, &whose, changes)?;
+            }
+        }
+        match app.board_of(&name) {
+            Some(b) => board = b,
+            None => return Ok(()),
+        }
+    }
+}
+
+/// `brash-git`: the repository on a screen of its own.
+fn show_magit(terminal: &mut Term, app: &mut App, top: &std::path::Path, ask: &str) -> io::Result<()> {
+    let options = magit_options(app);
+    let copied_text = on_own_screen(terminal, app, || magit::View::new(top.to_path_buf(), options).show(ask))?;
     if let Some(text) = copied_text {
         // (it was sent to the terminal as it was copied: here it is only kept)
         app.keep_clip(&text);
@@ -1129,6 +1181,20 @@ fn block_key(terminal: &mut Term, app: &mut App, k: crossterm::event::KeyEvent, 
                 return Ok(true);
             }
         },
+        KeyCode::Char('?') if !ctrl => {
+            snap_to_live(terminal, app)?;
+            if let Err(e) = app.ask_why(Some(i), "") {
+                app.show_toast(e);
+            }
+            return Ok(true);
+        }
+        KeyCode::Char('a') if !ctrl => {
+            snap_to_live(terminal, app)?;
+            if let Err(e) = app.tell_agent(Some(i), "") {
+                app.show_toast(e);
+            }
+            return Ok(true);
+        }
         KeyCode::Char('|') if !ctrl => {
             snap_to_live(terminal, app)?;
             app.take_command("| ");
@@ -2043,7 +2109,28 @@ fn run_loop(
             last_sig = None;
         }
         if let Some(ask) = app.magit.take() {
-            show_magit(terminal, app, &ask)?;
+            if let Some(top) = git::repo_top(&app.cwd) {
+                show_magit(terminal, app, &top, &ask)?;
+            }
+            last_sig = None;
+        }
+        if let Some(b) = app.assist.board.take() {
+            show_board(terminal, app, b)?;
+            last_sig = None;
+        }
+        if let Some((whose, changes)) = app.assist.changes.take() {
+            // (what was undone is not there to be undone again)
+            if let Some(left) = show_changes(terminal, app, &whose, changes)? {
+                app.assist.last = (left.files > 0).then_some((whose, left));
+            }
+            last_sig = None;
+        }
+        if let Some(view) = app.assist.view.take() {
+            match on_own_screen(terminal, app, || view.show())? {
+                Some(ai::view::Taken::Line(line)) => app.take_command(&line),
+                Some(ai::view::Taken::Copy(text)) => copy_text(app, text, "Copied the answer"),
+                None => {}
+            }
             last_sig = None;
         }
         if let Some(view) = app.json.take() {
@@ -2436,6 +2523,7 @@ fn run_loop(
         }
         app.tick_watch();
         app.tick_ask();
+        app.tick_assist();
         if !app.notice.is_empty() {
             use std::io::Write;
             let mut out = io::stdout();

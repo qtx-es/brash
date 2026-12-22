@@ -43,10 +43,14 @@ pub enum Action {
     Ports,
     /// what is in a file (`brash-peek`)
     Peek,
+    /// why it failed (`brash-why`)
+    Why,
+    /// the agents that are open (`brash-agents`)
+    Agents,
 }
 
 /// Every action: its name in `[keys]`, and its key if the file says nothing.
-pub const ACTIONS: [(Action, &str, &str); 14] = [
+pub const ACTIONS: [(Action, &str, &str); 16] = [
     (Action::CdBack, "cd_back", "alt+left"),
     (Action::CdForward, "cd_forward", "alt+right"),
     (Action::Variables, "variables", "alt+v"),
@@ -61,6 +65,8 @@ pub const ACTIONS: [(Action, &str, &str); 14] = [
     (Action::Clips, "clips", "alt+k"),
     (Action::Ports, "ports", "alt+n"),
     (Action::Peek, "peek", "alt+i"),
+    (Action::Why, "why", "alt+a"),
+    (Action::Agents, "agents", "alt+m"),
 ];
 
 /// A key as it is compared: letters lowercase, with shift told apart only where it means

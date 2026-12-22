@@ -24,7 +24,7 @@ const SHELL_WORDS: &[&str] = &[
     "fi", "for", "function", "getopts", "hash", "help", "history", "if", "in", "jobs", "kill", "let", "local", "logout", "popd", "printf",
     "pushd", "pwd", "read", "readonly", "return", "select", "set", "shift", "shopt", "source", "suspend", "test", "then", "time", "times",
     "trap", "true", "type", "typeset", "ulimit", "umask", "unalias", "unset", "until", "wait", "while", "quit", "clear", "z",
-    "brash-version", "brash-update", "brash-themes", "brash-diff", "brash-share", "brash-watch", "brash-table", "brash-tour", "brash-config", "brash-json", "brash-pin", "brash-unpin", "brash-save", "brash-copy", "brash-win", "brash-send", "brash-panes", "brash-beside", "brash-grab", "brash-side", "brash-git", "brash-clips", "brash-ports", "brash-peek", "brash-decode", "brash-every", "brash-alias", "brash-notify", "brash-doctor", "brash-session", "brash-stats", "brash-grep", "brash-trust", "brash-timer", "brash-log", "recipe",
+    "brash-version", "brash-update", "brash-themes", "brash-diff", "brash-share", "brash-watch", "brash-table", "brash-tour", "brash-config", "brash-json", "brash-pin", "brash-unpin", "brash-save", "brash-copy", "brash-win", "brash-send", "brash-panes", "brash-beside", "brash-grab", "brash-side", "brash-git", "brash-clips", "brash-ports", "brash-peek", "brash-decode", "brash-every", "brash-alias", "brash-notify", "brash-doctor", "brash-session", "brash-stats", "brash-grep", "brash-trust", "brash-timer", "brash-log", "brash-why", "brash-tell", "brash-agents", "brash-try", "brash-touched", "brash-chats", "brash-repos", "recipe",
 ];
 
 /// After these, another command comes.

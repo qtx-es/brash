@@ -386,6 +386,14 @@ commands: each command is a fresh `shell -c`, unless you turn on the
 | `brash-stats`, `brash-grep`, `brash-trust`, `brash-doctor` | what the history says of you; lines of the output that match; a project's `.brash`; what the terminal does |
 | `brash-win`, `brash-send`, `brash-panes`, `brash-beside`, `brash-grab` | [windows and panes of tmux](#tmux) |
 | `brash-git [log\|commit\|branch...]` | [the repository on a screen](#git-on-a-screen-of-its-own): stage, commit, branches, rebases... (`Alt+G`) |
+| `? words` | [the command that does it](#your-ai-agents), written by your AI, on the line |
+| `brash-why [question]` | why the last command failed, and what to run (`Alt+A`) |
+| `brash-agents` | the AI agents that are open, and which wait for you (`Alt+M`) |
+| `brash-tell [agent] [diff \| file] [words]` | give the last output, your changes or a file to an agent in another tmux pane |
+| `brash-touched` | what the last agent changed, to read it or undo it |
+| `brash-try [agent,agent] task` | the same task to several agents, each in its copy; alone, compares them |
+| `brash-chats` | your conversations with them, to go on with one |
+| `brash-repos` | [all your repositories](#all-your-repositories), and what is left to do in each |
 | `brash-peek [file]` | [what is in a file](#what-is-in-a-file), a folder or a `.zip` (`Alt+I`) |
 | `brash-clips`, `brash-ports [words]` | [what you copied before](#what-you-copied-before) (`Alt+K`); [which program has each port](#which-program-has-a-port) (`Alt+N`) |
 | `brash-alias`, `brash-notify` | [short names](#short-names-for-long-commands) and [being told](#telling-you-when-a-command-ends) |
@@ -729,6 +737,7 @@ its left (green if the command worked, red if it failed), and then:
 | `w` | run it again when files change |
 | `j` | see the output [as a JSON tree](#json) |
 | `\|` | [give the output to another command](#going-on-from-an-output) |
+| `?`, `a` | [ask your AI](#your-ai-agents) to explain it; give it to an agent that is open |
 | `p` | [pin it](#pinning-a-block) above the bar, or let it go |
 | `x` | mark it, to [save it](#saving-the-session) with others |
 | `v`, then `v` on another | see the two [side by side](#side-by-side) |
@@ -965,6 +974,7 @@ with the part that changed marked. `?` shows all the keys; the ones for the plac
 | `A`, `V`, `X` | cherry-pick, revert, reset |
 | `P`, `F`, `f`, `M` | push, pull, fetch, remotes |
 | `l`, `d` | log, differences |
+| `L`, `H`, `a` | who wrote each line and the history of a file; pull requests and issues; your AI: review, message, explain |
 | `C`, `o`, `B` | go on, skip or abort what is half done; take ours or theirs in a conflict; bisect |
 | `i`, `y` | ignore the file; copy the hash, the name... |
 | `$`, `!`, `g` | what git was told and what it said; any git command; look again |
@@ -981,6 +991,61 @@ it or drops it without editing a list. What needs a terminal (your editor, a pas
 | `git_refresh` | `3` | seconds between two looks at what changed outside (`0`: only with `g`) |
 | `git_confirm` | `1` | `0` discards without asking (`Z` still brings it back). Deleting a file that git does not know is always asked |
 | `git_words` | `1` | mark the part of a line that changed |
+
+**Pull requests and issues** (`H`, or `brash-git prs` and `brash-git issues`). They are read and changed with the program of each site, `gh` for
+GitHub and `glab` for GitLab, as whoever you are in it. The list says how the checks and the review of each are; `Enter` shows one with its checks,
+its text, what was said and its changes, and `H` on it comments, approves, asks for changes, merges, checks it out or closes it. `H` `n` pushes the
+branch and makes a new one, with its title in the first line.
+
+**Who wrote it** (`L` on a file or a piece, `brash-git blame FILE:LINE`, `brash-git history FILE`). Each line with its commit; `Enter` shows it, and `,` the
+file as it was before that commit, as many times as you want. `L` `l` is the history of only those lines.
+
+**With your AI** (`a`; see [your AI agents](#your-ai-agents)): `r` reviews what is staged, or the changes if nothing is, and puts its notes under
+each line (`x` forgets one); `c` commits with a message it writes in the style of your last ones, and you change; `e` on a commit explains it. In the box of
+a message, or of a new pull request, `Ctrl+R` writes it.
+
+### All your repositories
+
+`brash-repos` lists them with their branch, what is not committed (`+` staged, `~` changed, `?` new, `≡` stashes) and what is not pushed (`↑`) or pulled
+(`↓`), first those that need you. `Enter` opens one in `brash-git`, `c` goes there, `f` fetches all of them and `p` pulls one if it is a fast
+forward. They are the ones of the directories you work in and those beside them, or those in `repos = ~/code ~/work` of `[style]`.
+
+### Your AI agents
+
+brash works with the agents that are installed, `claude`, `qwen`, `agy`, `codex` and `gemini`, by running their commands. It has no key, talks to no
+service and shows no price: it is as if you had run them. **Nothing goes to them until you press the key**, what looks like a password is taken
+out, and with `ai_confirm` (on) you see what goes before it does. They are asked without tools and from an empty directory, so they can only answer; and what
+they answer never runs by itself.
+
+- `? the ten biggest files here` leaves the command on the line, and says over the bar what it does and what is dangerous in it. `Enter` runs it, as any other; `Esc` stops waiting.
+- `Alt+A`, or `brash-why`, explains the last output, and `?` in [block mode](#command-blocks) that of any command. `Enter` puts on the line what it
+  proposes, `Tab` chooses another and `a` asks it something more.
+- `brash-tell` writes the last output in the agent you have open in another pane of tmux, for you to add what you want and send it. `brash-tell why?` adds
+  the words, `brash-tell diff` gives your changes, `brash-tell notes.md` a file, and `brash-tell qwen` chooses which. If none is open, one is opened
+  beside. `a` in block mode gives that block.
+- `Alt+M`, or `brash-agents`, lists those that are open: `?` waits for you, `⏳` works, `✓` has ended. `Enter` goes to its pane, `t` tells it something and `x` ends it. When
+  one waits or ends, brash says so (with a bell, or as `notify` says), unless you have it in front.
+- When an agent ends, brash says which files changed while it was open. `brash-touched` shows it, and `x` takes back a piece, or a file on its name;
+  `X`, all of it. What you had changed before stays. To know it git makes a copy of the files in a directory of brash's, that is deleted after.
+- `brash-try claude,qwen add a dark theme` gives the task to each in a copy of the repository of its own (a worktree, in a branch `try/...`): in tmux in windows
+  where you can talk to them, outside it alone, able to change files and not to run commands. `brash-try` shows how they go; `Enter` shows what one did, `k`
+  brings it to your repository, staged, and `x` deletes it.
+- `brash-chats` lists the conversations that `claude`, `qwen` and `codex` keep, those of this directory first. `/` searches the titles, and `Enter` in the search looks
+  inside them too. `Enter` goes on with one where it was.
+- `\F{agents}` in a prompt says how many wait, work and have ended, and `\F{ai}` the context of the last conversation here and what `claude` says those of today cost.
+
+How each one is comes from what `claude` writes of itself, and for the others from what is on their pane of tmux: outside tmux they are only "open".
+
+| Option in `[style]` | Default | What |
+|---|---|---|
+| `ai` | `auto` | who is asked: the first installed, one of them, a command of yours that reads the question from its input, or `0`, nobody |
+| `ai_model` | | the model, as that agent calls it (a small one answers sooner) |
+| `ai_prefix` | `?` | what a line begins with, and a space, to ask for a command |
+| `ai_confirm` | `1` | see what is going to be sent |
+| `ai_timeout` | `120` | seconds it is waited for |
+| `agent_changes` | `1` | say what an agent changed |
+| `agent_notify` | `1` | say that one waits, or has ended |
+| `repos` | `auto` | the directories where `brash-repos` looks |
 
 ### See before running
 
@@ -1170,6 +1235,8 @@ beside = "alt+x"                                  # run the line in a pane besid
 git = "alt+g"                                     # brash-git
 clips = "alt+k"                                   # what was copied before
 ports = "alt+n"                                   # which program has each port
+why = "alt+a"                                     # your AI explains the last output
+agents = "alt+m"                                  # the AI agents that are open
 peek = "alt+i"                                    # what is in the file chosen in the list, or under the cursor
 ```
 
@@ -1829,6 +1896,8 @@ bar_command = "\W (\g) \$ "     # → project (main) $
 | `\F{swap}` | the swap in use out of the total: 0.5G/4.0G (empty without swap) | `memory` |
 | `\F{disk}` | the space in use out of the total in the filesystem of the current directory: 120G/500G | `memory` |
 | `\F{tmux}` | the session and the window of tmux: `work:2` (empty outside tmux) | `shell` |
+| `\F{agents}` | the [AI agents](#your-ai-agents) that wait for you, work and have ended: `1? 2⏳` | `changed_count`, `shell`, `staged_count` |
+| `\F{ai}` | the context of the last conversation with an agent here, and the cost of today: `claude 84k · $2.10 today` | `shell` |
 | `\F{windows}` | the [windows of tmux](#tmux), each with how it is: `1 brash · 2 make ⏳` (a click goes to one) | `shell` the current one, `jobs`, `exit_ok`, `exit_fail` by how it is, `path_short` the rest |
 | `\F{vram}` | the same for the video card: 1.2G/8.0G (AMD, from sysfs; NVIDIA, asking `nvidia-smi` in the background every 5 s; empty without a card that tells it) | `memory` |
 | `\Q` | how many processors the machine has: 8 | `cpus` |
@@ -2461,7 +2530,9 @@ python3 scripts/demo.py target/release/brash blocks output   # some of them
 | `src/banner.rs`, `src/fx.rs` | the logo and its animations |
 | `src/tmux.rs` | tmux: the name of the window, what each pane says of itself, the windows on the bar, the list of panes |
 | `src/beside.rs`, `src/grab.rs` | a line run in another pane; the output of another pane |
-| `src/magit.rs`, `src/magit/`, `src/gitrepo.rs` | `brash-git`: its keys, menus and screen; what it knows of a repository |
+| `src/magit.rs`, `src/magit/`, `src/gitrepo.rs` | `brash-git`: its keys, menus and screen; what it knows of a repository; pull requests, blame |
+| `src/ai.rs`, `src/ai/`, `src/assist.rs` | the AI agents: how they are asked, which are open, what they changed, their conversations; and what brash does with it |
+| `src/board.rs`, `src/repos.rs` | a list that keeps itself up to date; that of the repositories |
 | `src/extras.rs`, `src/live.rs` | the options of what follows, and how the bar uses it |
 | `src/impact.rs`, `src/calc.rs`, `src/ports.rs`, `src/picture.rs`, `src/shapes.rs` | what a command would touch, sums, ports, pictures, blocks of color |
 | `src/peek.rs`, `src/peek/` | what is in each kind of file, and its own screen |

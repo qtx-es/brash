@@ -7,8 +7,9 @@ const HELP: &[(&str, &[(&str, &str)])] = &[
     ("Move", &[("↑ ↓", "line by line"), ("n p", "next, previous heading"), ("⇥ → ←", "unfold, fold"), ("⇧⇥", "fold all sections"), ("space", "a page down"), ("/", "search"), ("⏎", "open: file, commit, stash"), ("q", "back, leave")]),
     ("Change", &[("s", "stage"), ("u", "unstage"), ("x", "discard, drop"), ("Z", "undo the last discard"), ("v", "choose lines, to s u x"), ("S U", "stage, unstage all"), ("e", "edit the file there"), ("i", "ignore")]),
     ("Commit", &[("c", "commit, amend, fixup"), ("b", "branches"), ("m", "merge"), ("r", "rebase, reword, drop"), ("A V", "cherry-pick, revert"), ("X", "reset"), ("t", "tags"), ("z", "stash")]),
-    ("Remotes", &[("P", "push"), ("F", "pull"), ("f", "fetch"), ("M", "remotes")]),
-    ("See", &[("l", "log"), ("d", "differences"), ("y", "copy"), ("$", "what git was told"), ("g", "read again"), ("!", "any git command")]),
+    ("Remotes", &[("P", "push"), ("F", "pull"), ("f", "fetch"), ("M", "remotes"), ("H", "pull requests, issues")]),
+    ("See", &[("l", "log"), ("L", "history of a file, blame"), ("d", "differences"), ("y", "copy"), ("$", "what git was told"), ("g", "read again"), ("!", "any git command")]),
+    ("Your AI", &[("a", "review, message, explain"), ("^R", "write the message")]),
     ("Stopped", &[("C", "continue, skip, abort"), ("o", "ours or theirs"), ("B", "bisect")]),
 ];
 
@@ -150,6 +151,7 @@ impl View {
     fn draw_rows(&mut self, at: Rect, buf: &mut Buffer) {
         let room = at.height as usize;
         self.page = room.saturating_sub(1).max(1);
+        self.wide = at.width as usize;
         let n = self.rows().len();
         let place = self.place_mut();
         place.cur = place.cur.min(n.saturating_sub(1));
@@ -227,6 +229,12 @@ impl View {
             Some(Kind::Hunk(..) | Kind::Line(..)) => vec![("s", "stage this piece"), ("x", "discard it"), ("v", "choose lines"), ("⏎", "edit there")],
             Some(Kind::Commit(_)) => vec![("⏎", "see"), ("⇥", "about"), ("r", "rebase, reword"), ("A", "pick"), ("V", "revert")],
             Some(Kind::Stash(_)) => vec![("⏎", "see"), ("z", "pop, apply"), ("x", "drop")],
+            Some(Kind::Note(_)) => vec![("⏎", "go to it"), ("e", "edit there"), ("x", "forget it")],
+            Some(Kind::Pull(_)) => vec![("⏎", "see"), ("H", "approve, merge, checkout...")],
+            Some(Kind::Issue(_)) => vec![("⏎", "see"), ("H", "comment, close, branch...")],
+            Some(Kind::Blame(_)) => vec![("⏎", "see the commit"), (",", "as it was before it"), ("e", "edit there")],
+            Some(Kind::Touched(..)) => vec![("x", "undo this"), ("X", "undo all"), ("e", "edit there")],
+            Some(Kind::Section("Review")) => vec![("x", "forget all"), ("⇥", "fold")],
             Some(Kind::Section("Untracked" | "Changes")) => vec![("s", "stage all of it"), ("⇥", "fold")],
             Some(Kind::Section("Staged")) => vec![("u", "unstage all of it"), ("⇥", "fold")],
             Some(Kind::Section("To push")) => vec![("P", "push"), ("⇥", "fold")],
@@ -234,6 +242,11 @@ impl View {
             Some(Kind::Section(_)) => vec![("⇥", "fold")],
             _ => vec![("n p", "next, previous")],
         };
+        match self.pages.last().map(|p| &p.of) {
+            Some(Of::Pull(_)) => h.insert(0, ("H", "approve, merge, checkout...")),
+            Some(Of::Issue(_)) => h.insert(0, ("H", "comment, close, branch...")),
+            _ => {}
+        }
         if self.pages.is_empty() {
             h.push(("c", "commit"));
             if self.repo.ahead > 0 {
@@ -252,6 +265,10 @@ impl View {
         if let Some(r) = &self.running {
             let turn = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"][(r.since.elapsed().as_millis() / 90) as usize % 10];
             let line = Line::from(vec![Span::styled(format!(" {turn} "), bold(th.warn)), Span::raw(cut(&r.what, at.width.saturating_sub(12) as usize)), Span::styled(format!("  {}s", r.since.elapsed().as_secs()), faint)]);
+            return put(buf, at.x, at.y, at.width, line);
+        }
+        if let Some(w) = &self.waiting {
+            let line = Line::from(vec![Span::styled(format!(" {} ", crate::ai::spinner(w.since)), bold(th.warn)), Span::raw(cut(&w.what, at.width.saturating_sub(24) as usize)), Span::styled(format!("  {}s · esc stops it", w.since.elapsed().as_secs()), faint)]);
             return put(buf, at.x, at.y, at.width, line);
         }
         if let Some((text, good, _)) = &self.said {
@@ -307,6 +324,9 @@ impl View {
     fn draw_message(&mut self, area: Rect, buf: &mut Buffer) {
         let th = crate::theme::colors();
         let faint = Style::default().dim();
+        let waits = self.waiting.as_ref().map(|w| format!("{} {}  {}s · esc stops it", crate::ai::spinner(w.since), w.what, w.since.elapsed().as_secs()));
+        let failed = self.said.as_ref().filter(|s| !s.1).map(|s| s.0.clone());
+        let who = self.options.ai.as_ref().ok().map(|w| w.name.clone());
         let Some(m) = self.message.as_mut() else { return };
         let lines: Vec<String> = m.text.iter().collect::<String>().split('\n').map(|l| l.replace('\t', "  ")).collect();
         let (row, col) = m.place();
@@ -323,7 +343,14 @@ impl View {
             .border_style(Style::default().fg(th.accent))
             .title_top(Line::from(Span::styled(cut(&format!(" {} ", m.title), room), bold(th.accent))))
             .title_top(Line::from(Span::styled(format!(" {subject}/50 "), Style::default().fg(if subject == 0 { th.border } else { color }))).right_aligned())
-            .title_bottom(Line::from(vec![Span::styled(" ^S ", bold(th.accent)), Span::styled("commit  ", faint), Span::styled("esc ", bold(th.accent)), Span::styled("leave it  ", faint), Span::styled("PgDn ", bold(th.accent)), Span::styled("the changes ", faint)]).right_aligned());
+            .title_bottom({
+                let mut keys = vec![(" ^S ", m.verb.to_string())];
+                if let Some(w) = who.filter(|_| area.width > 60) {
+                    keys.push(("^R ", format!("{w} writes it")));
+                }
+                keys.extend([("esc ", "leave it".to_string()), ("PgDn ", "the changes".to_string())]);
+                Line::from(keys.into_iter().flat_map(|(k, t)| [Span::styled(k, bold(th.accent)), Span::styled(format!("{t}  "), faint)]).collect::<Vec<_>>()).right_aligned()
+            });
         let at = Rect::new(area.x, area.y, w, h.min(area.height));
         block.render(at, buf);
         let rows = at.height.saturating_sub(2) as usize;
@@ -343,6 +370,10 @@ impl View {
                 }
             }
         }
+        if let Some(w) = waits.as_ref().or(failed.as_ref()).filter(|_| rows > 0) {
+            // (over the last row, that is empty but in a long message)
+            put(buf, at.x + 2, at.bottom() - 2, room as u16, Line::from(Span::styled(cut(w, room), Style::default().fg(if waits.is_some() { th.warn } else { th.error }))));
+        }
         if m.text.is_empty() && rows > 0 {
             put(buf, at.x + 3, at.y + 1, room as u16 - 1, Line::from(Span::styled("what this does, in a line; after a blank one, why", faint)));
         }
@@ -357,11 +388,20 @@ impl View {
 
     /// Show it on the alternate screen until it is left. The last thing that was copied.
     pub fn show(mut self, ask: &str) -> io::Result<Option<String>> {
-        use crossterm::terminal::{EnterAlternateScreen, LeaveAlternateScreen};
+        let rest = ask.trim().split_once(char::is_whitespace).map_or("", |r| r.1.trim());
         match ask.split_whitespace().next() {
+            Some(w @ ("prs" | "issues" | "review" | "blame" | "history")) => {
+                let step = match w {
+                    "prs" => self.list_pulls("open", ""),
+                    "issues" => self.list_issues(""),
+                    "review" => self.review(),
+                    _ => self.of_file(rest, w == "blame"),
+                };
+                self.act(step);
+            }
             // `brash-git log`, `brash-git commit`...
             Some("log") => {
-                let step = Step::Page(Page { title: "log".into(), log: Some((words(&["--"]), 300)), rows: Vec::new(), about: String::new() });
+                let step = Step::Page(Page { title: "log".into(), log: Some((words(&["--"]), 300)), rows: Vec::new(), about: String::new(), of: Of::Nothing });
                 self.act(step);
             }
             Some(w) => {
@@ -371,11 +411,24 @@ impl View {
                         let step = self.command(k);
                         self.act(step);
                     }
-                    None => self.say(format!("brash-git {w}? It knows log, commit, branch, stash, push, pull, fetch, merge, rebase, tag, diff and reset"), false),
+                    None => self.say(format!("brash-git {w}? It knows log, commit, branch, stash, push, pull, fetch, merge, rebase, tag, diff, reset, prs, issues, review, blame and history"), false),
                 }
             }
             None => {}
         }
+        self.on_screen()
+    }
+
+    /// The same, at what an agent changed.
+    pub fn show_changes(mut self, whose: &str, changes: crate::ai::touched::Changes) -> io::Result<(Option<String>, Option<crate::ai::touched::Changes>)> {
+        let step = self.touched_page(whose, changes);
+        self.act(step);
+        let copied = self.on_screen()?;
+        Ok((copied, self.left))
+    }
+
+    fn on_screen(&mut self) -> io::Result<Option<String>> {
+        use crossterm::terminal::{EnterAlternateScreen, LeaveAlternateScreen};
         crossterm::execute!(io::stdout(), EnterAlternateScreen)?;
         let result = self.run();
         crossterm::execute!(io::stdout(), LeaveAlternateScreen)?;
@@ -390,7 +443,8 @@ impl View {
         let mut dirty = true;
         loop {
             dirty |= self.tick();
-            if dirty || self.running.is_some() {
+            let busy = self.running.is_some() || self.waiting.is_some();
+            if dirty || busy {
                 terminal.draw(|f| {
                     let area = f.area();
                     self.draw(area, f.buffer_mut());
@@ -398,7 +452,7 @@ impl View {
                 dirty = false;
             }
             // (what ends in the background wakes this up)
-            let wait = if self.running.is_some() { 90 } else { 250 };
+            let wait = if busy { 90 } else { 250 };
             if !crate::wake::poll_event(wait)? {
                 continue;
             }

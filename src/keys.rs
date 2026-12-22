@@ -193,6 +193,9 @@ impl App {
         if self.ed.search.is_some() {
             return self.handle_search_key(key);
         }
+        if (key.code == KeyCode::Esc || key.code == KeyCode::Char('c') && key.modifiers == KeyModifiers::CONTROL) && self.stop_asking() {
+            return false;
+        }
         if self.recall.is_none() {
             if let Some(action) = self.config.keymap.action(&key) {
                 if self.run_key_action(action) {

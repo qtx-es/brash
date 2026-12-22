@@ -336,6 +336,8 @@ pub struct App {
     pub peek: Option<std::path::PathBuf>,
     /// `brash-git`, and what was asked for (the main loop shows it)
     pub magit: Option<String>,
+    /// what is asked to the agents, and what is known of them
+    pub assist: crate::assist::Assist,
     /// where `Alt+E` is: the block it goes through, and the place in it
     pub(crate) error_at: Option<(String, usize)>,
     /// the recipes already proposed
@@ -730,6 +732,7 @@ impl App {
             panel_room: 0,
             clips: Vec::new(),
             magit: None,
+            assist: Default::default(),
             error_at: None,
             offered: Default::default(),
             waiting: None,
@@ -1865,6 +1868,7 @@ impl App {
         }
         self.suggest(ended.code, self.running_body);
         self.suggest_resume(&parting);
+        self.agent_ended();
         self.offer_recipe(ended.code);
         self.note_run(ended.code, ended.ms);
         self.tell_ended(ended.code, ended.ms);
@@ -2282,7 +2286,7 @@ impl App {
         let old_git = self.git_info();
         let prev_last = self.last;
 
-        if !trimmed.contains('\n') && (self.do_sum(&trimmed) || self.own_command(&trimmed)) {
+        if !trimmed.contains('\n') && (self.do_sum(&trimmed) || self.do_question(&trimmed) || self.own_command(&trimmed)) {
             // (brash's own commands have no end to wait for: they are in the history panel from now)
             self.note_run(0, 0);
             return;
@@ -2490,6 +2494,7 @@ impl App {
     fn begin_run(&mut self, handle: PtyHandle, command: String, prev_last: Option<LastRun>, old_git: GitInfo) {
         self.pty_handle = Some(handle);
         self.forget_answers();
+        self.agent_begins(&command);
         self.running_command = command;
         self.running_cwd = self.cwd.clone();
         self.running_branch = self.git_branch.clone();

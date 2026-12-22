@@ -15,7 +15,7 @@ fn with(args: &[&str], flags: &[String], rest: &[&str]) -> Vec<String> {
 }
 
 fn said(args: Vec<String>, done: &str) -> Step {
-    Step::Git(vec![Op { args, input: None }], done.into())
+    Step::Git(vec![Op { tool: None, args, input: None }], done.into())
 }
 
 fn sure(question: String, step: Step) -> Step {
@@ -44,17 +44,17 @@ impl View {
         gitrepo::log(&self.top_dir, &[], 200, false).iter().map(|c| format!("{} {}", c.hash, visible(&c.subject))).collect()
     }
 
-    fn remote(&self) -> String {
+    pub(super) fn remote(&self) -> String {
         let from = self.repo.upstream.as_deref().and_then(|u| u.split_once('/')).map(|u| u.0.to_string());
         let all = gitrepo::remotes(&self.top_dir);
         from.filter(|r| all.contains(r)).or_else(|| all.iter().find(|r| *r == "origin").or(all.first()).cloned()).unwrap_or_default()
     }
 
-    fn message(&self, title: &str, text: &str, args: Vec<String>, then: Vec<Op>, done: &str, amend: bool) -> Step {
+    pub(super) fn message(&self, title: &str, text: &str, args: Vec<String>, then: Vec<Op>, done: &str, amend: bool) -> Step {
         let text: Vec<char> = if text.is_empty() { self.draft.clone() } else { text.trim_end().chars().collect() };
         // (at the end of the first line: where one goes on writing)
         let cursor = text.iter().position(|c| *c == '\n').unwrap_or(text.len());
-        Step::Write(Message { title: title.into(), text, cursor, args, then, done: done.into(), about: None, changes: self.changes(amend), top: 0 })
+        Step::Write(Message { title: title.into(), text, cursor, args, then, done: done.into(), about: None, changes: self.changes(amend), top: 0, verb: "commit", makes: None })
     }
 
     fn last_message(&self, of: &str) -> String {
@@ -68,6 +68,9 @@ impl View {
         let changed = self.repo.files.iter().any(|f| f.0 == Area::Unstaged);
         let here = self.commit_here();
         match c {
+            'a' => self.ai_menu(),
+            'H' => self.hub_menu(),
+            'L' => self.file_menu(),
             'c' => self.commit_menu(&branch, staged, changed),
             'b' => self.branch_menu(&branch, here),
             'l' => self.log_menu(),
@@ -262,9 +265,9 @@ impl View {
         let nothing = !staged;
         let fix = |then: bool| {
             move |f: &[String], h: &str| {
-                let mut ops = vec![Op { args: with(&["commit", "--fixup", h], f, &[]), input: None }];
+                let mut ops = vec![Op { tool: None, args: with(&["commit", "--fixup", h], f, &[]), input: None }];
                 if then {
-                    ops.push(Op { args: with(&QUIET, &[], &["-i", "--autosquash", "--autostash", &format!("{h}~1")]), input: None });
+                    ops.push(Op { tool: None, args: with(&QUIET, &[], &["-i", "--autosquash", "--autostash", &format!("{h}~1")]), input: None });
                 }
                 if nothing && !f.iter().any(|f| f == "--all") { Step::Fail("nothing is staged to put in it (s)".into()) } else { Step::Git(ops, if then { format!("it is in {h} now") } else { format!("a fixup of {h}: r a puts it in its place") }) }
             }
@@ -358,7 +361,7 @@ impl View {
         let file = self.chosen_files().and_then(|(_, f)| f.first().map(|f| f.path.clone()));
         let all = self.revisions();
         // (a list is a screen, and that is not made by a menu)
-        let list = |title: &str, args: &[&str]| Step::Page(Page { title: title.into(), log: Some((words(args), 300)), rows: Vec::new(), about: String::new() });
+        let list = |title: &str, args: &[&str]| Step::Page(Page { title: title.into(), log: Some((words(args), 300)), rows: Vec::new(), about: String::new(), of: Of::Nothing });
         let mut m = Menu::new("Log")
             .item('l', "of this branch", move |_| list("log", &["--"]))
             .item('a', "of all the branches", move |_| list("log of all", &["--all", "--"]))
@@ -490,7 +493,7 @@ impl View {
             .item('a', "put the fixups in their place (autosquash)", move |_| said(with(&QUIET, &[], &["-i", "--autosquash", "--autostash", &base]), "the fixups are in their place"));
         if let Some((h, text, subject)) = reword {
             // (`amend!` is how git writes a fixup that only has another message)
-            let onto = Op { args: with(&QUIET, &[], &["-i", "--autosquash", "--autostash", &format!("{h}~1")]), input: None };
+            let onto = Op { tool: None, args: with(&QUIET, &[], &["-i", "--autosquash", "--autostash", &format!("{h}~1")]), input: None };
             let mut step = self.message(&format!("Another message for {h}"), &text, words(&["commit", "--only", "--allow-empty", "--no-verify", "-F", "-"]), vec![onto], "it has another message", false);
             if let Step::Write(w) = &mut step {
                 w.changes = Vec::new();

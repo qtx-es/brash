@@ -173,6 +173,41 @@ pub fn parse(text: &str) -> Option<Node> {
     None
 }
 
+impl Node {
+    /// What has this name in it.
+    pub fn get(&self, key: &str) -> Option<&Node> {
+        match &self.value {
+            Value::Object(all) => all.iter().find(|n| n.key.as_deref() == Some(key)),
+            _ => None,
+        }
+    }
+
+    pub fn items(&self) -> &[Node] {
+        match &self.value {
+            Value::Array(all) | Value::Object(all) => all,
+            Value::Leaf(_) => &[],
+        }
+    }
+
+    /// A string as it reads, or a number, `true`... as they are written. Nothing for `null`.
+    pub fn text(&self) -> String {
+        match &self.value {
+            Value::Leaf(s) if s == "null" => String::new(),
+            Value::Leaf(s) => unquoted(s),
+            _ => String::new(),
+        }
+    }
+
+    /// The text of what has this name in it (`author.login`: inside of that).
+    pub fn say(&self, path: &str) -> String {
+        path.split('.').try_fold(self, |n, k| n.get(k)).map(Node::text).unwrap_or_default()
+    }
+
+    pub fn number(&self, path: &str) -> f64 {
+        self.say(path).parse().unwrap_or(0.0)
+    }
+}
+
 // ── looking at it ───────────────────────────────────────────────────────────
 
 /// A row of a tree that is drawn elsewhere.

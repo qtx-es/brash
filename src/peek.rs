@@ -108,6 +108,12 @@ impl Found {
 
 // ── styles ──────────────────────────────────────────────────────────────────
 
+/// A text in Markdown, as it is meant to look.
+pub fn markdown_lines(source: &str, cols: usize) -> Vec<Line<'static>> {
+    let lines: Vec<String> = source.lines().map(str::to_string).collect();
+    text::marked(&lines, crate::secrets::Hider::new(false), cols, 20_000)
+}
+
 fn accent() -> Style {
     Style::default().fg(crate::theme::colors().accent)
 }

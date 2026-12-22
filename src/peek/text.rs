@@ -413,9 +413,18 @@ fn wrapped(spans: Vec<Span<'static>>, room: usize, first: Span<'static>, rest: &
 
 pub fn markdown(ask: &Ask, head: &[u8], whole: u64) -> Found {
     let source = first_lines(head, whole);
-    let mut hider = crate::secrets::Hider::new(!ask.secrets);
-    let room = ask.cols;
-    let most = if ask.full { MOST_LINES } else { ask.rows };
+    let hider = crate::secrets::Hider::new(!ask.secrets);
+    let out = marked(&source, hider, ask.cols, if ask.full { MOST_LINES } else { ask.rows });
+    if out.is_empty() {
+        return Found::lines(shown(ask, &source), crate::impact::bytes(whole));
+    }
+    let words = decoded(head).split_whitespace().count();
+    let about = if head.len() as u64 >= whole { format!("Markdown · {} · {}", many(words, "word"), crate::impact::bytes(whole)) } else { format!("Markdown · {}", crate::impact::bytes(whole)) };
+    Found::lines(out, about)
+}
+
+/// Markdown as it is meant to look, in `room` columns and about `most` rows.
+pub fn marked(source: &[String], mut hider: crate::secrets::Hider, room: usize, most: usize) -> Vec<Line<'static>> {
     let mut out: Vec<Line<'static>> = Vec::new();
     let mut code: Option<&'static Lang> = None;
     let (mut fenced, mut inside, mut hidden) = (false, false, false);
@@ -511,12 +520,7 @@ pub fn markdown(ask: &Ask, head: &[u8], whole: u64) -> Found {
     while out.last().is_some_and(|l| l.width() == 0) {
         out.pop();
     }
-    if out.is_empty() {
-        return Found::lines(shown(ask, &source), crate::impact::bytes(whole));
-    }
-    let words = decoded(head).split_whitespace().count();
-    let about = if head.len() as u64 >= whole { format!("Markdown · {} · {}", many(words, "word"), crate::impact::bytes(whole)) } else { format!("Markdown · {}", crate::impact::bytes(whole)) };
-    Found::lines(out, about)
+    out
 }
 
 // ── logs ────────────────────────────────────────────────────────────────────

@@ -410,6 +410,27 @@ pub const TOPICS: &[Topic] = &[
         }],
     },
     Topic {
+        name: "AI agents",
+        group: RUNNING,
+        about: "The agents you have (claude, qwen, agy...): a command from words, why it failed, which wait for you.",
+        pages: &[
+            Page {
+                title: "Ask from the line",
+                text: "A line that begins with ? asks the agent you have installed for a command. It is left on the line: you read it and press Enter. Alt+A explains why the last one failed; you see what is sent before it goes.",
+                keys: &[("? words", "the command that does it"), ("Alt+A", "why did it fail"), ("a  in brash-git", "review, write the message")],
+                demo: &[Type("? the biggest files here"), Run, Out("~ claude is thinking · 2s"), Pause(700), Out(" The ten biggest, sorted by size"), Type("du -ah . | sort -rh | head")],
+                example: "? the biggest files here",
+            },
+            Page {
+                title: "The ones that are open",
+                text: "Alt+M lists the agents that are open and which wait for your answer; brash tells you when one does. When one ends you know what it changed, and brash-touched takes back what you do not want.",
+                keys: &[("Alt+M", "the agents"), ("brash-tell", "give one the last output"), ("brash-touched", "what it changed"), ("brash-chats", "go on with a conversation"), ("brash-try", "one task, several agents")],
+                demo: &[Key("Alt+M"), Out("* ▌ claude  ? waits for you   84k  ~/repos/api"), Out("   qwen    ⏳ works        12k  ~/repos/web"), Pause(600), Key("Enter")],
+                example: "brash-agents",
+            },
+        ],
+    },
+    Topic {
         name: "A shell that stays",
         group: RUNNING,
         about: "One shell runs everything: variables, source and jobs stay. Ctrl+Z, fg, bg and a list of jobs.",

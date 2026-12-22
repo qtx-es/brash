@@ -634,8 +634,8 @@ pub fn check_format(fmt: &str, allow_command: bool, segments: &[String]) -> Vec<
                         // \F, or \F{vram} for the video card
                         if chars.get(i) == Some(&'{') {
                             match brace_arg(&chars, i) {
-                                Some((arg, next)) if matches!(arg.as_str(), "vram" | "swap" | "disk" | "tmux" | "windows") => i = next,
-                                _ => out.push("\\F{what}: it is vram, swap, disk, tmux or windows".to_string()),
+                                Some((arg, next)) if matches!(arg.as_str(), "vram" | "swap" | "disk" | "tmux" | "windows" | "agents" | "ai") => i = next,
+                                _ => out.push("\\F{what}: it is vram, swap, disk, tmux, windows, agents or ai".to_string()),
                             }
                         }
                     }
@@ -905,7 +905,7 @@ fn expand_with(fmt: &str, ctx: &PromptCtx, banner: bool) -> Prompt {
             'k' => b.push(&crate::sysinfo::uptime(), Role::Uptime),
             'F' => match brace_arg(&chars, i) {
                 // \F{vram}: the memory of the video card; \F{swap}; \F{disk}: the filesystem of the directory
-                Some((arg, next)) if matches!(arg.as_str(), "vram" | "swap" | "disk" | "tmux" | "windows") => {
+                Some((arg, next)) if matches!(arg.as_str(), "vram" | "swap" | "disk" | "tmux" | "windows" | "agents" | "ai") => {
                     let text = match arg.as_str() {
                         "vram" => crate::sysinfo::vram(),
                         "swap" => crate::sysinfo::swap(),
@@ -913,6 +913,22 @@ fn expand_with(fmt: &str, ctx: &PromptCtx, banner: bool) -> Prompt {
                             for s in crate::tmux::windows() {
                                 b.push(&s.text, s.role);
                             }
+                            i = next;
+                            continue;
+                        }
+                        "agents" => {
+                            use crate::ai::live::State;
+                            for (k, (text, state)) in crate::ai::live::on_the_bar(ctx.cwd).into_iter().enumerate() {
+                                if k > 0 {
+                                    b.push(" ", Role::Plain);
+                                }
+                                b.push(&text, if state == State::Asks { Role::ChangedCount } else if state == State::Rests { Role::StagedCount } else { Role::Shell });
+                            }
+                            i = next;
+                            continue;
+                        }
+                        "ai" => {
+                            b.push(&crate::ai::live::used_on_the_bar(ctx.cwd), Role::Shell);
                             i = next;
                             continue;
                         }
