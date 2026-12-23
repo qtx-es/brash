@@ -35,6 +35,7 @@ mod completion;
 mod executor;
 mod external;
 mod find;
+mod frame;
 mod fx;
 mod gallery;
 mod diff;
@@ -85,6 +86,7 @@ mod links;
 mod live;
 mod multiline;
 mod net;
+mod notes;
 mod panel;
 mod audit;
 mod bang;
@@ -137,16 +139,24 @@ fn make_terminal() -> io::Result<Term> {
 /// The live area from `row` down, where the cursor has just been put (`None`: the terminal is asked where it is).
 fn terminal_at(row: Option<u16>) -> io::Result<Term> {
     Terminal::with_options(
-        safe_backend::SafeBackend::new(CrosstermBackend::new(io::stdout()), row.map(|y| ratatui::layout::Position { x: 0, y })),
+        safe_backend::SafeBackend::new(CrosstermBackend::new(io::stdout()), row.map(|y| ratatui::layout::Position { x: 0, y })).inside(frame::inset()),
         TerminalOptions { viewport: Viewport::Inline(VIEW_H_NOW.load(Ordering::Relaxed)) },
     )
+}
+
+/// Clear from `row` down, and leave the cursor there.
+fn wipe_from(terminal: &mut Term, row: u16) -> io::Result<()> {
+    let backend = terminal.backend_mut();
+    backend.set_cursor_position((0, row))?;
+    backend.clear_region(ratatui::backend::ClearType::AfterCursor)?;
+    Backend::flush(backend)
 }
 
 /// Change the height of the live area (the bar grows/shrinks with the input).
 /// Growing at the bottom of the screen pushes the bar's top edge up; shrinking keeps the
 /// bar's bottom edge where it was.
 fn resize_view(terminal: &mut Term, want: u16, fill_row: &mut Option<u16>) -> io::Result<()> {
-    let rows = crossterm::terminal::size().map(|(_, r)| r).unwrap_or(24);
+    let rows = frame::size().map(|(_, r)| r).unwrap_or(24);
     let area = terminal.get_frame().area();
     let (old_top, old_h) = (area.y, area.height);
     if want == old_h {
@@ -154,11 +164,7 @@ fn resize_view(terminal: &mut Term, want: u16, fill_row: &mut Option<u16>) -> io
     }
     let anchored = old_top + old_h >= rows; // bar sits on the last row of the screen
     let mut out = io::stdout();
-    execute!(
-        out,
-        cursor::MoveTo(0, old_top),
-        crossterm::terminal::Clear(crossterm::terminal::ClearType::FromCursorDown)
-    )?;
+    wipe_from(terminal, old_top)?;
     let mut new_top = old_top;
     if want < old_h && anchored {
         if fill_row.is_some() {
@@ -167,11 +173,15 @@ fn resize_view(terminal: &mut Term, want: u16, fill_row: &mut Option<u16>) -> io
         } else {
             // pull the text above down so no blank gap opens over the bar
             let delta = old_h - want;
-            write!(out, "\x1b[{}T", delta)?;
+            if frame::on() {
+                terminal.backend_mut().scroll_region_down(0..rows, delta)?;
+            } else {
+                write!(out, "\x1b[{}T", delta)?;
+            }
             new_top = old_top + delta;
         }
     }
-    execute!(out, cursor::MoveTo(0, new_top))?;
+    execute!(out, frame::at(0, new_top))?;
     VIEW_H_NOW.store(want, Ordering::Relaxed);
     *terminal = terminal_at(Some(new_top))?;
     if want > old_h {
@@ -222,9 +232,11 @@ fn flush_scrollback(
         // clear the screen; only an explicit `clear` also wipes the scrollback
         write!(out, "{}", if startup { "\x1b[2J" } else { "\x1b[2J\x1b[3J" })?;
         // park the cursor so the live bar sits at the bottom of the screen
-        let rows = crossterm::terminal::size().map(|(_, r)| r).unwrap_or(24);
+        let rows = frame::size().map(|(_, r)| r).unwrap_or(24);
+        frame::forget();
+        frame::paint(app)?;
         let top = rows.saturating_sub(VIEW_H_NOW.load(Ordering::Relaxed));
-        execute!(out, cursor::MoveTo(0, top))?;
+        execute!(out, frame::at(0, top))?;
         out.flush()?;
         *terminal = terminal_at(Some(top))?;
         *fill_row = Some(0);
@@ -774,6 +786,10 @@ fn in_the_terminal(terminal: &mut Term, app: &mut App, fill_row: &mut Option<u16
     snap_to_live(terminal, app)?;
     terminal.clear()?;
     mouse_reporting(false);
+    let framed = frame::on();
+    if framed {
+        frame::lift(top)?;
+    }
     let exit_code = run_passthrough(command, cwd);
     if app.config.fixed_bar {
         mouse_reporting(true);
@@ -782,7 +798,16 @@ fn in_the_terminal(terminal: &mut Term, app: &mut App, fill_row: &mut Option<u16
     // is where it started (`top`), plus the line break before it and the one after.
     // The text above is untouched, so keep the layout: bar back in place, and the check
     // mark goes right under the command instead of leaving a gap.
-    let (_, cy) = cursor::position().unwrap_or((0, 0));
+    let (cx, cy) = cursor::position().unwrap_or((0, 0));
+    if framed {
+        (app.term_cols, app.term_rows) = frame::back(&app.config)?;
+        if cy == top + 2 {
+            repaint(terminal, app, fill_row)?;
+        } else {
+            frame_again(terminal, fill_row, (cx, cy))?;
+        }
+        return Ok(exit_code);
+    }
     if fill_row.is_some() && cy == top + 2 {
         execute!(
             io::stdout(),
@@ -795,6 +820,15 @@ fn in_the_terminal(terminal: &mut Term, app: &mut App, fill_row: &mut Option<u16
     }
     *terminal = make_terminal()?;
     Ok(exit_code)
+}
+
+/// The frame around what a program left on the screen, which ends at `cursor`, and the bar below.
+fn frame_again(terminal: &mut Term, fill_row: &mut Option<u16>, cursor: (u16, u16)) -> io::Result<()> {
+    *fill_row = None;
+    // (it may not fit any more)
+    let row = if frame::on() { Some(frame::put_back(cursor, VIEW_H_NOW.load(Ordering::Relaxed))?) } else { None };
+    *terminal = terminal_at(row)?;
+    Ok(())
 }
 
 /// Open the line, or a text, in the editor.
@@ -846,7 +880,7 @@ fn on_own_screen<T>(terminal: &mut Term, app: &mut App, view: impl FnOnce() -> i
         mouse_reporting(true);
     }
     // the main screen is as it was: only the bar is drawn again
-    execute!(io::stdout(), cursor::MoveTo(0, top), crossterm::terminal::Clear(crossterm::terminal::ClearType::FromCursorDown))?;
+    wipe_from(terminal, top)?;
     *terminal = terminal_at(Some(top))?;
     app.painted = None;
     taken
@@ -1063,7 +1097,8 @@ fn sync_panel(terminal: &mut Term, app: &mut App) -> io::Result<()> {
             (x, y, &reg.buf.content()[i])
         }))?;
         Backend::flush(terminal.backend_mut())?;
-        if let Some(data) = seen.and_then(|(p, at)| p.to_write(at)) {
+        let (dx, dy) = frame::inset();
+        if let Some(data) = seen.and_then(|(p, at)| p.to_write(Rect { x: at.x + dx, y: at.y + dy, ..at })) {
             io::stdout().write_all(&data)?;
         }
         // the one of before is not on the screen any more
@@ -1182,6 +1217,11 @@ fn block_key(terminal: &mut Term, app: &mut App, k: crossterm::event::KeyEvent, 
                 Ok(false) => app.show_toast("no longer pinned"),
                 Err(e) => app.show_toast(e),
             }
+            return Ok(true);
+        }
+        KeyCode::Char('n') if !ctrl => {
+            snap_to_live(terminal, app)?;
+            app.begin_note(i);
             return Ok(true);
         }
         KeyCode::Char('x') if !ctrl => {
@@ -1735,7 +1775,7 @@ fn mouse_reporting(on: bool) {
 /// old screen into the scrollback) with the last lines of history re-wrapped to the new
 /// width, and the bar is anchored again on the last rows.
 fn repaint(terminal: &mut Term, app: &App, fill_row: &mut Option<u16>) -> io::Result<()> {
-    let (cols, rows) = crossterm::terminal::size()?;
+    let (cols, rows) = frame::size()?;
     let cols = cols.max(1);
     let want = ui::view_height(app, cols, rows);
     let avail = rows.saturating_sub(want); // rows above the bar
@@ -1743,7 +1783,16 @@ fn repaint(terminal: &mut Term, app: &App, fill_row: &mut Option<u16>) -> io::Re
     let total = region(app, cols, avail, 0).total;
     let buf = region(app, cols, avail, 0).buf;
 
-    let mut out = io::stdout();
+    VIEW_H_NOW.store(want, Ordering::Relaxed);
+    if frame::on() {
+        // (the frame may be another than the one this terminal was made for, or have been written over)
+        frame::forget();
+        *terminal = terminal_at(Some(avail))?;
+        frame::paint(app)?;
+    } else if terminal.size()?.width != cols {
+        execute!(io::stdout(), cursor::MoveTo(0, avail))?;
+        *terminal = terminal_at(Some(avail))?;
+    }
     if avail > 0 {
         terminal.backend_mut().draw(
             buf.content().iter().enumerate().map(|(i, c)| {
@@ -1754,12 +1803,7 @@ fn repaint(terminal: &mut Term, app: &App, fill_row: &mut Option<u16>) -> io::Re
         Backend::flush(terminal.backend_mut())?;
     }
     // wipe the old bar area and put a fresh one on the last rows
-    execute!(
-        out,
-        cursor::MoveTo(0, avail),
-        crossterm::terminal::Clear(crossterm::terminal::ClearType::FromCursorDown)
-    )?;
-    VIEW_H_NOW.store(want, Ordering::Relaxed);
+    wipe_from(terminal, avail)?;
     *terminal = terminal_at(Some(avail))?;
     *fill_row = if total < avail as usize { Some(total as u16) } else { None };
     Ok(())
@@ -1960,6 +2004,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // queue grew by gigabytes in seconds.
     let (pty_tx, pty_rx) = mpsc::sync_channel::<BrashEvent>(PTY_QUEUE);
     let mut app = App::new(cols, rows, pty_tx);
+    (app.term_cols, app.term_rows) = frame::fit(&app.config, (cols, rows));
     app.cell = cell_size();
     // `fixed_bar`: the wheel is brash's, to scroll the output while the bar stays
     if app.config.fixed_bar {
@@ -2045,6 +2090,13 @@ fn leave(terminal: &mut Term, app: &mut App, fill_row: &mut Option<u16>) -> io::
         repaint(terminal, app, fill_row)?;
     }
     terminal.draw(|f| ui::render(f, app))?;
+    if frame::on() {
+        // the frame stays too, whole, and the shell goes on below it
+        frame::paint(app)?;
+        let last = crossterm::terminal::size()?.1.saturating_sub(1);
+        execute!(io::stdout(), cursor::MoveTo(0, last), cursor::Show)?;
+        return write!(io::stdout(), "\r\n");
+    }
     let area = terminal.get_frame().area();
     // the last row of the live area is an empty one when there is a bottom margin; without it the
     // last row is the bar's own, and the line break gives the shell a row of its own below
@@ -2097,6 +2149,9 @@ fn run_loop(
     let mut held = false; // the terminal was told to wait for the end of what is painted
     let mut relay_top: u16 = 0; // where the bar was when a full-screen program took over
     let mut relay_resized = false;
+    let mut relay_size = (0, 0);
+    let mut relay_frame = false; // there was a frame when it did
+    let mut relay_begun = false; // (with a frame) it has written something
     let mut title = tmux::Title::new(app.config.tmux_title, app.config.tmux.state, &app.config.tmux_mark);
     let shows_progress = progress::terminal_shows_it(&|k| std::env::var(k).ok());
     let mut sent_progress: Option<u8> = None;
@@ -2222,6 +2277,15 @@ fn run_loop(
             out.flush()?;
         }
 
+        // the options of the frame changed: another one, or none
+        if !app.relay.active && !app.relay.starting && !app.relay.finish && pending_resize.is_none() && frame::is_another(&app.config) {
+            (app.term_cols, app.term_rows) = frame::fit(&app.config, crossterm::terminal::size()?);
+            if let Some(ref h) = app.pty_handle {
+                h.resize(app.term_cols, app.term_rows);
+            }
+            app.repaint = true;
+        }
+
         // While a full-screen program owns the terminal we draw nothing ourselves.
         // repaint once the window stopped changing size (dragging sends a burst of events)
         if let Some(t) = pending_resize {
@@ -2250,10 +2314,15 @@ fn run_loop(
             // from what brash remembers; moving the text up and down would leave empty rows in
             // the terminal's scrollback
             app.refresh_pin();
-            if std::mem::take(&mut app.repaint) || app.config.bar_name() != shown_bar {
+            if std::mem::take(&mut app.repaint) || app.noting.is_some() || app.config.bar_name() != shown_bar {
                 shown_bar = app.config.bar_name().to_string();
                 snap_to_live(terminal, app)?;
                 flush_scrollback(terminal, app, &mut fill_row)?;
+                if let Some((number, note)) = app.noting.take() {
+                    if let Some(i) = app.blocks.numbered(number) {
+                        app.blocks.set_note(i, &note, &mut app.history);
+                    }
+                }
                 repaint(terminal, app, &mut fill_row)?;
                 last_sig = None;
             }
@@ -2314,13 +2383,17 @@ fn run_loop(
                 let drawn = terminal.draw(|f| ui::render(f, app)).map(|_| ());
                 // Park the (hidden) real cursor on the input row so a resize can find the viewport.
                 let area = terminal.get_frame().area();
-                let parked = execute!(io::stdout(), cursor::MoveTo(0, area.y + ui::CURSOR_ROW));
+                let parked = execute!(io::stdout(), frame::at(0, area.y + ui::CURSOR_ROW));
                 execute!(io::stdout(), crossterm::terminal::EndSynchronizedUpdate)?;
                 drawn?;
                 parked?;
                 last_sig = Some(sig);
                 frames = if had_output && last_frame.elapsed() < 3 * FRAME { frames + 1 } else { 0 };
                 last_frame = std::time::Instant::now();
+            }
+            if frame::paint(app)? {
+                let area = terminal.get_frame().area();
+                execute!(io::stdout(), frame::at(0, area.y + ui::CURSOR_ROW))?;
             }
             flushed?;
         } else {
@@ -2356,16 +2429,27 @@ fn run_loop(
             let top = terminal.get_frame().area().y;
             relay_top = top;
             relay_resized = false;
+            relay_size = crossterm::terminal::size()?;
+            (relay_frame, relay_begun) = (frame::on(), false);
+            if let Some(h) = app.pty_handle.as_ref().filter(|_| relay_frame) {
+                h.resize(relay_size.0, relay_size.1);
+            }
+            wipe_from(terminal, top)?;
             execute!(
                 io::stdout(),
-                cursor::MoveTo(0, top),
-                crossterm::terminal::Clear(crossterm::terminal::ClearType::FromCursorDown),
                 cursor::Show,
                 // pastes and focus reports are the program's to ask for (it turns them on itself if it wants
                 // them); otherwise `\e[I` / `\e[O` reach it as text (`ssh` shows them as `^[[I^[[O`)
                 event::DisableBracketedPaste,
                 event::DisableFocusChange
             )?;
+        }
+        // one that uses the alternate screen leaves the frame where it is, under it; any other needs this screen whole
+        if relay_frame && !relay_begun && !(app.relay.header.is_empty() && app.relay.out.is_empty()) {
+            relay_begun = true;
+            if !app.relay.header.is_empty() || !app.relay.used_alt {
+                frame::lift(relay_top)?;
+            }
         }
         if !app.relay.header.is_empty() {
             let mut out = io::stdout();
@@ -2392,20 +2476,25 @@ fn run_loop(
             }
             app.relay.in_alt = false;
             app.relay.app_cursor = false;
-            if app.relay.used_alt {
+            if std::mem::take(&mut relay_frame) {
+                let cursor = cursor::position().unwrap_or((0, 0));
+                (app.term_cols, app.term_rows) = frame::back(&app.config)?;
+                if app.relay.used_alt || !relay_begun {
+                    repaint(terminal, app, &mut fill_row)?;
+                } else {
+                    frame_again(terminal, &mut fill_row, cursor)?;
+                }
+            } else if app.relay.used_alt {
                 // The program lived on the alternate screen, so the main screen is as we left it:
                 // put the bar back where it was and keep the layout (no gap before the check mark).
-                execute!(
-                    io::stdout(),
-                    cursor::MoveTo(0, relay_top),
-                    crossterm::terminal::Clear(crossterm::terminal::ClearType::FromCursorDown)
-                )?;
+                wipe_from(terminal, relay_top)?;
+                *terminal = terminal_at(Some(relay_top))?;
             } else {
                 // it wrote on the main screen (a program run by the persistent shell): the bar
                 // goes below what it left
                 fill_row = None;
+                *terminal = terminal_at(None)?;
             }
-            *terminal = terminal_at(app.relay.used_alt.then_some(relay_top))?;
             if relay_resized {
                 // the window changed size meanwhile: what we remember is no longer valid
                 fill_row = None;
@@ -2451,9 +2540,11 @@ fn run_loop(
             }
             // (nobody reads the resize events now: look at the size)
             if let Ok((new_cols, new_rows)) = crossterm::terminal::size() {
-                if (new_cols, new_rows) != (app.term_cols, app.term_rows) {
-                    app.term_cols = new_cols;
-                    app.term_rows = new_rows;
+                if (new_cols, new_rows) != relay_size {
+                    relay_size = (new_cols, new_rows);
+                    if !relay_frame {
+                        (app.term_cols, app.term_rows) = frame::fit(&app.config, relay_size);
+                    }
                     app.cell = cell_size();
                     if let Some(ref h) = app.pty_handle {
                         h.resize(new_cols, new_rows);
@@ -2463,7 +2554,7 @@ fn run_loop(
             }
         } else if wake::poll_event(poll_ms)? {
             // (a burst of wheel events is one scroll: the screen is painted once, not once each)
-            let mut next = Some(event::read()?);
+            let mut next = Some(read_event()?);
             app.last_activity = std::time::Instant::now();
             while let Some(event) = next.take() {
             let is_mouse = matches!(event, Event::Mouse(_));
@@ -2477,7 +2568,7 @@ fn run_loop(
                     // (a drag reports every cell the mouse crosses: only where it got to counts)
                     let mut last = m;
                     while event::poll(Duration::ZERO)? {
-                        match event::read()? {
+                        match read_event()? {
                             Event::Mouse(m2) if matches!(m2.kind, crossterm::event::MouseEventKind::Drag(crossterm::event::MouseButton::Left)) => last = m2,
                             other => {
                                 next = Some(other);
@@ -2490,7 +2581,7 @@ fn run_loop(
                 Event::Mouse(m) if app.config.fixed_bar && !app.relay.active && wheel_delta(&m).is_some() => {
                     let mut delta = wheel_delta(&m).unwrap_or(0);
                     while event::poll(Duration::ZERO)? {
-                        match event::read()? {
+                        match read_event()? {
                             Event::Mouse(m2) if wheel_delta(&m2).is_some() => delta += wheel_delta(&m2).unwrap_or(0),
                             other => {
                                 next = Some(other);
@@ -2561,15 +2652,18 @@ fn run_loop(
                     app.close_recall(None);
                     app.palette = None;
                     (app.panel_sig, app.panel_top) = (None, None);
-                    app.term_cols = new_cols;
-                    app.term_rows = new_rows;
                     app.cell = cell_size();
-                    if let Some(ref h) = app.pty_handle {
-                        h.resize(new_cols, new_rows);
-                    }
                     if app.relay.active {
                         relay_resized = true;
+                        relay_size = (new_cols, new_rows);
+                        if let Some(ref h) = app.pty_handle {
+                            h.resize(new_cols, new_rows);
+                        }
                         continue; // the program redraws itself; nothing of ours is on screen
+                    }
+                    (app.term_cols, app.term_rows) = frame::fit(&app.config, (new_cols, new_rows));
+                    if let Some(ref h) = app.pty_handle {
+                        h.resize(app.term_cols, app.term_rows);
                     }
                     pending_resize = Some(std::time::Instant::now());
                 }
@@ -2614,6 +2708,11 @@ fn run_loop(
 
     leave(terminal, app, &mut fill_row)?;
     Ok(app.quit.unwrap_or(0))
+}
+
+/// What the keyboard, the mouse or the window did, with the mouse where the inside of the frame sees it.
+fn read_event() -> io::Result<Event> {
+    event::read().map(frame::inside)
 }
 
 /// Wait up to `ms` for the keyboard (the terminal) to have something, and read it as it comes. The

@@ -88,6 +88,8 @@ pub struct Match {
     pub command: String,
     /// its last run (in the scope), if it is known
     pub run: Option<Run>,
+    /// what was written about it (`brash-note`)
+    pub note: Option<String>,
     /// the characters of the command that matched
     pub hits: Vec<usize>,
 }
@@ -153,6 +155,7 @@ pub struct Panel {
     commands: Vec<String>,
     /// the runs of each command, the last first
     runs: HashMap<String, Vec<Run>>,
+    notes: HashMap<String, String>,
     cwd: String,
     repo: Option<String>,
     /// the best first
@@ -172,15 +175,29 @@ impl Panel {
             by_command.entry(run.command.clone()).or_default().push(run);
         }
         let query = saved.0.iter().collect::<String>().trim().to_string();
-        let mut panel = Panel { query, scope: Scope::All, commands, runs: by_command, cwd: cwd.to_string(), repo, matches: Vec::new(), selected: 0, saved };
+        let mut panel = Panel { query, scope: Scope::All, commands, runs: by_command, notes: HashMap::new(), cwd: cwd.to_string(), repo, matches: Vec::new(), selected: 0, saved };
         panel.search();
         panel
+    }
+
+    /// With the notes of the commands, that are looked in too.
+    pub fn with_notes(mut self, notes: HashMap<String, String>) -> Panel {
+        self.notes = notes;
+        self.search();
+        self
     }
 
     pub fn search(&mut self) {
         let mut found: Vec<((bool, usize), Match)> = Vec::new();
         for command in &self.commands {
-            let Some((rank, hits)) = score(command, &self.query) else { continue };
+            let note = self.notes.get(command);
+            // (words that the command does not have may be in its note)
+            let found_in = score(command, &self.query).or_else(|| {
+                let (rank, mut hits) = score(&format!("{command} {}", note?), &self.query)?;
+                hits.retain(|h| *h < command.chars().count());
+                Some((rank, hits))
+            });
+            let Some((rank, hits)) = found_in else { continue };
             let mut runs = self.runs.get(command).into_iter().flatten();
             let run = match (self.scope, &self.repo) {
                 (Scope::All, _) => runs.next(),
@@ -191,7 +208,7 @@ impl Panel {
             if self.scope != Scope::All && run.is_none() {
                 continue;
             }
-            found.push((rank, Match { command: command.clone(), run: run.cloned(), hits }));
+            found.push((rank, Match { command: command.clone(), run: run.cloned(), note: note.cloned(), hits }));
         }
         // (stable: among equals, the last used first)
         found.sort_by_key(|(rank, _)| *rank);
@@ -267,6 +284,17 @@ mod tests {
     #[test]
     fn the_last_used_come_first_and_each_once() {
         assert_eq!(shown(&panel("")), ["git stash", "ls", "cargo test", "git status", "cargo build"]);
+    }
+
+    #[test]
+    fn a_command_is_found_by_its_note_too() {
+        let noted = |q: &str| panel(q).with_notes(HashMap::from([("ls".to_string(), "what fixed nginx".to_string())]));
+        assert_eq!(shown(&noted("nginx")), ["ls"]);
+        // a word of the command and another of the note
+        let both = noted("ls fixed");
+        assert_eq!((shown(&both), &both.matches[0].hits), (vec!["ls"], &vec![0, 1]));
+        assert_eq!(both.matches[0].note.as_deref(), Some("what fixed nginx"));
+        assert_eq!(noted("cargo build").matches[0].note, None);
     }
 
     #[test]

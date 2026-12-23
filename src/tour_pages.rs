@@ -109,7 +109,7 @@ pub const TOPICS: &[Topic] = &[
             Page {
                 title: "Commands: the output",
                 text: "What was printed, to use it again. Without a name of file they work on the last command.",
-                keys: &[("brash-copy [-c] [N]", "copy the output, or the command (-c), of the Nth last"), ("brash-table [FILE]", "as a table"), ("brash-json [FILE]", "JSON as a tree"), ("brash-grep TEXT", "the lines that have it, by command"), ("brash-diff [N]", "what changed since another run"), ("brash-side", "the last two outputs, side by side"), ("brash-pin", "keep it above the bar (brash-unpin lets it go)"), ("brash-share [md]", "a picture, or Markdown"), ("brash-save FILE", "the session: .sh, .md or .cast"), ("brash-decode TEXT", "timestamps, base64, JWT")],
+                keys: &[("brash-copy [-c] [N]", "copy the output, or the command (-c), of the Nth last"), ("brash-table [FILE]", "as a table"), ("brash-json [FILE]", "JSON as a tree"), ("brash-grep TEXT", "the lines that have it, by command"), ("brash-diff [N]", "what changed since another run"), ("brash-side", "the last two outputs, side by side"), ("brash-pin", "keep it above the bar (brash-unpin lets it go)"), ("brash-note TEXT", "a note about the last command"), ("brash-share [md]", "a picture, or Markdown"), ("brash-save FILE", "the session: .sh, .md or .cast"), ("brash-decode TEXT", "timestamps, base64, JWT")],
                 demo: &[],
                 example: "",
             },
@@ -468,6 +468,13 @@ pub const TOPICS: &[Topic] = &[
                 keys: &[("Space", "fold · unfold"), ("p", "pin it above the bar"), ("brash-unpin", "let it go"), ("Esc", "back to the line")],
                 demo: &[Type("cargo build"), Run, Out(" Compiling brash v0.1.30"), Out(" Finished dev in 12s"), Out("+ ✓  12s"), Key("Ctrl+↑"), Pause(300), Key("Space"), Out("* ❯ cargo build   ▸ 214 lines folded   ✓  12s"), Pause(500), Key("p"), Out("~ pinned above the bar")],
                 example: "",
+            },
+            Page {
+                title: "Write a note",
+                text: "A note about a command is seen under it, and next to it in the history panel, which finds the command by the words of the note, also another day.",
+                keys: &[("n", "write it, or change it"), ("brash-note TEXT", "about the last command"), ("brash-note -d", "take it away"), ("brash-note", "all of them"), ("Ctrl+R", "find it by its words")],
+                demo: &[Type("systemctl reload nginx"), Run, Out("+ ✓  80ms"), Key("Ctrl+↑"), Key("n"), Type("brash-note this fixed it"), Run, Out("*   ✎ this fixed it"), Pause(500), Key("Ctrl+R"), Type("fixed"), Out("~ ▸ ✓ systemctl reload nginx  ✎ this fixed it")],
+                example: "brash-note",
             },
             Page {
                 title: "Mark, open, save",
@@ -1139,14 +1146,35 @@ pub const TOPICS: &[Topic] = &[
         ],
     },
     Topic {
+        name: "A frame around it",
+        group: LOOK,
+        about: "A frame around the terminal, that shows the progress, a failure and what you write on it.",
+        pages: &[
+            Page {
+                title: "Around the terminal",
+                text: "It has the lines of border and the colors of gradient. It needs fixed_bar = 1. A program that takes the screen, like vim, has all of it.",
+                keys: &[("frame = full", "lines: only above and below"), ("frame_progress = 1", "fills up with the command"), ("frame_state = 1", "red on a failure, and for root"), ("frame_below = 80", "none if it is narrower"), ("frame_tmux = 0", "none inside tmux")],
+                demo: &[Out("  ╭─ ~/brash ───────────╮"), Out("  │ ❯ make              │"), Out("  ╰──────────── 12:30 ──╯"), Pause(700), Out("* ┏━━━━━━━━━━━━━━━━━━━━━┓"), Out("*   50%                 ┃")],
+                example: "brash-config frame",
+            },
+            Page {
+                title: "What is written on it",
+                text: "Six places, three above and three below, with the same tokens as the prompts: the directory, the branch, the time, a segment of yours.",
+                keys: &[("frame_top_left = \"\\w\"", "the directory"), ("frame_top_center", "in the middle"), ("frame_top_right", "at the right"), ("frame_bottom_left", "and _center, below"), ("frame_bottom_right = \"\\t\"", "the time")],
+                demo: &[Out("  ╭─ ~/brash ─────── main ─╮"), Out("  │                        │"), Out("  ╰─ ana@web ───── 12:30 ──╯")],
+                example: "brash-config frame_top_left",
+            },
+        ],
+    },
+    Topic {
         name: "Effects",
         group: LOOK,
-        about: "Matrix when you do nothing, with a lock if you want; a glitch when something fails.",
+        about: "Matrix, rain or fire when you do nothing, with a lock if you want; a glitch when something fails.",
         pages: &[
             Page {
                 title: "When nothing happens",
                 text: "After a while without a key, something fills the empty part of the screen. Any key ends it. idle_lock asks for your password. It is all off by default.",
-                keys: &[("idle_fx = matrix", "binary, hex, all"), ("idle_after = 120", "seconds"), ("idle_color  idle_density", "how it looks"), ("idle_lock = 1", "ask for your password"), ("animations = 0", "no movement at all")],
+                keys: &[("idle_fx = matrix", "binary, hex, rain, fire, all"), ("idle_after = 120", "seconds"), ("idle_color  idle_density", "how it looks"), ("idle_lock = 1", "ask for your password"), ("animations = 0", "no movement at all")],
                 demo: &[Out("+ ｱ   7   ｹ     3    ﾂ"), Out("+   ﾈ   ﾘ   1    ｻ"), Out("~ 0    ｵ     ﾔ   8"), Key("any key"), Type("")],
                 example: "brash-config",
             },

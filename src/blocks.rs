@@ -20,6 +20,8 @@ pub struct Block {
     pub ok: bool,
     /// how long it took
     pub ms: u128,
+    /// what was written about it (`brash-note`): the last of its lines
+    pub note: Option<String>,
     /// chosen to be saved (`brash-save`)
     pub marked: bool,
     /// folded: the lines taken out of the history (the header's last line, output and result)
@@ -29,6 +31,8 @@ pub struct Block {
 #[derive(Default)]
 pub struct Blocks {
     pub base: usize,
+    /// how many were forgotten: with it a block has a number that does not change
+    gone: usize,
     list: Vec<Block>,
     /// the command that is running: where it starts, where its output starts, and what it is
     open: Option<(usize, usize, String)>,
@@ -47,6 +51,12 @@ fn fold_badge(lines: usize) -> Span<'static> {
     Span::styled(format!(" ▸ {lines} line{} folded ", if lines == 1 { "" } else { "s" }), style)
 }
 
+/// A note as it is seen under what it is about.
+fn note_line(note: &str) -> Line<'static> {
+    let style = Style::default().fg(crate::theme::colors().accent);
+    Line::from(vec![Span::styled("  ✎ ", style.add_modifier(Modifier::BOLD)), Span::styled(note.to_string(), style.add_modifier(Modifier::ITALIC))])
+}
+
 impl Blocks {
     /// A command starts: its header takes the `header` lines from `at`.
     pub fn begin(&mut self, at: usize, header: usize, command: &str) {
@@ -62,7 +72,7 @@ impl Blocks {
     pub fn finish(&mut self, tail: usize, end: usize, ok: bool) {
         if let Some((start, body, command)) = self.open.take() {
             let (start, body) = (start.max(self.base), body.max(self.base));
-            self.list.push(Block { start, body, tail: tail.max(body), end, command, ok, ms: 0, marked: false, hidden: None });
+            self.list.push(Block { start, body, tail: tail.max(body), end, command, ok, ms: 0, note: None, marked: false, hidden: None });
         }
     }
 
@@ -89,8 +99,58 @@ impl Blocks {
         self.list.get(i)
     }
 
+    /// The number of block `i`, that is still its own when others are forgotten.
+    pub fn number(&self, i: usize) -> usize {
+        self.gone + i
+    }
+
+    /// The block with that number, if it is still remembered.
+    pub fn numbered(&self, number: usize) -> Option<usize> {
+        number.checked_sub(self.gone).filter(|i| *i < self.list.len())
+    }
+
+    /// Write `note` in a line of its own at the end of block `i`, instead of the one it has (empty: only take that one
+    /// away). False if the block is not there.
+    pub fn set_note(&mut self, i: usize, note: &str, history: &mut Vec<Line<'static>>) -> bool {
+        let base = self.base;
+        let Some(b) = self.list.get(i) else { return false };
+        if b.end - base > history.len() {
+            return false;
+        }
+        let folded = b.hidden.is_some();
+        if folded {
+            self.toggle_fold(i, history);
+        }
+        let b = &mut self.list[i];
+        let had = b.note.take().is_some();
+        if had {
+            b.end -= 1;
+            history.remove(b.end - base);
+        }
+        let has = !note.is_empty();
+        if has {
+            history.insert(b.end - base, note_line(note));
+            b.end += 1;
+            b.note = Some(note.to_string());
+        }
+        // what comes after moves by as much
+        let shift = |p: &mut usize| *p = *p + usize::from(has) - usize::from(had);
+        for later in &mut self.list[i + 1..] {
+            [&mut later.start, &mut later.body, &mut later.tail, &mut later.end].into_iter().for_each(shift);
+        }
+        if let Some((start, body, _)) = &mut self.open {
+            shift(start);
+            shift(body);
+        }
+        if folded {
+            self.toggle_fold(i, history);
+        }
+        true
+    }
+
     /// Everything was cleared.
     pub fn clear(&mut self) {
+        self.gone += self.list.len();
         self.list.clear();
         self.open = None;
         self.selected = None;
@@ -103,6 +163,7 @@ impl Blocks {
         let before = self.list.len();
         self.list.retain(|b| b.end > base);
         let gone = before - self.list.len();
+        self.gone += gone;
         self.selected = self.selected.and_then(|s| s.checked_sub(gone));
         for b in &mut self.list {
             b.start = b.start.max(base);
@@ -259,6 +320,30 @@ mod tests {
         assert!(b.toggle_fold(1, &mut h));
         assert_eq!(texts(&h), before);
         assert_eq!((b.get(1).unwrap().start, b.get(1).unwrap().end), (5, 9));
+    }
+
+    #[test]
+    fn a_note_goes_at_the_end_of_its_block_and_moves_the_others() {
+        let (mut b, mut h) = two();
+        let before = texts(&h);
+        assert!(b.set_note(0, "the good one", &mut h));
+        assert_eq!(texts(&h), ["", "$ a", "one", "two", " ok", "  ✎ the good one", "", "$ b", "three", " ok"]);
+        // it is not of the output, and the block after is where it was moved to
+        assert_eq!((b.output(0, &h).as_deref(), b.output(1, &h).as_deref()), (Some("one\ntwo"), Some("three")));
+        // folded, it is in its line; another instead of it, and none
+        assert!(b.toggle_fold(0, &mut h));
+        assert!(b.set_note(0, "no", &mut h));
+        assert_eq!(texts(&h)[1], "$ a   ▸ 2 lines folded  ok  ✎ no");
+        assert_eq!(b.output(0, &h).as_deref(), Some("one\ntwo"));
+        assert!(b.toggle_fold(0, &mut h));
+        assert!(b.set_note(1, "last", &mut h) && b.set_note(1, "", &mut h) && b.set_note(0, "", &mut h));
+        assert_eq!(texts(&h), before);
+        assert!(!b.set_note(2, "x", &mut h));
+        // the number of a block is still its own when the first is forgotten
+        let number = b.number(1);
+        h.drain(..5);
+        b.trimmed(5);
+        assert_eq!((b.numbered(number), b.numbered(number - 1)), (Some(0), None));
     }
 
     #[test]

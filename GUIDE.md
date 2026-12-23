@@ -397,6 +397,7 @@ commands: each command is a fresh `shell -c`, unless you turn on the
 | `brash-peek [file]` | [what is in a file](#what-is-in-a-file), a folder or a `.zip` (`Alt+I`) |
 | `brash-clips`, `brash-ports [words]` | [what you copied before](#what-you-copied-before) (`Alt+K`); [which program has each port](#which-program-has-a-port) (`Alt+N`) |
 | `brash-rehearse COMMAND` | [try it apart](#rehearsing-a-command) and see what it would change (`Alt+Z`) |
+| `brash-note [-d \| TEXT]` | [a note](#notes-on-a-command) about the last command; alone, all of them |
 | `brash-origin [--again] [FILE]` | [which command made a file](#where-a-file-comes-from), and from which others |
 | `brash-script [FILE]` | [the session as a clean script](#the-session-as-a-script) |
 | `brash-river`, `brash-sky` | [the day as a river, the commits as a sky](#the-river-and-the-sky) |
@@ -743,6 +744,7 @@ its left (green if the command worked, red if it failed), and then:
 | `\|` | [give the output to another command](#going-on-from-an-output) |
 | `?`, `a` | [ask your AI](#your-ai-agents) to explain it; give it to an agent that is open |
 | `p` | [pin it](#pinning-a-block) above the bar, or let it go |
+| `n` | [write a note](#notes-on-a-command) about it |
 | `x` | mark it, to [save it](#saving-the-session) with others |
 | `v`, then `v` on another | see the two [side by side](#side-by-side) |
 | `/` | [search the output](#searching-the-output) |
@@ -828,6 +830,16 @@ most) while you go on working. If you run the same command again, what is pinned
 now. To let it go, `brash-unpin` (also in the palette), or `p` on the same block; `p` on another
 block pins that one instead.
 
+### Notes on a command
+
+`n` on a block, or `brash-note TEXT` for the last command, writes a note about it: *this is the one that fixed nginx*. It is seen
+under what the command printed, and next to the command in the [history panel](#the-history-panel), where `Ctrl+R` finds it by the
+words of the note too, in any other session. `n` again changes it; `brash-note -d`, or leaving it empty, takes it away; `brash-note`
+alone lists them all. The quotes around it are not needed, and `'` or `!!` in it mean nothing.
+
+They are kept beside the history (`~/.brash_history.notes`), private like it and as long. The note of a command that is not in the
+history (typed after a space) is only on the screen.
+
 ### Side by side
 
 `v` on a block, move to another and `v` again, or `brash-side` for the last two commands: the two
@@ -892,9 +904,11 @@ Optional effects, all off by default (`animations = 0` turns them all off). `bra
   | `matrix` | characters that fall, with a tail |
   | `binary` | the same, with zeros and ones |
   | `hex` | rows of hexadecimal bytes that are typed and erased |
+  | `rain` | drops of water, the near ones faster, that splash on the last row |
+  | `fire` | flames that rise from the last row; `idle_density` is how high |
 
 * `idle_color`: `theme` (the default: the accent and the other colors of the theme), `green` (the green of the films) or one color,
-  `"#00ff41"`. `idle_density`: `low`, `medium` (the default) or `high`: how many columns or rows have something.
+  `"#00ff41"`. The fire has the color of fire unless you give it one. `idle_density`: `low`, `medium` (the default) or `high`: how many columns or rows have something.
 * `idle_lock = 1` (off by default): the screen is locked. A key or the mouse asks for the password of your user, in a box in the middle of the screen (with a lock if `icons` is on; the password as dots);
   Enter checks it, as your system does (`unix_chkpwd`, the helper of PAM). If nothing arrives for 5 seconds the effect comes back
   and what was typed is forgotten; a wrong password says so and waits. Esc goes back to the effect. Where `unix_chkpwd` does not
@@ -1548,6 +1562,12 @@ is `\x{kube}`), `ttl` (seconds a result is reused) and `copy` (the segments a cl
 | `pipe_view`, `pipe_rows` | `1`, `6` | [what goes through the pipes](#seeing-the-pipes) of the line, and how many lines of it |
 | `remember_output`, `heat`, `origins` | `1` | light [what is not as the last time](#what-is-not-as-the-last-time); [heat of the numbers](#the-heat-of-the-numbers); keep [where files come from](#where-a-file-comes-from) |
 | `bar_mood` | `0` | the lines of the bar lean to a color, very slowly: `load` (yellow when the machine is busy), `hour` (cold at night, warm at sunrise and sunset), `result` (red after a failure, for 45 seconds) or `all` |
+| `frame` | `0` | [a frame](#a-frame-around-the-terminal) around the terminal: `lines` (above and below) or `full`. It needs `fixed_bar` |
+| `frame_progress` | `1` | it fills up as the command advances |
+| `frame_state` | `1` | red after a failure and for root, the warning color over ssh |
+| `frame_below` | `80` | narrower than these columns there is none |
+| `frame_tmux` | `1` | in the panes of tmux too; `0`: not there |
+| `frame_top_left`, `_center`, `_right`, `frame_bottom_left`, `_center`, `_right` | nothing | what is written on it, with the tokens of the prompts |
 | `git_...`, `impact...`, `calc...`, `images`, `image_rows`, `preview...`, `clip_history`, `slow_note` | | Each with what it sets: [git](#git-on-a-screen-of-its-own), [see before running](#see-before-running), [sums](#sums-on-the-line), [pictures](#pictures-in-the-list-of-tab), [what is in a file](#what-is-in-a-file), [copies](#what-you-copied-before), [slower than usual](#slower-than-usual). |
 | `compact_below` | `0` | Columns. In a terminal or tmux pane narrower than this the bar takes `compact_mode` (it is the whole again when it grows). `0`: never. |
 | `compact_mode` | `simple` | What the bar shows when it is that narrow: `simple`, `minimal` or `empty` (never more than `mode` says). |
@@ -2631,6 +2651,8 @@ python3 scripts/demo.py target/release/brash blocks output   # some of them
 | `src/session.rs` | the persistent shell |
 | `src/highlight.rs`, `src/suggest.rs`, `src/jump.rs` | colors as you type, what you meant, `z` |
 | `src/actions.rs`, `src/palette.rs`, `src/recipes.rs` | brash's commands on what ran, the palette, recipes |
+| `src/frame.rs`, `src/safe_backend.rs` | the frame around the terminal, and drawing inside it |
+| `src/notes.rs` | the notes about commands |
 | `src/diff.rs`, `src/share.rs`, `src/watch.rs` | comparing, pictures and Markdown, watching files |
 | `src/multiline.rs`, `src/editor.rs`, `src/table.rs` | commands of several lines, the editor, tables |
 | `src/settings.rs` | `brash-config`: the settings, their examples, and writing them in `brash.conf` |
@@ -2658,6 +2680,32 @@ A right click on a path, a web address, an IP or a commit hash in the output sho
 search (`Alt+/`) turns it into `brash-grep`, which lists only the matching lines of the session, command by
 command. `brash-stats` tells how you use the shell; `brash-doctor` what your terminal does, and how long your shell, `git`, `Tab`
 and each segment of the bar took the last time (the slowest first, with what to do if it is slow).
+
+## A frame around the terminal
+
+`frame = full` in `[style]` puts a frame around the whole terminal, and `frame = lines` only a line above and another below, that take
+no columns. It is off by default. It has the lines of `border` and the colors of `gradient`, the lines of the bar join its sides, and it says things:
+
+* **How far a command is** (`frame_progress`): it fills up, with the clock, with the percentage that the command prints.
+* **How things are** (`frame_state`): it turns red for a moment when a command fails; it is always red if you are root, and in the
+  warning color over `ssh`. With `bar_mood` it leans with the lines of the bar.
+* **What you write on it**: `frame_top_left`, `frame_top_center`, `frame_top_right`, `frame_bottom_left`, `frame_bottom_center` and
+  `frame_bottom_right`, with [the same tokens](#token-reference) as the bar.
+
+```
+[style]
+frame = full
+border = rounded
+frame_top_left = "\w"
+frame_bottom_right = "\t"
+```
+
+It needs `fixed_bar = 1`, since brash is then who keeps what scrolls: with a frame, the terminal's own scrollback does not get it (the wheel
+goes through the output as always). A program that takes the screen (`vim`, `ssh`, a REPL) has all of it, and the frame is back when it ends.
+With `full`, what you select with the mouse and `Shift` over several lines has the sides of the frame in it, as it is the terminal who
+selects: copy the output with `c` on its block or `brash-copy`, or use `frame = lines`, that has no sides.
+There is none in a terminal narrower than `frame_below` columns (80) or with fewer than 12 rows. Inside tmux each pane with
+brash has its own; as the panes have borders already, `frame_tmux = 0` leaves them without it.
 
 ## Looks: borders, gradient, stripes, icons
 

@@ -269,15 +269,22 @@ fn rows(config: &Config) -> Vec<Row> {
         row(LOOK, "log_colors", "style", false, "Colors in logs", "ERROR, WARN, INFO and DEBUG in logs have their color.", "1", ON_OFF, b(look.log_colors)),
         row(LOOK, "indent_guides", "style", false, "Indentation guides", "Faint vertical guides in the indentation of the output (JSON, trees). A copy of the output has them too.", "0", ON_OFF, b(look.indent_guides)),
         row(LOOK, "zebra", "style", true, "Zebra stripes", "A faint background on every other line of output. It paints cells, so it does not suit a transparent terminal.", "0", &[("0", "off"), ("dark", "for dark"), ("light", "for light")], zebra),
-        row(EFFECTS, "idle_fx", "style", true, "Screen when idle", "After a while without touching anything something fills the empty part of the screen. Any key ends it. Several can be written in brash.conf (idle_fx = \"matrix, hex\") and they take turns. It needs fixed_bar and animations.", "0", &[("0", "off"), ("matrix", "matrix rain"), ("binary", "zeros and ones"), ("hex", "hexadecimal"), ("all", "all, in turn")], &idle_fx),
+        row(EFFECTS, "idle_fx", "style", true, "Screen when idle", "After a while without touching anything something fills the empty part of the screen. Any key ends it. Several can be written in brash.conf (idle_fx = \"matrix, hex\") and they take turns. It needs fixed_bar and animations.", "0", &[("0", "off"), ("matrix", "matrix rain"), ("binary", "zeros and ones"), ("hex", "hexadecimal"), ("rain", "rain"), ("fire", "fire"), ("all", "all, in turn")], &idle_fx),
         row(EFFECTS, "idle_after", "style", false, "It begins after", "Seconds without touching anything before the screen when idle begins.", "120", &[("30", "30 s"), ("60", "1 min"), ("120", "2 min"), ("300", "5 min"), ("600", "10 min")], &look.idle_after.to_string()),
-        row(EFFECTS, "idle_color", "style", true, "Color of it", "The accent and colors of the theme, or the green of the films.", "theme", &[("theme", "from the theme"), ("green", "green")], &idle_color),
+        row(EFFECTS, "idle_color", "style", true, "Color of it", "The accent and colors of the theme (the fire has its own), or the green of the films.", "theme", &[("theme", "from the theme"), ("green", "green")], &idle_color),
         row(EFFECTS, "idle_density", "style", true, "How much of it", "How many columns or rows have something: few, some or many.", "medium", &[("low", "little"), ("medium", "some"), ("high", "a lot")], idle_density),
         row(EFFECTS, "idle_lock", "style", false, "Lock", "The screen stays locked until you type the password of your user (a key or the mouse asks for it; five seconds without input and the effect comes back). It is checked as your system does, in /etc/shadow.", "0", ON_OFF, b(look.idle_lock)),
         row(EFFECTS, "error_glitch", "style", false, "Glitch on failure", "The command that failed glitches on the bar, where it was shown, for half a second.", "0", ON_OFF, b(look.glitch)),
         row(EFFECTS, "cd_sweep", "style", false, "Light on cd", "A light runs along the top line of the bar when the directory changes.", "0", ON_OFF, b(look.sweep)),
         row(BAR, "mode", "style", true, "Bar", "How much of the bar is drawn: all of it, the top line and the row above, or only the lines you type.", "full", &[("full", "full"), ("simple", "simple"), ("minimal", "minimal")], mode),
         extra(BAR, "bar_mood", false, "Mood of the bar", "The lines of the bar lean to a color, very slowly, with how busy the machine is, the hour, or a command that has just failed.", &[("0", "off"), ("load", "how busy it is"), ("hour", "the hour"), ("result", "a failure"), ("all", "all")]),
+        extra(BAR, "frame", true, "Frame", "A line above and below, or a frame all around the terminal. A program that takes the screen has all of it. It needs the fixed bar, and room (see below).", &[("0", "off"), ("lines", "above and below"), ("full", "all around")]),
+        extra(BAR, "frame_progress", false, "…shows the progress", "It fills up as the command advances, with the clock.", ON_OFF),
+        extra(BAR, "frame_state", false, "…says how it goes", "Red for a moment when a command fails, and always if you are root; in the warning color over ssh.", ON_OFF),
+        extra(BAR, "frame_top_left", true, "…above, left", "What is written on it, with the tokens of the prompts. There are six places: frame_top_ and frame_bottom_, left, center and right, in brash.conf.", &[("", "nothing"), ("\\w", "the directory"), ("\\u@\\h", "user and host")]),
+        extra(BAR, "frame_bottom_right", true, "…below, right", "What is written on it, with the tokens of the prompts.", &[("", "nothing"), ("\\t", "the time"), ("\\g", "the branch")]),
+        extra(BAR, "frame_below", false, "…needs", "In a terminal with fewer columns there is no frame.", &[("0", "any width"), ("60", "60 columns"), ("80", "80 columns"), ("120", "120 columns")]),
+        extra(BAR, "frame_tmux", false, "…in tmux too", "The panes of tmux have borders of their own: off, there is no frame inside them.", ON_OFF),
         row(LOGO, "show_banner", "style", false, "Logo at the start", "The logo that is printed when brash starts.", "1", ON_OFF, b(config.show_banner)),
         with_options(LOGO, "logo_fx", "style", true, "Effect of the logo", "How the logo comes in (brash --list-logo-fx tells each). Animations off leaves it still.", "none", fx_options, &fx),
         row(TYPING, "command_preview", "style", false, "Suggestion as you type", "What brash would complete, faint after what you wrote; → takes it.", "1", ON_OFF, b(config.preview)),
@@ -1156,6 +1163,39 @@ impl Screen {
                 lines.push(Line::from(vec![prompt()]));
                 lines.push(Line::from(Span::styled("─".repeat(28), Style::default().fg(line))));
             }
+            k if k.starts_with("frame") => {
+                let kind = if k == "frame" { v.to_string() } else { self.value("frame").to_string() };
+                let full = kind == "full";
+                let (w, set) = (usize::from(at.width).clamp(16, 30), look.border.to_border_set());
+                let above = if k == "frame_top_left" { v } else { self.value("frame_top_left") };
+                let below = if k == "frame_bottom_right" { v } else { self.value("frame_bottom_right") };
+                let said_as = |t: &str| match t {
+                    "" => String::new(),
+                    "\\w" => " ~/brash ".to_string(),
+                    "\\t" => " 12:30:05 ".to_string(),
+                    "\\g" => " main ".to_string(),
+                    _ => " ana@web ".to_string(),
+                };
+                let (above, below) = (said_as(above), said_as(below));
+                let color = if k == "frame_state" && on { th.error } else { th.border };
+                let edge = |text: String| Line::from(Span::styled(text, Style::default().fg(color)));
+                if kind == "0" {
+                    lines.push(Line::from(vec![prompt(), Span::raw("cargo test")]));
+                    lines.push(said(true, "(there is no frame)", ""));
+                } else {
+                    let ends = |l: &str, r: &str| if full { (l.to_string(), r.to_string()) } else { ("─".to_string(), "─".to_string()) };
+                    let filled = k == "frame_progress" && on;
+                    let (l, r) = ends(set.top_left, set.top_right);
+                    let line = if filled { "━" } else { set.horizontal_top };
+                    lines.push(edge(format!("{l}{line}{above}{}{r}", line.repeat(w - 3 - above.chars().count()))));
+                    let side = if full { set.vertical_left } else { " " };
+                    let right = if filled && full { "┃" } else { side };
+                    lines.push(edge(format!("{side}{:<1$}{right}", if filled { "❯ make     50%" } else { "❯ cargo test" }, w - 2)));
+                    lines.push(edge(format!("{side}{:<1$}{right}", if k == "frame_state" && on { "✗ exit 1" } else { "" }, w - 2)));
+                    let (l, r) = ends(set.bottom_left, set.bottom_right);
+                    lines.push(edge(format!("{l}{}{below}{}{r}", set.horizontal_bottom.repeat(w - 3 - below.chars().count()), set.horizontal_bottom)));
+                }
+            }
             k if k.starts_with("impact") => {
                 lines.push(Line::from(vec![prompt(), Span::raw("rm *.log")]));
                 lines.push(match (k, v) {
@@ -1299,7 +1339,7 @@ impl Screen {
                 if !kinds.is_empty() {
                     // (in turn, if there are several: every few seconds)
                     let kind = kinds[((t / 4000) as usize) % kinds.len()];
-                    let view = crate::fx::IdleView { kind, frame: (t / 80) as u32, level: 1.0, colors: crate::fx::palette(look.idle_color), density: look.idle_density, locked: look.idle_lock, asks: crate::lock::available(), prompt: (look.idle_lock && t % 6000 > 3000).then(|| ("••••".to_string(), false)) };
+                    let view = crate::fx::IdleView { kind, frame: (t / 80) as u32, level: 1.0, colors: crate::fx::palette_of(kind, look.idle_color), density: look.idle_density, locked: look.idle_lock, asks: crate::lock::available(), prompt: (look.idle_lock && t % 6000 > 3000).then(|| ("••••".to_string(), false)) };
                     crate::fx::idle(&mut small, h, &view);
                 }
                 for y in 0..h {

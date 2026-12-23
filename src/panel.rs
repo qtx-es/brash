@@ -71,7 +71,7 @@ fn cut(s: &str, room: usize) -> String {
 }
 
 /// `5s`, `3m`, `2h`, `4d`.
-fn age(seconds: u64) -> String {
+pub(crate) fn age(seconds: u64) -> String {
     match seconds {
         0..=59 => format!("{seconds}s"),
         60..=3599 => format!("{}m", seconds / 60),
@@ -387,13 +387,17 @@ fn history(app: &App, buf: &mut Buffer) -> Option<u16> {
         if !kind.is_empty() {
             spans.push(Span::styled(kind, faint));
         }
-        let text = cut(&crate::multiline::one_line(&m.command), command_room);
+        // (its note goes after it, and has half of the room at most)
+        let note = m.note.as_ref().map(|n| cut(&format!("  ✎ {n}"), command_room / 2)).unwrap_or_default();
+        let text = cut(&crate::multiline::one_line(&m.command), command_room - width(&note));
         let plain = if chosen { Style::default().add_modifier(Modifier::BOLD) } else { Style::default() };
         let hit = plain.fg(theme.accent).add_modifier(Modifier::BOLD | Modifier::UNDERLINED);
         for (k, c) in text.chars().enumerate() {
             spans.push(Span::styled(c.to_string(), if m.hits.contains(&k) && c != '…' { hit } else { plain }));
         }
-        spans.push(Span::raw(" ".repeat(command_room.saturating_sub(width(&text)))));
+        let used = width(&text) + width(&note);
+        spans.push(Span::styled(note, Style::default().fg(theme.accent).add_modifier(Modifier::ITALIC)));
+        spans.push(Span::raw(" ".repeat(command_room.saturating_sub(used))));
         spans.push(Span::styled(format!("{about:>columns$}"), faint));
         rows.push(Line::from(spans));
     }
@@ -604,7 +608,7 @@ const BLOCK_KEYS: &[(&str, &str)] = &[
     ("e", "open in editor"), ("t", "see as table"), ("d", "compare"),
     ("s", "save as SVG"), ("w", "watch files"), ("/", "search"),
     ("j", "see as JSON"), ("p", "pin it"), ("x", "mark to save"),
-    ("|", "use the output"), ("v", "side by side"),
+    ("|", "use the output"), ("v", "side by side"), ("n", "write a note"),
 ];
 /// A key and what it does.
 const CELL: usize = 22;

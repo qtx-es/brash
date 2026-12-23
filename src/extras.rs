@@ -55,6 +55,15 @@ pub enum Mood {
     All,
 }
 
+/// What goes around the terminal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Around {
+    Off,
+    /// a line above and another below: no columns are taken
+    Lines,
+    Full,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Pictures {
     Off,
@@ -118,6 +127,17 @@ pub struct Extras {
     /// keep which command made each file
     pub origins: bool,
     pub mood: Mood,
+    /// a frame around the terminal (it needs `fixed_bar`)
+    pub frame: Around,
+    /// it fills up as the command advances
+    pub frame_progress: bool,
+    /// its color says how things are: a failure, root, ssh
+    pub frame_state: bool,
+    /// narrower than these columns there is none
+    pub frame_below: usize,
+    pub frame_tmux: bool,
+    /// what is written on it: above (left, center, right) and below
+    pub frame_titles: [String; 6],
 }
 
 const IMPACTS: [(&str, Impact); 3] = [("panel", Impact::Panel), ("line", Impact::Line), ("0", Impact::Off)];
@@ -127,6 +147,9 @@ const FILLS: [(&str, Fill); 3] = [("solid", Fill::Solid), ("soft", Fill::Soft), 
 const ROWS: [(&str, Rows); 3] = [("around", Rows::Around), ("lines", Rows::Lines), ("all", Rows::All)];
 const PICTURES: [(&str, Pictures); 5] = [("auto", Pictures::Auto), ("kitty", Pictures::Kitty), ("iterm", Pictures::Iterm), ("blocks", Pictures::Blocks), ("0", Pictures::Off)];
 const MOODS: [(&str, Mood); 5] = [("0", Mood::Off), ("load", Mood::Load), ("hour", Mood::Hour), ("result", Mood::Result), ("all", Mood::All)];
+const AROUND: [(&str, Around); 3] = [("0", Around::Off), ("lines", Around::Lines), ("full", Around::Full)];
+/// The prompts of the frame, in the order of `Extras::frame_titles`.
+pub const FRAME_TITLES: [&str; 6] = ["frame_top_left", "frame_top_center", "frame_top_right", "frame_bottom_left", "frame_bottom_center", "frame_bottom_right"];
 const MESSAGES: [(&str, bool); 2] = [("box", true), ("editor", false)];
 
 /// The commands whose files are looked at.
@@ -174,6 +197,12 @@ impl Default for Extras {
             heat: true,
             origins: true,
             mood: Mood::Off,
+            frame: Around::Off,
+            frame_progress: true,
+            frame_state: true,
+            frame_below: 80,
+            frame_tmux: true,
+            frame_titles: Default::default(),
         }
     }
 }
@@ -194,11 +223,12 @@ fn name<T: PartialEq>(v: &T, list: &[(&'static str, T)]) -> String {
 }
 
 impl Extras {
-    pub const KEYS: [&str; 39] = [
+    pub const KEYS: [&str; 50] = [
         "impact", "impact_commands", "impact_rows", "impact_confirm", "calc", "calc_prefix", "calc_decimals", "calc_kb", "calc_copy", "clip_history", "slow_note", "bar_shape",
         "bar_shape_fill", "bar_shape_rows", "bar_shape_gap", "images", "image_rows", "previews", "preview_rows", "preview_secrets", "git_recent", "git_refresh", "git_message", "git_confirm", "git_words",
         "ai", "ai_model", "ai_prefix", "ai_confirm", "ai_timeout", "agent_changes", "agent_notify", "repos",
         "pipe_view", "pipe_rows", "remember_output", "heat", "origins", "bar_mood",
+        "frame", "frame_progress", "frame_state", "frame_below", "frame_tmux", "frame_top_left", "frame_top_center", "frame_top_right", "frame_bottom_left", "frame_bottom_center", "frame_bottom_right",
     ];
 
     /// `key = value` of the file. The error is what is wrong with the value.
@@ -276,6 +306,12 @@ impl Extras {
             "heat" => self.heat = bool()?,
             "origins" => self.origins = bool()?,
             "bar_mood" => self.mood = one(key, if value.trim() == "1" { "all" } else { value }, &MOODS)?,
+            "frame" => self.frame = one(key, if value.trim() == "1" { "full" } else { value }, &AROUND)?,
+            "frame_progress" => self.frame_progress = bool()?,
+            "frame_state" => self.frame_state = bool()?,
+            "frame_below" => self.frame_below = number(0, 1000)?,
+            "frame_tmux" => self.frame_tmux = bool()?,
+            k if FRAME_TITLES.contains(&k) => self.frame_titles[FRAME_TITLES.iter().position(|t| *t == k).unwrap_or(0)] = value.to_string(),
             _ => return Err(format!("unknown key \"{key}\"")),
         }
         Ok(())
@@ -324,6 +360,12 @@ impl Extras {
             "heat" => b(self.heat),
             "origins" => b(self.origins),
             "bar_mood" => name(&self.mood, &MOODS),
+            "frame" => name(&self.frame, &AROUND),
+            "frame_progress" => b(self.frame_progress),
+            "frame_state" => b(self.frame_state),
+            "frame_below" => self.frame_below.to_string(),
+            "frame_tmux" => b(self.frame_tmux),
+            k if FRAME_TITLES.contains(&k) => self.frame_titles[FRAME_TITLES.iter().position(|t| *t == k).unwrap_or(0)].clone(),
             _ => String::new(),
         }
     }
@@ -349,11 +391,11 @@ mod tests {
             assert_eq!(o, d, "{k}");
         }
         let mut o = Extras::default();
-        for (k, v) in [("impact", "line"), ("bar_shape", "slant"), ("bar_shape_fill", "soft"), ("images", "blocks"), ("calc_prefix", ":="), ("calc_kb", "1024"), ("slow_note", "0"), ("git_message", "editor"), ("impact_commands", "rm mv"), ("previews", "text dirs pdf"), ("previews", "0"), ("bar_mood", "hour"), ("pipe_rows", "0")] {
+        for (k, v) in [("impact", "line"), ("bar_shape", "slant"), ("bar_shape_fill", "soft"), ("images", "blocks"), ("calc_prefix", ":="), ("calc_kb", "1024"), ("slow_note", "0"), ("git_message", "editor"), ("impact_commands", "rm mv"), ("previews", "text dirs pdf"), ("previews", "0"), ("bar_mood", "hour"), ("pipe_rows", "0"), ("frame", "lines"), ("frame_below", "0"), ("frame_top_left", "\\w")] {
             o.set(k, v).unwrap();
             assert_eq!(o.text(k), v, "{k}");
         }
-        for (k, v) in [("impact", "maybe"), ("bar_shape", "star"), ("calc_prefix", "x"), ("calc_kb", "1"), ("slow_note", "1"), ("impact_commands", "ls"), ("image_rows", "2"), ("git_refresh", "-1"), ("previews", "text films"), ("bar_mood", "sad"), ("heat", "hot")] {
+        for (k, v) in [("impact", "maybe"), ("bar_shape", "star"), ("calc_prefix", "x"), ("calc_kb", "1"), ("slow_note", "1"), ("impact_commands", "ls"), ("image_rows", "2"), ("git_refresh", "-1"), ("previews", "text films"), ("bar_mood", "sad"), ("frame", "round"), ("heat", "hot")] {
             assert!(o.set(k, v).is_err(), "{k} = {v}");
         }
     }

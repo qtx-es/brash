@@ -37,9 +37,18 @@ impl Store {
 
     /// The file beside this one with what is known about each run (see `recall`).
     pub fn meta(&self) -> Store {
+        self.beside(".meta")
+    }
+
+    /// The one with what was written about them (see `notes`).
+    pub fn notes(&self) -> Store {
+        self.beside(".notes")
+    }
+
+    fn beside(&self, ending: &str) -> Store {
         let path = self.path.as_ref().map(|p| {
             let mut name = p.clone().into_os_string();
-            name.push(".meta");
+            name.push(ending);
             PathBuf::from(name)
         });
         Store { path, size: self.size }

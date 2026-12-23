@@ -327,6 +327,14 @@ pub fn palette(color: crate::look::IdleColor) -> Vec<Rgb> {
     }
 }
 
+/// The colors of `kind`: a fire that is not told its color has that of the fire, and not that of the theme.
+pub fn palette_of(kind: crate::look::IdleKind, color: crate::look::IdleColor) -> Vec<Rgb> {
+    match (kind, color) {
+        (crate::look::IdleKind::Fire, crate::look::IdleColor::Theme) => vec![(255, 120, 20), (180, 30, 10), (255, 220, 120)],
+        _ => palette(color),
+    }
+}
+
 /// What an idle effect needs to draw one frame.
 pub struct IdleView {
     pub kind: crate::look::IdleKind,
@@ -371,6 +379,8 @@ pub fn idle(buf: &mut Buffer, rows: u16, v: &IdleView) {
         IdleKind::Matrix => rain(&mut scratch, rows, v, KATAKANA),
         IdleKind::Binary => rain(&mut scratch, rows, v, &['0', '1']),
         IdleKind::Hex => hex(&mut scratch, rows, v),
+        IdleKind::Rain => water(&mut scratch, rows, v),
+        IdleKind::Fire => fire(&mut scratch, rows, v),
     }
     crate::look::fade_cells(&mut scratch, area, v.level);
     let edge: Vec<u16> = (0..rows).map(|y| (0..width).rev().find(|&x| buf[(x, y)].symbol() != " ").map_or(0, |x| x + 1)).collect();
@@ -460,6 +470,104 @@ fn rain(buf: &mut Buffer, rows: u16, v: &IdleView, glyphs: &[char]) {
             let cell = &mut buf[(x, y as u16)];
             cell.set_char(glyphs[g as usize % glyphs.len()]);
             cell.set_fg(if d == 0 { lighter(main, 0.8) } else { shade(main, 0.18 + 0.82 * k * k) });
+        }
+    }
+}
+
+/// Rain: each column has its drop, that falls straight and faster the nearer it is, and splashes on the last row.
+fn water(buf: &mut Buffer, rows: u16, v: &IdleView) {
+    let (main, floor) = (v.colors[0], u32::from(rows) - 1);
+    let width = buf.area.width;
+    for x in 0..width {
+        let h = hash(u32::from(x), 17, 0);
+        if !h.is_multiple_of(v.density.one_in()) {
+            continue;
+        }
+        // (near: fast, long and bright; far: slow, short and dim)
+        let near = (h >> 5) % 3;
+        let speed = 1 + near;
+        // it falls, splashes for three frames, and the next one takes a while to come
+        let fall = floor / speed + 1;
+        let cycle = fall + 3 + (h >> 8) % 14;
+        let at = (v.frame + (h >> 13)) % cycle;
+        let light = 0.35 + 0.3 * near as f32;
+        if at < fall {
+            let head = at * speed;
+            for d in 0..=near {
+                let Some(y) = head.checked_sub(d) else { break };
+                if y > floor {
+                    continue;
+                }
+                let cell = &mut buf[(x, y as u16)];
+                cell.set_char(if d == 0 { '╷' } else { '│' });
+                cell.set_fg(shade(main, light * (1.0 - 0.25 * d as f32)));
+            }
+        } else if at < fall + 3 {
+            let step = at - fall;
+            let color = shade(main, light * (1.0 - 0.25 * step as f32));
+            let mut put = |x: Option<u16>, c: char| {
+                if let Some(x) = x.filter(|x| *x < width) {
+                    buf[(x, floor as u16)].set_char(c).set_fg(color);
+                }
+            };
+            match step {
+                0 => put(Some(x), 'o'),
+                1 => {
+                    put(x.checked_sub(1), '\'');
+                    put(Some(x), '.');
+                    put(x.checked_add(1), '\'');
+                }
+                _ => {
+                    put(x.checked_sub(1), '.');
+                    put(x.checked_add(1), '.');
+                }
+            }
+        }
+    }
+}
+
+/// A value from 0.0 to 1.0 that changes smoothly from one place to the next.
+fn smooth(x: f32, y: f32, seed: u32) -> f32 {
+    let (x0, y0) = (x.floor(), y.floor());
+    let ease = |t: f32| t * t * (3.0 - 2.0 * t);
+    let (tx, ty) = (ease(x - x0), ease(y - y0));
+    let at = |dx: i64, dy: i64| (hash((x0 as i64 + dx) as u32, (y0 as i64 + dy) as u32, seed) % 1000) as f32 / 999.0;
+    let above = at(0, 0) + (at(1, 0) - at(0, 0)) * tx;
+    let below = at(0, 1) + (at(1, 1) - at(0, 1)) * tx;
+    above + (below - above) * ty
+}
+
+/// Fire: tongues that rise from the last row, hot below and dark at their end, with some sparks above.
+fn fire(buf: &mut Buffer, rows: u16, v: &IdleView) {
+    const FLAMES: [char; 7] = ['.', ':', '*', '░', '▒', '▓', '█'];
+    let main = v.colors[0];
+    let dark = v.colors.get(1).copied().unwrap_or(main);
+    let hot = v.colors.get(2).copied().unwrap_or(main);
+    let rgb = |c: Rgb| ratatui::style::Color::Rgb(c.0, c.1, c.2);
+    // how far up it goes, by how much of it was asked for
+    let reach = match v.density {
+        crate::look::Density::Low => 0.35,
+        crate::look::Density::Medium => 0.55,
+        crate::look::Density::High => 0.8,
+    } * f32::from(rows);
+    let t = v.frame as f32;
+    for y in 0..rows {
+        let up = f32::from(rows - 1 - y);
+        for x in 0..buf.area.width {
+            let fx = f32::from(x);
+            // each part of the fire has its height, that changes slowly; what burns in it goes up
+            let tall = reach * (0.35 + 0.9 * smooth(fx / 9.0, t / 22.0, 41));
+            let burns = 0.65 * smooth(fx / 3.5, (f32::from(y) + t * 0.9) / 3.0, 42) + 0.35 * smooth(fx / 1.6, (f32::from(y) + t * 1.4) / 1.5, 43);
+            let heat = (1.0 - up / tall.max(1.0)) + (burns - 0.5) * 0.9;
+            let cell = &mut buf[(x, y)];
+            if heat > 0.08 {
+                let k = heat.min(1.0);
+                cell.set_char(FLAMES[((k * FLAMES.len() as f32) as usize).min(FLAMES.len() - 1)]);
+                cell.set_fg(if k < 0.5 { crate::look::mix(rgb(dark), rgb(main), k * 2.0) } else { crate::look::mix(rgb(main), rgb(hot), (k - 0.5) * 2.0) });
+            } else if up < reach * 1.5 && hash(u32::from(x), (u32::from(y) + v.frame) / 2, 44).is_multiple_of(260) {
+                cell.set_char('·');
+                cell.set_fg(rgb(main));
+            }
         }
     }
 }
@@ -607,6 +715,26 @@ mod effect_tests {
     }
 
     #[test]
+    fn the_fire_burns_below_and_the_rain_reaches_the_floor() {
+        let empty = || Buffer::empty(Rect::new(0, 0, 60, 20));
+        let full = |buf: &Buffer, y: u16| (0..60).filter(|&x| buf[(x, y)].symbol() != " ").count();
+        let mut splashes = 0;
+        for frame in 0..200 {
+            let mut buf = empty();
+            idle(&mut buf, 20, &view(crate::look::IdleKind::Fire, frame));
+            assert!(full(&buf, 19) > 50 && full(&buf, 0) < 30, "frame {frame}: {} {}", full(&buf, 19), full(&buf, 0));
+            let mut buf = empty();
+            idle(&mut buf, 20, &view(crate::look::IdleKind::Rain, frame));
+            splashes += (0..60).filter(|&x| matches!(buf[(x, 19)].symbol(), "o" | "." | "'")).count();
+        }
+        assert!(splashes > 100, "{splashes}");
+        // a fire has its own color, unless it is told another
+        use crate::look::{IdleColor, IdleKind};
+        assert_eq!(palette_of(IdleKind::Fire, IdleColor::Theme)[0], (255, 120, 20));
+        assert_eq!(palette_of(IdleKind::Fire, IdleColor::Rgb(1, 2, 3))[0], (1, 2, 3));
+    }
+
+    #[test]
     fn a_tiny_screen_is_not_an_error() {
         let mut small = Buffer::empty(Rect::new(0, 0, 5, 2));
         for kind in crate::look::IDLE_KINDS.map(|k| k.0) {
@@ -622,7 +750,8 @@ mod effect_tests {
         assert_eq!(parse_idle("0"), Some(crate::look::IdleFx::OFF));
         assert_eq!(parse_idle("matrix, hex").map(|f| f.kinds()), Some(vec![IdleKind::Matrix, IdleKind::Hex]));
         assert_eq!(parse_idle("hex,matrix").map(|f| f.text()), Some("matrix,hex".to_string()));
-        assert_eq!(parse_idle("all").map(|f| f.kinds().len()), Some(3));
+        assert_eq!(parse_idle("all").map(|f| f.kinds().len()), Some(5));
+        assert_eq!(parse_idle("rain fire").map(|f| f.text()), Some("rain,fire".to_string()));
         assert_eq!(parse_idle("pipes"), None);
         assert_eq!(parse_idle("matrix,nothing"), None);
     }

@@ -1151,6 +1151,11 @@ impl App {
                 self.repaint |= self.pin.take().is_some();
                 return true;
             }
+            "brash-note" => match self.note_command(rest) {
+                Ok(Some(lines)) => Ok(lines),
+                Ok(None) => return true,
+                Err(e) => Err(e),
+            },
             "brash-save" => self.save_session(rest),
             "brash-win" => match self.tmux_window(rest) {
                 Ok(()) => return true,

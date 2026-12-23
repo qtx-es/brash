@@ -3346,3 +3346,78 @@ fn the_day_the_sky_and_the_script_are_screens() {
     until(&s, "written", || std::fs::read_to_string(d.join("session.sh")).is_ok_and(|t| t.contains("echo made > thing") && t.contains("set -euo pipefail")));
     let _ = std::fs::remove_dir_all(d);
 }
+
+#[test]
+fn a_frame_around_the_terminal_and_a_program_that_takes_it() {
+    let s = Session::start("frame", "command_preview = 0\nframe = full\nborder = rounded\nframe_top_left = \"FR\\W\"\n", &[], &[]);
+    // (before anything is run: it is painted once, and then only what changes of it)
+    for part in ["╭", "╯", "├", "┤", "FR"] {
+        assert!(s.wait_for(part, Duration::from_secs(20)), "{part}: {:?}", s.text());
+    }
+    wait_ready(&s);
+    // the commands have the room that is left inside
+    s.send(b"stty size\r");
+    assert!(s.wait_for("28 98", Duration::from_secs(10)), "{:?}", s.text());
+    std::thread::sleep(Duration::from_millis(500));
+    // what scrolls does it under the line above, which is not touched
+    s.clear();
+    s.send(b"seq 100 160\r");
+    assert!(s.wait_for("160", Duration::from_secs(10)), "{:?}", s.text());
+    std::thread::sleep(Duration::from_millis(500));
+    let t = s.text();
+    assert!(t.contains("\x1b[2;") && !t.contains("\x1b[1;24r"), "{t:?}");
+    // one that takes the screen has all of it
+    s.clear();
+    s.send(b"sh -c 'printf \"\\033[?1049h\"; sleep 1; stty size; sleep 1; printf \"\\033[?1049l\"'\r");
+    assert!(s.wait_for("30 100", Duration::from_secs(10)), "{:?}", s.text());
+    std::thread::sleep(Duration::from_millis(400));
+    s.clear();
+    // and then the frame is there again, and its room is that of before
+    assert!(s.wait_for("╭", Duration::from_secs(10)) && s.wait_for("╯", Duration::from_secs(10)), "{:?}", s.text());
+    std::thread::sleep(Duration::from_millis(500));
+    s.clear();
+    s.send(b"stty size\r");
+    assert!(s.wait_for("28 98", Duration::from_secs(10)), "{:?}", s.text());
+}
+
+#[test]
+fn without_a_fixed_bar_there_is_no_frame_and_it_is_told() {
+    let s = Session::start("noframe", "frame = full\nborder = rounded\n[system]\nfixed_bar = 0\n", &[], &[]);
+    assert!(s.wait_for("frame needs fixed_bar = 1", Duration::from_secs(20)), "{:?}", s.text());
+    assert!(!s.text().contains("╭"), "{:?}", s.text());
+    wait_ready(&s);
+    assert!(!s.text().contains("╭"), "{:?}", s.text());
+}
+
+#[test]
+fn a_note_about_a_command_is_seen_and_found() {
+    let s = Session::start("notes", "command_preview = 0\nhighlight = 0\n", &[], &[]);
+    wait_ready(&s);
+    s.send(b"echo one-$((1+1))\r");
+    assert!(s.wait_for("one-2", Duration::from_secs(10)), "{:?}", s.text());
+    std::thread::sleep(Duration::from_millis(500));
+    s.send(b"echo two-$((1+1))\r");
+    assert!(s.wait_for("two-2", Duration::from_secs(10)), "{:?}", s.text());
+    std::thread::sleep(Duration::from_millis(500));
+    // on the block before the last (Ctrl+Up, Up), with a quote that is not closed
+    s.send(b"\x1b[1;5A");
+    std::thread::sleep(Duration::from_millis(300));
+    s.send(b"\x1b[A");
+    std::thread::sleep(Duration::from_millis(300));
+    s.send(b"n");
+    std::thread::sleep(Duration::from_millis(300));
+    s.clear();
+    s.send(b"it's the good one!!\r");
+    assert!(s.wait_for("\u{270e}", Duration::from_secs(10)) && s.wait_for("note kept: echo one-", Duration::from_secs(10)), "{:?}", s.text());
+    let kept = std::fs::read_to_string(s.home.join(".brash_history.notes")).unwrap();
+    assert!(kept.ends_with("\tit's the good one!!\techo one-$((1+1))\n") && kept.lines().count() == 1, "{kept:?}");
+    // the history panel finds the command by it, and Enter puts it on the line
+    s.send(b"\x12good");
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(!std::fs::read_to_string(s.home.join(".brash_history")).unwrap().contains("brash-note"));
+    s.send(b"\r");
+    std::thread::sleep(Duration::from_millis(400));
+    s.clear();
+    s.send(b"9\r");
+    assert!(s.wait_for("one-29", Duration::from_secs(10)), "{:?}", s.text());
+}

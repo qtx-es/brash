@@ -3,6 +3,13 @@
 `brash-update` prints the entries of the versions after yours before it offers to update.
 The headings are the version numbers (`## 0.1.5`); keep them that way.
 
+## 0.1.64
+
+- **New:** `frame = full` puts a frame around the terminal, and `frame = lines` a line above and another below: it fills up as a command advances, turns red
+  when one fails, and has what you write on it (`frame_top_left`...). It needs `fixed_bar = 1`. Off until you turn it on.
+- **New:** notes about commands: `n` on a block, or `brash-note TEXT`. They are seen under the command and in `Ctrl+R`, that finds it by them too.
+- **New:** two more effects for the idle screen: `idle_fx = rain` and `idle_fx = fire`. (`rain` was another name of `matrix`: now it is water.)
+
 ## 0.1.63
 
 - **New:** `Alt+Z` (`brash-rehearse`) runs the line in a copy of the folder and shows which files it would change: `Enter` does it for real, `Esc` throws it away.

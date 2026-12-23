@@ -112,6 +112,8 @@ fn entries(recipes: &[crate::recipes::Recipe], keys: &crate::keymap::Keymap) -> 
         Entry { title: "Bring the output of another tmux pane".into(), how: "brash-grab".into(), action: Line("brash-grab ".into()), seen: Vec::new() },
         Entry { title: "Send a command to another tmux pane".into(), how: "brash-send".into(), action: Line("brash-send ".into()), seen: Vec::new() },
         run("Let go what is pinned", "brash-unpin"),
+        Entry { title: "Write a note about the last command".into(), how: "brash-note".into(), action: Line("brash-note ".into()), seen: Vec::new() },
+        run("The notes you wrote about commands", "brash-note"),
         Entry { title: "Save the session: script, Markdown or recording".into(), how: "brash-save".into(), action: Line("brash-save ".into()), seen: Vec::new() },
         run("Compare the last command with its run before", "brash-diff"),
         run("Save the last command as a picture (SVG)", "brash-share"),

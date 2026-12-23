@@ -879,7 +879,7 @@ pub fn parse_full(text: &str) -> (Config, Vec<String>) {
                         cfg.startup_cmd = Some(value.trim().to_string());
                     }
                 }
-                "banner" | "show_banner" | "mode" | "cycle" | "shift_tab_mode" | "command_preview" | "history_panel" | "highlight" | "suggest" | "progress" | "choosers" | "choosers_skip" | "paste_check" | "minimap" | "border" | "gradient" | "icons" | "zebra" | "log_colors" | "block_bar" | "block_time" | "result_right" | "fade" | "breathe" | "run_timer" | "indent_guides" | "syntax_colors" | "block_gap" | "cursor_style" | "cursor_blink" | "long_run_mark" | "idle_fx" | "idle_after" | "idle_color" | "idle_density" | "idle_lock" | "error_glitch" | "cd_sweep" | "audit_log" | "fast_output" | "link_menu" | "chooser_preview" | "history_live" | "project_file" | "danger_confirm" | "mark_copyable" | "run_summary" | "animations" | "ask_bar" | "completion_accept" | "completion_anywhere" | "history_expand" | "history_scope" | "completion_from" | "completion_keep" | "tmux_title" | "tmux_mark" | "tmux_done" | "compact_below" | "compact_mode" | "ssh_border" | "theme" | "logo_fx" | "logo_fx_ms" | "bottom_margin" | "command_history" | "impact" | "impact_commands" | "impact_rows" | "impact_confirm" | "calc" | "calc_prefix" | "calc_decimals" | "calc_kb" | "calc_copy" | "clip_history" | "slow_note" | "bar_shape" | "bar_shape_fill" | "bar_shape_rows" | "bar_shape_gap" | "images" | "image_rows" | "previews" | "preview_rows" | "preview_secrets" | "git_recent" | "git_refresh" | "git_message" | "git_confirm" | "git_words" | "ai" | "ai_model" | "ai_prefix" | "ai_confirm" | "ai_timeout" | "agent_changes" | "agent_notify" | "repos" | "tmux_state" | "tmux_windows" | "tmux_windows_format" | "tmux_windows_separator" | "tmux_windows_states" | "tmux_windows_max" | "tmux_windows_every" | "tmux_windows_click" | "tmux_windows_keys" | "tmux_panes_all" | "tmux_beside" | "tmux_beside_size" | "tmux_beside_keep" | "tmux_beside_tell" | "tmux_grab_lines" => {
+                "banner" | "show_banner" | "mode" | "cycle" | "shift_tab_mode" | "command_preview" | "history_panel" | "highlight" | "suggest" | "progress" | "choosers" | "choosers_skip" | "paste_check" | "minimap" | "border" | "gradient" | "icons" | "zebra" | "log_colors" | "block_bar" | "block_time" | "result_right" | "fade" | "breathe" | "run_timer" | "indent_guides" | "syntax_colors" | "block_gap" | "cursor_style" | "cursor_blink" | "long_run_mark" | "idle_fx" | "idle_after" | "idle_color" | "idle_density" | "idle_lock" | "error_glitch" | "cd_sweep" | "audit_log" | "fast_output" | "link_menu" | "chooser_preview" | "history_live" | "project_file" | "danger_confirm" | "mark_copyable" | "run_summary" | "animations" | "ask_bar" | "completion_accept" | "completion_anywhere" | "history_expand" | "history_scope" | "completion_from" | "completion_keep" | "tmux_title" | "tmux_mark" | "tmux_done" | "compact_below" | "compact_mode" | "ssh_border" | "theme" | "logo_fx" | "logo_fx_ms" | "bottom_margin" | "command_history" | "impact" | "impact_commands" | "impact_rows" | "impact_confirm" | "calc" | "calc_prefix" | "calc_decimals" | "calc_kb" | "calc_copy" | "clip_history" | "slow_note" | "bar_shape" | "bar_shape_fill" | "bar_shape_rows" | "bar_shape_gap" | "images" | "image_rows" | "previews" | "preview_rows" | "preview_secrets" | "git_recent" | "git_refresh" | "git_message" | "git_confirm" | "git_words" | "ai" | "ai_model" | "ai_prefix" | "ai_confirm" | "ai_timeout" | "agent_changes" | "agent_notify" | "repos" | "frame" | "frame_progress" | "frame_state" | "frame_below" | "frame_tmux" | "frame_top_left" | "frame_top_center" | "frame_top_right" | "frame_bottom_left" | "frame_bottom_center" | "frame_bottom_right" | "tmux_state" | "tmux_windows" | "tmux_windows_format" | "tmux_windows_separator" | "tmux_windows_states" | "tmux_windows_max" | "tmux_windows_every" | "tmux_windows_click" | "tmux_windows_keys" | "tmux_panes_all" | "tmux_beside" | "tmux_beside_size" | "tmux_beside_keep" | "tmux_beside_tell" | "tmux_grab_lines" => {
                     warn(format!("\"{}\" belongs in [style], not in [system]", key))
                 }
                 _ => warn(format!("unknown key \"{}\" in [system] (the keys are shell, fixed_bar, select_hint, auto_upgrade, update_notice, selection, scrollback_lines, history_file, history_size, persistent_shell, shell_ready, hide_secrets, notify, notify_after, notify_when, notify_command, editor and cmd)", key)),
@@ -1204,7 +1204,7 @@ pub fn parse_full(text: &str) -> (Config, Vec<String>) {
             _ => warn(format!("unknown key \"{}\" in [style]", key)),
         }
 
-        if PROMPT_KEYS.contains(&key.as_str()) {
+        if PROMPT_KEYS.contains(&key.as_str()) || crate::extras::FRAME_TITLES.contains(&key.as_str()) {
             prompt_values.push((n, key.clone(), value.clone()));
         }
     }
@@ -1243,6 +1243,9 @@ pub fn parse_full(text: &str) -> (Config, Vec<String>) {
         None => "full".to_string(),
     };
     cfg.set_bar(&start);
+    if cfg.extras.frame != crate::extras::Around::Off && !cfg.fixed_bar {
+        warnings.push(format!("{FILE}: frame needs fixed_bar = 1 in [system]: there is none"));
+    }
     warnings.sort_by_key(|w| {
         // keep them in the order of the file (messages start with "brash.conf: line N:")
         w.split("line ").nth(1).and_then(|r| r.split(':').next()).and_then(|n| n.parse::<usize>().ok()).unwrap_or(0)

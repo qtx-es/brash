@@ -681,7 +681,8 @@ impl App {
         let line: String = self.input_chars.iter().collect();
         let fish = crate::executor::shell().ends_with("fish");
         // a sum is no command: nothing of what follows is for it
-        if crate::calc::asked(&line, &self.config.extras).is_some() {
+        // (nor is it for a note: in "it's this one!!" there is nothing open, and nothing to expand)
+        if crate::calc::asked(&line, &self.config.extras).is_some() || line.starts_with("brash-note ") {
             return self.submit();
         }
         let empty_line = line.ends_with('\n') && self.input_cursor == self.input_chars.len();

@@ -318,7 +318,7 @@ pub fn header_lines(fmt: &Option<String>, ctx: &crate::prompt::PromptCtx) -> Vec
 
 /// The line before each command: empty, or a fine rule (`block_gap`) in the gradient if there is one.
 pub(crate) fn gap_line() -> Line<'static> {
-    gap_line_in(crossterm::terminal::size().map_or(80, |(c, _)| c as usize))
+    gap_line_in(crate::frame::size().map_or(80, |(c, _)| c as usize))
 }
 
 /// The same, for a place `cols` wide (the example of `brash-config` is narrower than the terminal).
@@ -456,7 +456,7 @@ pub fn block_lines(block: &Block, fmt: &Option<String>, result_fmt: &Option<Stri
     let mut result = result_lines(result_fmt, &done);
     // (the first line of the command is the one after the gap)
     if crate::look::get().result_right && !result.is_empty() && lines.len() > 1 {
-        let cols = crossterm::terminal::size().map_or(80, |(c, _)| c as usize);
+        let cols = crate::frame::size().map_or(80, |(c, _)| c as usize);
         if put_result_right(&mut lines[1], &result[0], cols) {
             result.remove(0);
         } else {
@@ -754,6 +754,11 @@ pub fn render(frame: &mut Frame, app: &App) {
     }
 
     render_bar(frame, app, bar);
+    let rows = [(line_top, bar.y), (line_bottom && bar.height > 1, bar.bottom().saturating_sub(1))];
+    let buf = frame.buffer_mut();
+    let sign = |x: u16, y: u16| buf.cell((x, y)).map(|c| c.symbol().to_string()).unwrap_or_default();
+    let edges = rows.into_iter().filter(|(on, _)| *on).map(|(_, y)| (y, [sign(bar.x, y), sign(bar.right().saturating_sub(1), y)]));
+    app.bar_edges.replace(edges.collect());
 }
 
 /// The lines of the bar in the colors of the gradient (`gradient` in `[style]`), if there is one.

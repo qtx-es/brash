@@ -73,13 +73,19 @@ pub enum IdleKind {
     Binary,
     /// rows of hexadecimal bytes that are typed and erased
     Hex,
+    /// drops of water, that splash on the last row
+    Rain,
+    /// flames that rise from the last row
+    Fire,
 }
 
 /// (kind, its name, what it is)
-pub const IDLE_KINDS: [(IdleKind, &str, &str); 3] = [
+pub const IDLE_KINDS: [(IdleKind, &str, &str); 5] = [
     (IdleKind::Matrix, "matrix", "characters that fall over the empty screen"),
     (IdleKind::Binary, "binary", "the same, with zeros and ones"),
     (IdleKind::Hex, "hex", "rows of hexadecimal bytes, typed and erased"),
+    (IdleKind::Rain, "rain", "drops of water that splash on the last row"),
+    (IdleKind::Fire, "fire", "flames that rise from the last row"),
 ];
 
 /// The effects chosen (none: off). With several they take turns.
@@ -117,7 +123,6 @@ pub fn parse_idle(s: &str) -> Option<IdleFx> {
         match word.to_ascii_lowercase().as_str() {
             "0" | "off" | "none" => {}
             "all" => bits = (1 << IDLE_KINDS.len()) - 1,
-            "rain" => bits |= 1,
             name => bits |= 1 << IDLE_KINDS.iter().position(|(_, n, _)| *n == name)?,
         }
     }

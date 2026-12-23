@@ -185,6 +185,8 @@ pub struct App {
     /// Where the bar's prompts show something that a click copies (branch, remote, directory):
     /// the cells, and the text. Filled when the bar is drawn.
     pub copyable: std::cell::RefCell<Vec<(ratatui::layout::Rect, String)>>,
+    /// the rows where the lines of the bar reach the sides, and with what sign at the left and at the right (the frame joins them)
+    pub(crate) bar_edges: std::cell::RefCell<Vec<(u16, [String; 2])>>,
     /// where on the bar the windows of tmux are, to go to one with a click
     pub window_areas: std::cell::RefCell<Vec<(ratatui::layout::Rect, u32)>>,
     /// the command that runs was typed with a space before it: it is not told
@@ -316,6 +318,10 @@ pub struct App {
     pub repaint: bool,
     /// the block `| command` was asked to work on, and the file its output was written to
     pub(crate) pipe_from: Option<usize>,
+    /// the number of the block whose note is being written on the line (`n` on it)
+    pub(crate) note_on: Option<usize>,
+    /// a note to put on the block with that number
+    pub noting: Option<(usize, String)>,
     pub(crate) pipe_file: Option<std::path::PathBuf>,
     /// how long the running command usually takes, in milliseconds
     usual: Option<u64>,
@@ -675,6 +681,7 @@ impl App {
             selecting: false,
             painted: None,
             copyable: Default::default(),
+            bar_edges: Default::default(),
             window_areas: Default::default(),
             untold: false,
             beside_told: Vec::new(),
@@ -740,6 +747,8 @@ impl App {
             pin: None,
             repaint: false,
             pipe_from: None,
+            note_on: None,
+            noting: None,
             pipe_file: None,
             usual: None,
             middle: None,
@@ -863,7 +872,7 @@ impl App {
         });
     }
 
-    fn prompt_ctx(&self) -> PromptCtx<'_> {
+    pub(crate) fn prompt_ctx(&self) -> PromptCtx<'_> {
         PromptCtx {
             command: None,
             cwd: &self.cwd,
@@ -1250,7 +1259,7 @@ impl App {
         }
         // (in steps: the screen is painted again when it changes)
         let level = (level.clamp(0.0, 1.0) * 16.0).round() / 16.0;
-        Some(crate::fx::IdleView { kind, frame: (ms / 80) as u32, level, colors: crate::fx::palette(look.idle_color), density: look.idle_density, locked: self.idle_locked, asks: crate::lock::available(), prompt: self.lock_text() })
+        Some(crate::fx::IdleView { kind, frame: (ms / 80) as u32, level, colors: crate::fx::palette_of(kind, look.idle_color), density: look.idle_density, locked: self.idle_locked, asks: crate::lock::available(), prompt: self.lock_text() })
     }
 
     /// How much the bar shakes (1.0 down to 0.0) and the frame of it, after a failure (`error_glitch`).
@@ -1490,7 +1499,7 @@ impl App {
         let repo = std::path::Path::new(&self.cwd).ancestors().find(|d| d.join(".git").exists()).map(|d| d.to_string_lossy().to_string());
         let saved = (self.input_chars.clone(), self.input_cursor);
         self.dismiss_completions();
-        let mut panel = crate::recall::Panel::new(&self.cmd_history, runs, &self.cwd, repo, saved);
+        let mut panel = crate::recall::Panel::new(&self.cmd_history, runs, &self.cwd, repo, saved).with_notes(self.notes());
         if self.config.history_local {
             panel.begin_local();
         }
@@ -2344,9 +2353,11 @@ impl App {
         self.progress = None;
         self.untold = cmd.starts_with([' ', '\t']);
         self.entered_at = crate::origin::now();
-        self.pending_run = (!cmd.starts_with([' ', '\t'])).then(|| (trimmed.clone(), self.cwd.clone(), self.git_branch.clone()));
+        // (nor what writes a note: in the history it would be found before the command it is about)
+        let noting = trimmed.starts_with("brash-note ");
+        self.pending_run = (!cmd.starts_with([' ', '\t']) && !noting).then(|| (trimmed.clone(), self.cwd.clone(), self.git_branch.clone()));
 
-        if should_record(&cmd, self.cmd_history.last().map(String::as_str)) {
+        if !noting && should_record(&cmd, self.cmd_history.last().map(String::as_str)) {
             self.push_cmd(&trimmed);
         }
 
@@ -2354,6 +2365,10 @@ impl App {
         let old_branch = self.git_branch.clone();
         let old_git = self.git_info();
         let prev_last = self.last;
+        // (something else was run instead of the note that was going to be written)
+        if trimmed.split_whitespace().next() != Some("brash-note") {
+            self.note_on = None;
+        }
 
         if !trimmed.contains('\n') && (self.do_sum(&trimmed) || self.do_question(&trimmed) || self.own_command(&trimmed)) {
             // (brash's own commands have no end to wait for: they are in the history panel from now)
@@ -2655,7 +2670,9 @@ impl App {
         let Some(shell) = self.session.as_mut() else { return false };
         let Ok(line) = shell.command(exec, &cwd, full_terminal, paged) else { return false };
         let Some(mut handle) = shell.idle.take() else { return false };
-        handle.resize(self.term_cols, self.term_rows);
+        // (a program that takes the screen has all of it: also where the frame is)
+        let (cols, rows) = if full_terminal && crate::frame::on() { crossterm::terminal::size().unwrap_or((self.term_cols, self.term_rows)) } else { (self.term_cols, self.term_rows) };
+        handle.resize(cols, rows);
         // a shell that is still reading its startup files is not typed to: it gets the command when it says it is ready
         match self.session.as_mut().filter(|s| !s.ready) {
             Some(shell) => shell.queued = Some(line),

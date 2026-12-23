@@ -56,6 +56,8 @@ brash adds what is around them.
 * **Try it first**: `Alt+Z` runs the line in a copy of the folder and shows what it would change; a line with pipes says how many lines go through each one while you write
   it; `Alt++` moves a number with the arrows.
 * **It remembers**: a command that runs again lights what is not as the last time, `brash-origin` says which command made a file, and `brash-script` makes a clean script of the session.
+* **Notes and a frame**: `n` on a command writes a note about it, that `Ctrl+R` finds later; `frame = full` puts a frame around the terminal that
+  fills up with the progress and turns red on a failure.
 * **To look at**: `brash-river`, the day as a river; `brash-sky`, the commits as stars; sizes and times in the color of how big they are; a theme from a photo.
 * **At hand**: `Alt+←`/`Alt+→` through your directories, `Alt+V` for an environment variable, `brash-every`
   repeats a command saying what changed, a long command tells you when it ends, repeated commands are offered
