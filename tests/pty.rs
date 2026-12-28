@@ -3238,13 +3238,13 @@ fn a_command_is_rehearsed_and_then_done_or_thrown_away() {
     s.send(b"rm old.txt; echo hi > made.txt; echo RAN$((40+2))");
     std::thread::sleep(Duration::from_millis(200));
     s.send(b"\x1bz");
-    assert!(s.wait_for("RAN42", SOON), "{:?}", s.text());
     assert!(s.wait_for("do it for real", SOON), "{:?}", s.text());
     assert!(d.join("old.txt").exists() && !d.join("made.txt").exists());
     // thrown away: the command is on the line again
-    s.clear();
     s.send(b"\x1b");
     assert!(s.wait_for("nothing has changed", SOON), "{:?}", s.text());
+    // (what it printed is seen before that screen, or after it if it was very quick)
+    assert!(s.wait_for("RAN42", SOON), "{:?}", s.text());
     assert!(d.join("old.txt").exists());
     s.clear();
     s.send(b"\x1bz");
