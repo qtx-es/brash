@@ -1289,13 +1289,13 @@ impl App {
     /// How much the bar shakes (1.0 down to 0.0) and the frame of it, after a failure (`error_glitch`).
     pub fn glitch_state(&self) -> Option<(f32, u32)> {
         let ms = self.glitch_at?.elapsed().as_millis();
-        (ms < 500).then(|| (1.0 - ms as f32 / 500.0, (ms / 45) as u32))
+        (ms < 500).then_some((1.0 - ms as f32 / 500.0, (ms / 45) as u32))
     }
 
     /// How far the light has got along the bar (0.0 to 1.0), when the directory just changed (`cd_sweep`).
     pub fn sweep_state(&self) -> Option<f32> {
         let ms = self.sweep_at?.elapsed().as_millis();
-        (ms < 450).then(|| (ms / 30) as f32 * 30.0 / 450.0)
+        (ms < 450).then_some((ms / 30) as f32 * 30.0 / 450.0)
     }
 
     pub fn flash_active(&self) -> bool {
@@ -1309,7 +1309,7 @@ impl App {
         let now = Instant::now();
         let current = self.toasts.iter().find(|t| t.from <= now && now < t.until)?;
         let left = current.until.saturating_duration_since(now).as_millis();
-        (crate::look::get().fade && self.config.animations && left < FADE).then(|| left as f32 / FADE as f32)
+        (crate::look::get().fade && self.config.animations && left < FADE).then_some(left as f32 / FADE as f32)
     }
 
     /// The progress as it is drawn: it goes towards the real one, a little at each look (`None`: no progress).
@@ -1365,7 +1365,7 @@ impl App {
         const FADE: u128 = 170;
         let since = self.panel_since?;
         let ms = since.elapsed().as_millis();
-        (crate::look::get().fade && self.config.animations && ms < FADE).then(|| ms as f32 / FADE as f32)
+        (crate::look::get().fade && self.config.animations && ms < FADE).then_some(ms as f32 / FADE as f32)
     }
 
     /// The message, while it lasts.

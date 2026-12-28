@@ -204,7 +204,7 @@ fn moov(file: &std::fs::File, whole: u64) -> Option<Vec<u8>> {
 fn seconds_of(moov: &[u8]) -> Option<f64> {
     let h = inside(moov, b"mvhd")?;
     let (scale, len) = if h.first()? == &1 { (be(h.get(20..24)?), be(h.get(24..32)?)) } else { (be(h.get(12..16)?), be(h.get(16..20)?)) };
-    (scale > 0 && len > 0).then(|| len as f64 / scale as f64)
+    (scale > 0 && len > 0).then_some(len as f64 / scale as f64)
 }
 
 fn mp4_seconds(file: &std::fs::File, whole: u64) -> Option<f64> {
@@ -325,7 +325,7 @@ fn flac(file: &std::fs::File, song: &mut Song) {
             0 if b.len() >= 18 => {
                 let bits = be(&b[10..18]);
                 let (rate, samples) = (bits >> 44, bits & 0xf_ffff_ffff);
-                song.seconds = (rate > 0 && samples > 0).then(|| samples as f64 / rate as f64);
+                song.seconds = (rate > 0 && samples > 0).then_some(samples as f64 / rate as f64);
             }
             4 => comments(&b, song),
             6 if song.cover.is_none() => {
@@ -381,7 +381,7 @@ fn wav(h: &[u8], whole: u64, song: &mut Song) {
             b"data" => {
                 // (one that was being written says nothing, or too much)
                 let n = (n as u64).min(whole - i as u64);
-                song.seconds = (speed > 0).then(|| n as f64 / speed as f64);
+                song.seconds = (speed > 0).then_some(n as f64 / speed as f64);
                 return;
             }
             _ => {}
