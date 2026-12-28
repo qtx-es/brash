@@ -107,6 +107,7 @@ mod tmux;
 mod settings;
 mod tour;
 mod tour_pages;
+mod transcript;
 mod ui;
 mod upgrade;
 

@@ -3,6 +3,15 @@
 `brash-update` prints the entries of the versions after yours before it offers to update.
 The headings are the version numbers (`## 0.1.5`); keep them that way.
 
+## 0.1.65
+
+- **Fixed:** what `ssh host command` prints is kept as the output of any other command: it was lost when the screen was painted again (another window size, for one).
+  `ssh host` and `ssh -t host command` still have the whole terminal.
+- **Fixed:** the same for `python3 script.py`, `bash script.sh`, `docker run` and `kubectl exec` without `-t`, `psql -c`, `mysql -e`, `su -c`, `git stash pop`...
+- **Better:** what is said in a program that has the terminal (`ssh host`, `python3`, `mysql`, `claude -p`...) stays as output when it ends: it can be scrolled,
+  searched and copied. Not of those that paint the screen, as `top`.
+- **Fixed:** `Ctrl+\` reaches the command that runs.
+
 ## 0.1.64
 
 - **New:** `frame = full` puts a frame around the terminal, and `frame = lines` a line above and another below: it fills up as a command advances, turns red

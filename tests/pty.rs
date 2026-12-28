@@ -577,7 +577,7 @@ fn a_program_killed_by_ctrl_c_reports_130() {
 fn ctrl_c_in_a_program_on_the_real_terminal_does_not_end_brash() {
     let mut s = Session::start("sigint-tty", "command_result = \"RC=\\?\"\n", &[], &[]);
     wait_ready(&s);
-    // `sh` gets the real terminal: Ctrl+C is a signal for it and for brash alike
+    // Ctrl+C and Ctrl+\ are signals for the program, not for brash
     for key in [b"\x03", b"\x1c"] {
         s.clear();
         s.send(b"sh -c 'echo GO$((1+1)); exec sleep 100'\r");
@@ -3345,6 +3345,90 @@ fn the_day_the_sky_and_the_script_are_screens() {
     s.send(b"\r");
     until(&s, "written", || std::fs::read_to_string(d.join("session.sh")).is_ok_and(|t| t.contains("echo made > thing") && t.contains("set -euo pipefail")));
     let _ = std::fs::remove_dir_all(d);
+}
+
+/// `ssh host command` prints as any command does: what it printed is still there when the screen is painted again.
+#[test]
+fn what_ssh_runs_there_stays_when_the_window_changes_size() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = scratch("sshcat");
+    // (it asks for the password as ssh does: on the terminal, without showing it)
+    let ssh = "#!/bin/sh\nprintf 'password: ' >/dev/tty\nstty -echo </dev/tty\nread p </dev/tty\nstty echo </dev/tty\necho \"got-$p\"\necho FAR$((40+2))\n";
+    std::fs::write(dir.join("ssh"), ssh).unwrap();
+    std::fs::set_permissions(dir.join("ssh"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!("{}:{}", dir.display(), std::env::var("PATH").unwrap());
+    for shell in [0, 1] {
+        let conf = format!("command_preview = 0\n[system]\nfixed_bar = 1\npersistent_shell = {shell}\n");
+        let s = Session::start(&format!("sshcat{shell}"), &conf, &[], &[("PATH", &path), ("SHELL", "/bin/bash")]);
+        wait_ready(&s);
+        s.send(b"ssh web cat file\r");
+        assert!(s.wait_for("password:", Duration::from_secs(10)), "{:?}", s.text());
+        s.send(b"abc\r");
+        assert!(s.wait_for("got-abc", Duration::from_secs(10)) && s.wait_for("FAR42", Duration::from_secs(10)), "{:?}", s.text());
+        ended(&s);
+        s.clear();
+        s.resize(90, 28);
+        assert!(s.wait_for("FAR42", Duration::from_secs(10)), "persistent_shell = {shell}: {:?}", s.text());
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// What was said in a program that had the terminal (`ssh host`, `python3`...) is output too: it stays when the screen is painted
+/// again, once, as it ended after being edited, and with what came before a full screen inside it. Of one that paints, nothing.
+#[test]
+fn what_an_interactive_program_said_stays() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = scratch("said");
+    let bash = "#!/bin/bash\nexec bash --norc --noprofile\n";
+    let top = "#!/bin/sh\nprintf '\\033[H\\033[2Jframe-1\\r\\nx\\r\\n\\033[Hframe-2\\r\\n'\nsleep 1\n";
+    for (name, text) in [("ssh", bash), ("top", top), ("claude", "#!/bin/sh\necho ANSWER$((40+2))\n")] {
+        std::fs::write(dir.join(name), text).unwrap();
+        std::fs::set_permissions(dir.join(name), std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let path = format!("{}:{}", dir.display(), std::env::var("PATH").unwrap());
+    let done = Duration::from_secs(10);
+    std::thread::scope(|scope| {
+        for (shell, frame) in [(0, "0"), (1, "0"), (1, "lines")] {
+            let path = &path;
+            scope.spawn(move || {
+                let conf = format!("command_preview = 0\nframe = {frame}\n[system]\nfixed_bar = 1\npersistent_shell = {shell}\n");
+                let s = Session::start(&format!("said{shell}{frame}"), &conf, &[], &[("PATH", path), ("SHELL", "/bin/bash"), ("PS1", "far> ")]);
+                wait_ready(&s);
+                s.send(b"ssh web\r");
+                assert!(s.wait_for("$ ", done) || s.wait_for("far> ", done), "{:?}", s.text());
+                s.send(b"echo one-$((1+1))X\x7f\r");
+                assert!(s.wait_for("one-2", done), "{:?}", s.text());
+                s.send(b"printf '\\033[?1049hIN''SIDE\\033[?1049l'; echo two-$((1+1))\r");
+                assert!(s.wait_for("two-2", done), "{:?}", s.text());
+                s.clear();
+                s.send(b"exit\r");
+                ended(&s);
+                s.clear();
+                s.resize(90, 28);
+                assert!(s.wait_for("two-2", done), "{shell} {frame}: {:?}", s.text());
+                std::thread::sleep(Duration::from_millis(500));
+                let t = s.text();
+                assert!(t.contains("one-2") && !t.contains("INSIDE") && !t.contains("one-2X") && t.matches("two-2").count() == 1, "{shell} {frame}: {t:?}");
+                // an agent that just answers
+                s.clear();
+                s.send(b"claude -p hello\r");
+                assert!(s.wait_for("ANSWER42", done), "{:?}", s.text());
+                ended(&s);
+                s.clear();
+                s.resize(100, 30);
+                assert!(s.wait_for("ANSWER42", done), "{shell} {frame}: {:?}", s.text());
+                s.clear();
+                s.send(b"top\r");
+                assert!(s.wait_for("frame-2", done), "{:?}", s.text());
+                ended(&s);
+                s.clear();
+                s.resize(90, 28);
+                assert!(s.wait_for("ANSWER42", done), "{:?}", s.text());
+                assert!(!s.text().contains("frame-"), "{:?}", s.text());
+            });
+        }
+    });
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

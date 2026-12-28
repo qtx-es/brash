@@ -50,6 +50,8 @@ pub struct Relay {
     /// the end of what was written on the main screen: since the alternate one was left, or since
     /// the program began if it never used it
     main: Vec<u8>,
+    /// all that was written on the main screen, before the alternate one, after it and between two
+    said: Vec<u8>,
     pub app_cursor: bool,
     pub out: Vec<u8>,
     /// what is written before the program begins (the line that says a shell of another user opens)
@@ -60,6 +62,8 @@ const ALT_ENTER: [&[u8]; 3] = [b"\x1b[?1049h", b"\x1b[?1047h", b"\x1b[?47h"];
 const ALT_LEAVE: [&[u8]; 3] = [b"\x1b[?1049l", b"\x1b[?1047l", b"\x1b[?47l"];
 /// The most kept of what a program with the screen writes on the main one.
 const MAIN_KEPT: usize = 8 * 1024;
+/// The most kept of all it writes there, to be output when it ends (up to twice that for a moment).
+const SAID_KEPT: usize = 2 * 1024 * 1024;
 
 fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
     hay.windows(needle.len()).position(|w| w == needle)
@@ -70,8 +74,28 @@ fn find_last(hay: &[u8], needle: &[u8]) -> Option<usize> {
 }
 
 impl Relay {
+    /// Add to `said` what of `data` goes to the main screen.
+    fn hear(&mut self, data: &[u8]) {
+        let (mut rest, mut in_alt) = (data, self.in_alt);
+        loop {
+            let set = if in_alt { &ALT_LEAVE } else { &ALT_ENTER };
+            let next = set.iter().filter_map(|n| find(rest, n).map(|i| (i, i + n.len()))).min();
+            if !in_alt {
+                self.said.extend_from_slice(&rest[..next.map_or(rest.len(), |(i, _)| i)]);
+            }
+            let Some((_, end)) = next else { break };
+            (rest, in_alt) = (&rest[end..], !in_alt);
+        }
+        if self.said.len() > 2 * SAID_KEPT {
+            let from = self.said.len() - SAID_KEPT;
+            let line = self.said[from..].iter().position(|&b| b == b'\n').map_or(from, |i| from + i + 1);
+            self.said.drain(..line);
+        }
+    }
+
     /// Track alternate-screen and application-cursor-key state in relayed output.
     fn scan(&mut self, data: &[u8]) {
+        self.hear(data);
         let last = |set: &[&[u8]]| set.iter().filter_map(|n| find_last(data, n)).max();
         self.used_alt |= last(&ALT_ENTER).is_some();
         match (last(&ALT_ENTER), last(&ALT_LEAVE)) {
@@ -1762,6 +1786,7 @@ impl App {
             self.relay.in_alt = false;
             self.relay.used_alt = false;
             self.relay.main.clear();
+            self.relay.said.clear();
             self.relay.app_cursor = false;
             self.relay.scan(after);
             self.relay.out.extend_from_slice(after);
@@ -1817,7 +1842,8 @@ impl App {
             let line = self.dressed(l);
             self.scrollback.push(line);
         }
-        let before = self.before.take();
+        // (what was written on the terminal itself was not compared with the last time)
+        let before = self.before.take().filter(|_| !self.relay.active);
 
         if std::mem::take(&mut self.quiet_run) {
             // the startup command: nothing after its output, and as if it never ran
@@ -1845,8 +1871,9 @@ impl App {
         // what a full-screen program says as it goes (how to resume its session...) is wiped with its
         // screen when the bar comes back: it is kept as output
         let parting = if self.relay.active { plain_lines(&std::mem::take(&mut self.relay.main)) } else { Vec::new() };
-        if self.relay.used_alt {
-            self.scrollback.extend(parting.iter().map(|l| ansi_line(l)));
+        let relayed = self.relay.active;
+        if relayed {
+            self.keep_what_was_said(&parting);
         }
         let ended = LastRun { code: exit_code as i32, ms: duration_ms };
         let ctx = PromptCtx {
@@ -1870,7 +1897,7 @@ impl App {
             }
         }
         // what is not as the last time, and what it was now for the next one
-        if self.config.extras.remember_output && !self.untold && !self.relay.used_alt && self.running_body >= self.blocks.base {
+        if self.config.extras.remember_output && !self.untold && !relayed && !self.relay.used_alt && self.running_body >= self.blocks.base {
             let skip = self.running_body - self.blocks.base;
             let printed = (self.history.len() + self.scrollback.len()).saturating_sub(skip);
             let lines = if crate::again::fits(printed) { self.history.iter().chain(&self.scrollback).skip(skip).map(|l| crate::look::text_of(l).trim_end().to_string()).collect() } else { Vec::new() };
@@ -2075,7 +2102,15 @@ impl App {
                 if lo.is_ascii_lowercase() {
                     Some(vec![lo as u8 - b'a' + 1])
                 } else {
-                    None
+                    // (`Ctrl+\\` ends a program that does not hear `Ctrl+C`; a terminal says it as `Ctrl+4`)
+                    match lo {
+                        ' ' | '@' | '2' => Some(vec![0]),
+                        '\\' | '4' => Some(vec![0x1c]),
+                        ']' | '5' => Some(vec![0x1d]),
+                        '^' | '6' => Some(vec![0x1e]),
+                        '_' | '7' => Some(vec![0x1f]),
+                        _ => None,
+                    }
                 }
             }
             KeyCode::Char(c) if key.modifiers.contains(KeyModifiers::ALT) => {
@@ -2503,9 +2538,8 @@ impl App {
             return;
         }
 
-        // (an agent is not given the terminal itself: what it says as it goes has to be read)
-        let agent = crate::executor::runs_agent(&exec);
-        if full_terminal && !agent {
+        // (only brash itself is given the terminal: what the others say has to be read, to keep it)
+        if force_passthrough {
             self.pending_passthrough = Some(PendingPassthrough {
                 command: trimmed,
                 exec,
@@ -2523,7 +2557,7 @@ impl App {
         match spawn_command(&exec, &self.cwd, self.term_cols, self.term_rows, tx) {
             Ok(handle) => {
                 self.begin_run(handle, trimmed.clone(), prev_last, old_git);
-                if agent {
+                if full_terminal {
                     self.give_screen(&trimmed);
                 }
                 if let Some(e) = cd_error {
@@ -2689,6 +2723,35 @@ impl App {
         true
     }
 
+    /// The program that had the terminal ended: what it wrote there is output, as that of any other. `parting` is what it
+    /// said after it left the alternate screen.
+    fn keep_what_was_said(&mut self, parting: &[String]) {
+        let said = std::mem::take(&mut self.relay.said);
+        let agent = crate::executor::runs_agent(&self.running_command);
+        let cols = if crate::frame::on() { crossterm::terminal::size().map_or(self.term_cols, |s| s.0) } else { self.term_cols };
+        // (an agent draws itself again and again: only what it just prints, as `claude -p` does)
+        let lines = if agent && self.relay.used_alt { None } else { crate::transcript::lines(&said, cols, agent) };
+        let Some(lines) = lines else {
+            if self.relay.used_alt {
+                self.scrollback.extend(parting.iter().map(|l| ansi_line(l)));
+            }
+            return;
+        };
+        let lines = lines.iter().map(|l| ansi_line(l));
+        if self.relay.starting {
+            // it ended before it was given the terminal: nothing of it is on the screen
+            self.scrollback.extend(lines);
+            self.relay.out.clear();
+        } else if self.relay.used_alt {
+            // the main screen is as it was before the program, unless it wrote there too: then it is all painted again
+            self.repaint |= lines.len() > parting.len();
+            self.scrollback.extend(lines);
+        } else {
+            // it is on the screen already
+            self.history.extend(lines);
+        }
+    }
+
     /// The program has the screen from the start, as if it had asked for it.
     fn give_screen(&mut self, command: &str) {
         self.relay.active = true;
@@ -2696,6 +2759,7 @@ impl App {
         self.relay.in_alt = false;
         self.relay.used_alt = false;
         self.relay.main.clear();
+        self.relay.said.clear();
         self.relay.app_cursor = false;
         if let Some(user) = crate::executor::nested_shell(command) {
             self.relay.header = self.nested_rule(&format!(" {user}@{} · exit to return ", crate::prompt::hostname()), &user).into_bytes();

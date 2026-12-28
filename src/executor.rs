@@ -883,6 +883,140 @@ pub fn run_passthrough(command: &str, cwd: &str) -> i32 {
     exit_code
 }
 
+/// `ssh host command`, with no terminal asked for there (`-t`): it only prints, as any other command, and
+/// what it prints has to be kept (of a program that is given the terminal, nothing is). When in doubt, no.
+fn ssh_runs_a_command(cmd: &str) -> bool {
+    let mut toks = cmd.split_whitespace();
+    if toks.next() != Some("ssh") {
+        return false;
+    }
+    let mut host = false;
+    while let Some(t) = toks.next() {
+        if let Some(short) = t.strip_prefix('-') {
+            // (ssh takes options after the host too)
+            for (i, c) in short.char_indices() {
+                if matches!(c, 't' | 'N' | 'f') {
+                    return false;
+                }
+                if "BbcDEeFIiJLlmOoPpQRSWw".contains(c) {
+                    let joined = &short[i + 1..];
+                    let value = if joined.is_empty() { toks.next().unwrap_or("") } else { joined };
+                    // a value of several words is not followed here
+                    if value.contains(['"', '\'', '\\']) || (c == 'o' && value.to_ascii_lowercase().starts_with("requesttty")) {
+                        return false;
+                    }
+                    break;
+                }
+            }
+        } else if host {
+            // `ssh host; ls`, `ssh host | tee log`, `ssh host 2>/dev/null`: that is no command for the host
+            let after_number = t.trim_start_matches(|c: char| c.is_ascii_digit());
+            return !t.starts_with([';', '&', '|', '<', '>', '#']) && !after_number.starts_with(['<', '>']);
+        } else if t.contains([';', '&', '|', '<', '>']) {
+            return false;
+        } else {
+            host = true;
+        }
+    }
+    false
+}
+
+/// A program that takes the terminal when it is alone, but not as it is called here: `python3 script.py`, `bash -c ...`,
+/// `docker run` without `-t`, `psql -c ...`. It is a command as any other. When in doubt, no.
+fn only_prints(cmd: &str) -> bool {
+    // its words, up to a `;`, a `|`, a `<`...
+    let mut words: Vec<&str> = Vec::new();
+    for t in cmd.split_whitespace() {
+        let end = t.find([';', '&', '|', '<', '>']).unwrap_or(t.len());
+        if end > 0 && !(end < t.len() && t[..end].bytes().all(|b| b.is_ascii_digit())) {
+            words.push(&t[..end]);
+        }
+        if end < t.len() {
+            break;
+        }
+    }
+    let Some((&program, args)) = words.split_first() else { return false };
+    if matches!(args, ["--version" | "--help"]) {
+        return !matches!(program, "git" | "man");
+    }
+    // `-abc`: some options in one word
+    let letters = |t: &str| t.strip_prefix('-').filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphabetic())).unwrap_or("").to_string();
+    let has = |names: &[&str]| args.iter().any(|a| names.iter().any(|n| a == n || (n.starts_with("--") && a.strip_prefix(n).is_some_and(|r| r.starts_with('=')))));
+    // is what comes after `-c` something that takes the terminal? (`bash -c bash`, `su -c vim`)
+    let takes_it = |flag: &str| {
+        let at = cmd.split_whitespace().position(|t| t == flag || (flag == "-c" && letters(t).ends_with('c')));
+        at.is_some_and(|i| needs_passthrough(cmd.split_whitespace().skip(i + 1).collect::<Vec<_>>().join(" ").trim_matches(['"', '\''])))
+    };
+    // the first word that is no option, of a program where `with_value` take the word after them
+    let file = |with_value: &[&str]| {
+        let mut skip = false;
+        args.iter().any(|a| {
+            if std::mem::take(&mut skip) {
+                return false;
+            }
+            skip = with_value.contains(a);
+            !skip && !a.starts_with(['-', '+'])
+        })
+    };
+    match program {
+        "bash" | "sh" | "zsh" | "fish" | "ksh" | "tcsh" | "csh" | "dash" | "nu" | "nushell" => {
+            for (i, a) in args.iter().enumerate() {
+                let short = letters(a);
+                if *a == "-" || short.contains(['i', 's']) || *a == "--interactive" {
+                    return false;
+                }
+                if short.contains('c') || *a == "--command" {
+                    return !takes_it(if short.is_empty() { a } else { "-c" });
+                }
+                if !a.starts_with(['-', '+']) && !(i > 0 && matches!(args[i - 1], "-o" | "+o" | "-O" | "+O" | "--rcfile" | "--init-file" | "-C" | "--init-command" | "--config" | "--env-config")) {
+                    return true; // a script
+                }
+            }
+            false
+        }
+        p if p.starts_with("python") => {
+            for (i, a) in args.iter().enumerate() {
+                if i > 0 && matches!(args[i - 1], "-W" | "-X") {
+                    continue;
+                }
+                let short = letters(a);
+                if *a == "-" || (short.contains('i') && !short.starts_with(['W', 'X', 'm'])) {
+                    return false;
+                }
+                if short.ends_with('m') {
+                    return args.get(i + 1).is_some_and(|m| !matches!(*m, "pdb" | "ipdb" | "pudb" | "code" | "asyncio" | "IPython" | "ptpython" | "bpython"));
+                }
+                if short.ends_with(['c', 'V']) || !a.starts_with('-') {
+                    return true;
+                }
+            }
+            false
+        }
+        "lua" | "luajit" => !has(&["-i", "-"]) && (has(&["-e", "-v"]) || file(&["-e", "-l"])),
+        "julia" => !has(&["-i", "-"]) && (has(&["-e", "-E", "--eval", "--print"]) || file(&["-L", "-J", "-p", "-t", "-C", "-H", "--load", "--sysimage", "--procs", "--threads", "--project"])),
+        "docker" | "podman" | "kubectl" | "docker-compose" => {
+            let compose = program == "docker-compose" || args.first() == Some(&"compose");
+            let verb = if program != "docker-compose" && compose { args.get(1) } else { args.first() };
+            if !matches!(verb, Some(&("run" | "exec"))) {
+                return false;
+            }
+            if compose {
+                // (these ask for a terminal by themselves)
+                return has(&["-T", "--no-TTY", "--no-tty", "-d", "--detach"]);
+            }
+            // (one that is for the program inside counts too: when in doubt, it takes the terminal)
+            !has(&["--tty"]) && !args.iter().any(|a| letters(a).contains('t'))
+        }
+        "psql" => has(&["-c", "-f", "-l", "--command", "--file", "--list"]),
+        "mysql" => has(&["-e", "--execute"]),
+        "mongosh" | "mongo" => has(&["--eval"]) && !has(&["--shell"]),
+        // `sqlite3 data.db "select 1"`
+        "sqlite3" => args.len() > 1 && args.iter().all(|a| !a.starts_with('-') || matches!(*a, "-json" | "-csv" | "-header" | "-column" | "-readonly" | "-batch" | "-line" | "-list" | "-markdown" | "-table" | "-box")) && args.iter().filter(|a| !a.starts_with('-')).count() > 1,
+        "su" => has(&["-c", "--command"]) && !takes_it("-c") && !takes_it("--command"),
+        _ => false,
+    }
+}
+
 /// `git commit` without a message, `git add -p`, ... open an editor or prompt.
 fn git_interactive(cmd: &str) -> bool {
     let toks: Vec<&str> = cmd.split_whitespace().collect();
@@ -949,11 +1083,14 @@ fn needs_passthrough_base(command: &str) -> bool {
             r"^(redis-cli|mongosh|mongo|cqlsh|clickhouse-client|sqlcmd|duckdb|R|julia|scala|clj|lein|bc|dc|octave|gnuplot|maxima|sbcl|swipl|racket|guile|ts-node|php -a|perl -de0)\b|",
             // commands that open an editor or ask step by step
             r"^(crontab -e|kubectl (edit|attach)|systemctl edit|docker (compose |-compose )?(exec|run|attach|login)|docker-compose (exec|run)|ssh-keygen|ssh-copy-id|ssh-add|gh auth login|aws configure|az login|gcloud auth login|npm (init|login|adduser)|yarn init|gpg --(gen-key|full-gen-key|edit-key))\b|",
-            r"^(git (stash (show|pop|apply)|rebase -i))\b"
+            r"^(git (stash show|rebase -i))\b"
         )).unwrap()
     });
 
     let cmd = command.trim();
+    if ssh_runs_a_command(cmd) || only_prints(cmd) {
+        return false;
+    }
     if re.is_match(cmd) || git_interactive(cmd) {
         return true;
     }
@@ -1300,6 +1437,36 @@ mod tests {
                   "sudo ssh host", "passwd", "sudo visudo", "node", "vim a", "sudo -H -u root zsh",
                   "claude", "k9s", "redis-cli", "crontab -e", "git commit", "git commit --amend", "git add -p",
                   "docker compose exec web sh", "ssh-keygen -t ed25519", "npm init", "gh auth login"] {
+            assert!(p(c), "{c} should be passthrough");
+        }
+    }
+
+    #[test]
+    fn ssh_has_the_terminal_unless_it_runs_a_command_there() {
+        for c in ["ssh web cat /etc/hostname", "ssh -p 2222 me@web uptime", "ssh -p2222 web ls", "ssh -4A web 'cat a; cat b'", "ssh -i ~/.ssh/k -o BatchMode=yes web ls",
+                  "ssh web -p 22 ls -t", "ssh -T web top -b", "sudo ssh web ls", "ssh web cat a | grep b", "ssh web cat a > b"] {
+            assert!(!p(c), "{c} should NOT be passthrough");
+        }
+        for c in ["ssh", "ssh web", "ssh -p 22 web", "ssh -t web htop", "ssh -tt web ls", "ssh -At web vim a", "ssh web -t htop", "ssh -o RequestTTY=force web top",
+                  "ssh -oRequestTTY=yes web top", "ssh -N -L 80:a:80 web", "ssh web; ls", "ssh web ; ls", "ssh web && ls", "ssh web | tee log", "ssh web 2>/dev/null",
+                  "ssh -o \"ProxyCommand nc a b\" web", "ssh-add key"] {
+            assert!(p(c), "{c} should be passthrough");
+        }
+    }
+
+    #[test]
+    fn what_only_prints_is_a_command_as_any_other() {
+        for c in ["python3 a.py", "python3 -u a.py -i", "python -c 'print(1)'", "python3 -m http.server", "python3 -W ignore a.py", "python3.12 -V", "bash a.sh", "sh -x a.sh",
+                  "bash -c 'ls; ls'", "bash -lc ls", "bash -o pipefail a.sh", "zsh a.zsh 2>&1", "sudo bash a.sh", "sudo python3 a.py", "lua a.lua", "julia -e 'print(1)'",
+                  "docker run --rm alpine ls", "docker run -i alpine cat", "docker exec web ls", "podman run -v /a:/b x ls", "kubectl exec web -- ls", "docker compose exec -T web ls",
+                  "docker compose run -T --rm web ls", "psql -c 'select 1'", "psql -h x -U y db -c 'select 1'", "mysql -u a -e 'show tables'", "sqlite3 a.db 'select 1'",
+                  "su -c ls", "su - bob -c 'ls -l'", "git stash pop", "git stash apply", "python3 --version", "nvim --version", "mongosh --eval 'db.x'"] {
+            assert!(!p(c), "{c} should NOT be passthrough");
+        }
+        for c in ["python3", "python3 -i a.py", "python3 -m pdb a.py", "python3 -q", "python3 -", "python3 -W ignore", "python3 && ls", "python3 2>log", "bash", "bash -l", "bash -i", "bash; ls",
+                  "bash -c bash", "bash -c 'vim a'", "bash --rcfile x", "bash -s x", "sh | tee a", "su -c 'vim /etc/fstab'", "su bob", "lua", "lua -i a.lua", "julia", "docker run -it alpine sh",
+                  "docker run --rm -ti alpine", "docker run --tty x", "docker exec -it web bash", "kubectl exec -it web -- sh", "docker compose run web sh", "docker compose exec web ls",
+                  "psql db", "mysql -u a -p", "sqlite3 a.db", "sqlite3 -cmd x a.db", "ipython", "mongosh"] {
             assert!(p(c), "{c} should be passthrough");
         }
     }
