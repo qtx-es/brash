@@ -11,6 +11,7 @@ The headings are the version numbers (`## 0.1.5`); keep them that way.
 - **Better:** what is said in a program that has the terminal (`ssh host`, `python3`, `mysql`, `claude -p`...) stays as output when it ends: it can be scrolled,
   searched and copied. Not of those that paint the screen, as `top`.
 - **Fixed:** `Ctrl+\` reaches the command that runs.
+- **Fixed:** brash could give way to the plain shell if the window changed size just as a program ended, or if the terminal was slow to answer.
 
 ## 0.1.64
 

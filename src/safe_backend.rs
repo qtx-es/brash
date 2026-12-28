@@ -138,7 +138,7 @@ impl<B: Backend> Backend for SafeBackend<B> {
             // (a terminal that has just become smaller keeps it on its last row)
             Some(at) => Position { x: at.x, y: at.y.min(size.height.saturating_sub(1)) },
             None => {
-                let at = self.inner.get_cursor_position()?;
+                let at = crate::wake::insisting(|| self.inner.get_cursor_position())?;
                 if !self.framed() {
                     return Ok(at);
                 }

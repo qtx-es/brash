@@ -145,6 +145,16 @@ fn terminal_at(row: Option<u16>) -> io::Result<Term> {
     )
 }
 
+/// The live area below what a program left on the screen. If the terminal does not say where that ends (it is slow, or
+/// far), it goes on the last rows: brash is not left for that.
+fn terminal_below() -> io::Result<Term> {
+    terminal_at(None).or_else(|_| {
+        let last = frame::size()?.1.saturating_sub(1);
+        execute!(io::stdout(), frame::at(0, last), crossterm::style::Print("\r\n"))?;
+        terminal_at(Some(last))
+    })
+}
+
 /// Clear from `row` down, and leave the cursor there.
 fn wipe_from(terminal: &mut Term, row: u16) -> io::Result<()> {
     let backend = terminal.backend_mut();
@@ -799,7 +809,7 @@ fn in_the_terminal(terminal: &mut Term, app: &mut App, fill_row: &mut Option<u16
     // is where it started (`top`), plus the line break before it and the one after.
     // The text above is untouched, so keep the layout: bar back in place, and the check
     // mark goes right under the command instead of leaving a gap.
-    let (cx, cy) = cursor::position().unwrap_or((0, 0));
+    let (cx, cy) = wake::cursor_position().unwrap_or((0, 0));
     if framed {
         (app.term_cols, app.term_rows) = frame::back(&app.config)?;
         if cy == top + 2 {
@@ -819,7 +829,7 @@ fn in_the_terminal(terminal: &mut Term, app: &mut App, fill_row: &mut Option<u16
         // it wrote on the screen: re-anchor the bar below whatever it left
         *fill_row = None;
     }
-    *terminal = make_terminal()?;
+    *terminal = terminal_below()?;
     Ok(exit_code)
 }
 
@@ -2478,7 +2488,7 @@ fn run_loop(
             app.relay.in_alt = false;
             app.relay.app_cursor = false;
             if std::mem::take(&mut relay_frame) {
-                let cursor = cursor::position().unwrap_or((0, 0));
+                let cursor = wake::cursor_position().unwrap_or((0, 0));
                 (app.term_cols, app.term_rows) = frame::back(&app.config)?;
                 if app.relay.used_alt || !relay_begun {
                     repaint(terminal, app, &mut fill_row)?;
@@ -2494,7 +2504,7 @@ fn run_loop(
                 // it wrote on the main screen (a program run by the persistent shell): the bar
                 // goes below what it left
                 fill_row = None;
-                *terminal = terminal_at(None)?;
+                *terminal = terminal_below()?;
             }
             if relay_resized {
                 // the window changed size meanwhile: what we remember is no longer valid

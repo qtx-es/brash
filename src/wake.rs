@@ -68,6 +68,28 @@ fn tell_again() {
     }
 }
 
+/// Ask the terminal something with crossterm (`ask`), which waits for the answer. If the window changes size as the
+/// answer comes, crossterm sees only that and leaves the answer unread: it is told again until it has it.
+pub fn insisting<T>(ask: impl FnOnce() -> T) -> T {
+    let (done, over) = std::sync::mpsc::channel::<()>();
+    std::thread::scope(|scope| {
+        // (one that cannot be started: it is asked as ever)
+        let _ = std::thread::Builder::new().spawn_scoped(scope, move || {
+            while over.recv_timeout(Duration::from_millis(100)) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+                tell_again();
+            }
+        });
+        let answer = ask();
+        drop(done);
+        answer
+    })
+}
+
+/// Where the cursor is, on the whole terminal.
+pub fn cursor_position() -> io::Result<(u16, u16)> {
+    insisting(crossterm::cursor::position)
+}
+
 /// `event::poll`, but a `wake` ends the wait too, and nothing that has arrived is left behind.
 pub fn poll_event(ms: u64) -> io::Result<bool> {
     // what has been read already, and a window that changed size, are known to crossterm alone

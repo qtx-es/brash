@@ -12,6 +12,8 @@ pub struct Session {
     writer: Arc<Mutex<Box<dyn Write + Send>>>,
     pub pid: Option<u32>,
     pub home: PathBuf,
+    /// whether this terminal tells where the cursor is when asked
+    answers: Arc<std::sync::atomic::AtomicBool>,
     child: Box<dyn portable_pty::Child + Send + Sync>,
     _master: Box<dyn portable_pty::MasterPty + Send>,
 }
@@ -86,6 +88,8 @@ impl Session {
         let writer: Arc<Mutex<Box<dyn Write + Send>>> = Arc::new(Mutex::new(pair.master.take_writer().unwrap()));
         let out = Arc::new(Mutex::new(Vec::new()));
         let (o, w) = (out.clone(), writer.clone());
+        let answers = Arc::new(std::sync::atomic::AtomicBool::new(answer_cursor));
+        let answers_now = answers.clone();
         std::thread::spawn(move || {
             let mut buf = [0u8; 65536];
             // the last bytes of the previous read: a question can be split between two reads
@@ -97,7 +101,7 @@ impl Session {
                         // the terminal's side: it answers what is asked of it, once per question
                         // (where the cursor is; what it is: the two kinds of device attributes)
                         tail.extend_from_slice(&buf[..n]);
-                        if answer_cursor {
+                        if answers_now.load(std::sync::atomic::Ordering::Relaxed) {
                             const QA: [(&[u8], &[u8]); 3] = [
                                 (b"\x1b[6n", b"\x1b[28;1R"),
                                 (b"\x1b[>0c", b"\x1b[>41;388;0c"),
@@ -129,7 +133,7 @@ impl Session {
             }
         });
         let pid = child.process_id();
-        Session { out, writer, pid, home, child, _master: pair.master }
+        Session { out, writer, pid, home, answers, child, _master: pair.master }
     }
 
     /// The user drags the window to another size.
@@ -513,6 +517,26 @@ fn a_terminal_that_does_not_answer_gets_the_shell_not_a_dead_session() {
     let t = s.text();
     assert!(t.contains("brash: the terminal does not answer"), "{t:?}");
     assert!(t.contains("\x1b[?2004l"), "the terminal was not given back: {t:?}"); // bracketed paste off
+}
+
+/// One that stops answering later (it is far, or slow) does not end the session when a program gives the screen back.
+#[test]
+fn a_terminal_that_stops_answering_does_not_end_brash() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = scratch("noanswer");
+    std::fs::write(dir.join("less"), "#!/bin/sh\necho SAID$((40+2))\n").unwrap();
+    std::fs::set_permissions(dir.join("less"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!("{}:{}", dir.display(), std::env::var("PATH").unwrap());
+    let mut s = Session::start("noanswer", "", &[], &[("PATH", &path)]);
+    wait_ready(&s);
+    s.answers.store(false, std::sync::atomic::Ordering::Relaxed);
+    s.send(b"less x\r");
+    assert!(s.wait_for("SAID42", Duration::from_secs(10)), "{:?}", s.text());
+    assert!(s.wait_for("\u{2713}", Duration::from_secs(10)), "{:?}", s.text());
+    s.clear();
+    s.send(b"echo STILL$((20+22))\r");
+    assert!(s.wait_for("STILL42", Duration::from_secs(10)) && s.alive() && !s.text().contains("starting"), "{:?}", s.text());
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 // the panic hook that these two use exists in debug builds only
