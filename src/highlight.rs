@@ -1,7 +1,11 @@
 //! `[style] highlight`: the colors of the line as you type it. The command in one color, or in the
 //! error color if there is no such thing; options, strings, variables and files that exist apart.
 
+use std::cell::RefCell;
 use std::path::Path;
+use std::time::{Duration, Instant};
+
+use crate::there::What;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Kind {
@@ -41,28 +45,35 @@ pub fn look_up(name: &str, typing: bool, cwd: &str, known: &dyn Fn(&str) -> bool
         return Some(true);
     }
     if name.contains('/') || name.starts_with('~') {
-        let path = expand(name, cwd);
-        let there = path.is_dir() || is_program(&path);
-        return if there { Some(true) } else if typing { None } else { Some(false) };
+        // (not known yet: it has no color until it is)
+        return match crate::there::what(&expand(name, cwd))? {
+            What::Dir | What::Program => Some(true),
+            _ if typing => None,
+            _ => Some(false),
+        };
     }
     if programs.is_empty() || programs.iter().any(|p| p == name) {
         return Some(true);
     }
     // installed since the list was made
-    if std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| is_program(&d.join(name)))) {
-        return Some(true);
+    let mut unknown = false;
+    for dir in std::env::var_os("PATH").iter().flat_map(std::env::split_paths) {
+        match crate::there::what(&dir.join(name)) {
+            Some(What::Program) => return Some(true),
+            Some(_) => {}
+            None => unknown = true,
+        }
     }
     let begins = typing && (programs.iter().any(|p| p.starts_with(name)) || SHELL_WORDS.iter().chain(crate::builtins::NAMES).any(|w| w.starts_with(name)));
-    if begins {
+    if begins || unknown {
         None
     } else {
         Some(false)
     }
 }
 
-fn is_program(path: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+fn exists(word: &str, cwd: &str) -> bool {
+    crate::there::what(&expand(word, cwd)).is_some_and(What::exists)
 }
 
 fn expand(word: &str, cwd: &str) -> std::path::PathBuf {
@@ -162,7 +173,7 @@ pub fn kinds(line: &[char], cursor: usize, cwd: &str, lookup: &Lookup) -> Vec<Ki
         let assignment = plain.split_once('=').is_some_and(|(n, _)| !n.is_empty() && n.trim_end_matches('+').chars().all(|c| c.is_alphanumeric() || c == '_'));
         if target_next {
             target_next = false;
-            if expand(&plain, cwd).exists() {
+            if exists(&plain, cwd) {
                 paint(&mut out, Kind::Path);
             }
         } else if command_next && assignment {
@@ -179,11 +190,39 @@ pub fn kinds(line: &[char], cursor: usize, cwd: &str, lookup: &Lookup) -> Vec<Ki
             }
         } else if plain.starts_with('-') {
             paint(&mut out, Kind::Option);
-        } else if !variable && !plain.is_empty() && expand(&plain, cwd).exists() {
+        } else if !variable && !plain.is_empty() && exists(&plain, cwd) {
             paint(&mut out, Kind::Path);
         }
     }
     out
+}
+
+/// What `kinds` was asked for the last time, and what it said.
+struct Last {
+    at: Instant,
+    late: u64,
+    line: Vec<char>,
+    cursor: usize,
+    cwd: String,
+    kinds: Vec<Kind>,
+}
+
+/// `kinds`, that is asked several times for the same line each time the bar is looked at. (For a second: a program may be
+/// installed, or a file made.)
+pub fn kept_kinds(line: &[char], cursor: usize, cwd: &str, lookup: &Lookup) -> Vec<Kind> {
+    thread_local! {
+        static LAST: RefCell<Option<Last>> = const { RefCell::new(None) };
+    }
+    let late = crate::there::late();
+    LAST.with(|last| {
+        let mut last = last.borrow_mut();
+        if let Some(l) = last.as_ref().filter(|l| l.at.elapsed() < Duration::from_secs(1) && (l.late, l.cursor) == (late, cursor) && l.line == line && l.cwd == cwd) {
+            return l.kinds.clone();
+        }
+        let kinds = kinds(line, cursor, cwd, lookup);
+        *last = Some(Last { at: Instant::now(), late, line: line.to_vec(), cursor, cwd: cwd.to_string(), kinds: kinds.clone() });
+        kinds
+    })
 }
 
 #[cfg(test)]

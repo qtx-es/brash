@@ -8,6 +8,12 @@ use std::collections::VecDeque;
 const REACH: usize = 500;
 /// Longest escape sequence that is waited for.
 const MAX_ESCAPE: usize = 4096;
+/// The longest line there can be: one that has no end (`tr -d '\n'` of something endless) is cut here.
+const LONGEST: usize = 4 * 1024 * 1024;
+/// A line longer than this is not kept to be written over.
+const KEPT: usize = 64 * 1024;
+/// What is shown of the line that is not finished yet: more than any screen is wide.
+const SHOWN: usize = 16 * 1024;
 
 #[derive(Debug, PartialEq)]
 pub enum Output {
@@ -46,6 +52,9 @@ impl LineBuffer {
             if self.escape.is_empty() {
                 let plain = rest.bytes().position(|b| matches!(b, b'\x1b' | b'\r' | b'\n')).unwrap_or(rest.len());
                 if plain > 0 {
+                    if self.up == 0 && !self.at_start && self.partial.len() + plain > LONGEST {
+                        self.new_line(&mut out);
+                    }
                     self.write(&rest[..plain]);
                     rest = &rest[plain..];
                     continue;
@@ -89,8 +98,8 @@ impl LineBuffer {
     fn new_line(&mut self, out: &mut Vec<Output>) {
         if self.up == 0 {
             let line = std::mem::take(&mut self.partial);
-            out.push(Output::Line(line.clone()));
-            self.done.push_back(line);
+            self.done.push_back(if line.len() > KEPT { String::new() } else { line.clone() });
+            out.push(Output::Line(line));
             if self.done.len() > REACH {
                 self.done.pop_front();
             }
@@ -166,8 +175,22 @@ impl LineBuffer {
         }
     }
 
+    /// The unfinished line, as much of it as can be seen: it is looked at many times a second, and it may be endless.
     pub fn partial(&self) -> &str {
-        &self.partial
+        let mut to = self.partial.len().min(SHOWN);
+        while !self.partial.is_char_boundary(to) {
+            to -= 1;
+        }
+        &self.partial[..to]
+    }
+
+    /// Its end, where the last thing that was written is.
+    pub fn partial_end(&self) -> &str {
+        let mut from = self.partial.len().saturating_sub(SHOWN);
+        while !self.partial.is_char_boundary(from) {
+            from += 1;
+        }
+        &self.partial[from..]
     }
 
     pub fn reset(&mut self) {
@@ -194,6 +217,21 @@ mod tests {
 
     fn line(s: &str) -> Output {
         Line(s.into())
+    }
+
+    #[test]
+    fn a_line_without_an_end_is_cut_and_nothing_is_lost() {
+        let mut b = LineBuffer::default();
+        let piece = "é".repeat(50_000);
+        let mut lines = Vec::new();
+        for _ in 0..90 {
+            lines.extend(b.process(piece.as_bytes()));
+        }
+        assert_eq!(lines.len(), 2);
+        assert!(b.partial().len() <= SHOWN && b.partial_end().len() <= SHOWN);
+        lines.extend(b.flush().into_iter().map(Line));
+        let total: usize = lines.iter().map(|l| if let Line(l) = l { l.len() } else { 0 }).sum();
+        assert_eq!(total, 90 * piece.len());
     }
 
     #[test]

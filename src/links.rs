@@ -3,6 +3,8 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::there::What;
+
 #[derive(Debug, PartialEq)]
 pub enum Link {
     Url(String),
@@ -55,6 +57,21 @@ fn split_position(s: &str) -> (&str, Option<u32>, Option<u32>) {
 
 /// What `word` points to, seen from the directory `cwd`. Only files that exist count.
 pub fn read(word: &str, cwd: &str) -> Option<Link> {
+    read_with(word, cwd, &look)
+}
+
+/// What there is at a path, looked at now.
+fn look(path: &Path) -> What {
+    match std::fs::metadata(path) {
+        Err(_) => What::Nothing,
+        Ok(m) if m.is_dir() => What::Dir,
+        Ok(m) if m.is_file() => What::File,
+        Ok(_) => What::Other,
+    }
+}
+
+/// `read`, with who says what there is at a path.
+fn read_with(word: &str, cwd: &str, at: &dyn Fn(&Path) -> What) -> Option<Link> {
     // the punctuation around it is of the sentence
     let around = |c: char| "\"'`()[]{}<>,;".contains(c);
     let word = word.trim_start_matches(around).trim_end_matches(|c| around(c) || c == '.' || c == ':');
@@ -81,7 +98,7 @@ pub fn read(word: &str, cwd: &str) -> Option<Link> {
             (Some(rest), Some(home)) => home.join(rest),
             _ => Path::new(cwd).join(name),
         };
-        (!name.is_empty() && path.is_file()).then_some(path)
+        (!name.is_empty() && at(&path).is_file()).then_some(path)
     };
     // (`a/` and `b/` are what git puts before the names in a diff)
     let path = find(name).or_else(|| find(name.strip_prefix("a/").or_else(|| name.strip_prefix("b/"))?))?;
@@ -91,12 +108,16 @@ pub fn read(word: &str, cwd: &str) -> Option<Link> {
 /// What a click on `word` copies, if it is something that is copied (a web address, a path that
 /// exists, an e-mail, an IP address, a UUID or a commit hash), as it is written.
 pub fn copyable(word: &str, cwd: &str) -> Option<String> {
+    copyable_with(word, cwd, &look)
+}
+
+fn copyable_with(word: &str, cwd: &str, at: &dyn Fn(&Path) -> What) -> Option<String> {
     let around = |c: char| "\"'`()[]{}<>,;".contains(c);
     let word = word.trim_start_matches(around).trim_end_matches(|c| around(c) || c == '.' || c == ':');
     if word.is_empty() {
         return None;
     }
-    if let Some(Link::Url(url)) = read(word, cwd) {
+    if let Some(Link::Url(url)) = word.contains("://").then(|| read_with(word, cwd, at)).flatten() {
         return Some(url);
     }
     // a path, with or without the `:line:column` that follows it
@@ -105,8 +126,8 @@ pub fn copyable(word: &str, cwd: &str) -> Option<String> {
         (Some(rest), Some(home)) => home.join(rest),
         _ => Path::new(cwd).join(name),
     };
-    let pathlike = name.contains('/') || name.contains('.') || path.is_dir();
-    if !name.is_empty() && pathlike && path.exists() {
+    let there = if name.is_empty() { What::Nothing } else { at(&path) };
+    if there == What::Dir || there.exists() && name.contains(['/', '.']) {
         return Some(word.to_string());
     }
     let hex = |s: &str| s.chars().all(|c| c.is_ascii_hexdigit());
@@ -147,8 +168,18 @@ fn is_copyable(word: &str, cwd: &str) -> bool {
         if seen.len() > 4000 {
             seen.clear();
         }
-        let yes = copyable(word, cwd).is_some();
-        seen.insert(key, (std::time::Instant::now(), yes));
+        // (what is not known yet is no file for now, and is asked again when the output is painted again)
+        let unknown = std::cell::Cell::new(false);
+        let at = |path: &Path| {
+            crate::there::what(path).unwrap_or_else(|| {
+                unknown.set(true);
+                What::Nothing
+            })
+        };
+        let yes = copyable_with(word, cwd, &at).is_some();
+        if !unknown.get() {
+            seen.insert(key, (std::time::Instant::now(), yes));
+        }
         yes
     })
 }

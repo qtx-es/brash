@@ -104,6 +104,7 @@ mod segments;
 mod spark;
 mod sysinfo;
 mod theme;
+mod there;
 mod tmux;
 mod settings;
 mod tour;
@@ -420,6 +421,14 @@ fn write_scrollback(
     let region_h = terminal.get_frame().area().y; // rows above the bar
     let mut start = 0;
 
+    // a line of many screens (a file of data in one line): only its end is painted, as below
+    let many = (20 * region_h as usize).max(1000);
+    if app.config.fixed_bar && app.config.fast_output && lines.iter().any(|l| l.width() / width as usize > many) {
+        app.scroll_off = draw_region(terminal, app, 0)?;
+        app.painted = None;
+        *fill_row = None;
+        return Ok(());
+    }
     if let Some(mut row) = *fill_row {
         // don't waste the very first row on a blank margin
         if row == 0 && lines.first().is_some_and(|l| l.width() == 0) {
@@ -464,7 +473,7 @@ fn write_scrollback(
     }
 
     // a burst of many screens (20 or more, and 1000 lines at least): only the end is painted (the rest is in the history, to scroll to)
-    if fill_row.is_none() && app.config.fixed_bar && app.config.fast_output && lines.len() - start > (20 * region_h as usize).max(1000) {
+    if fill_row.is_none() && app.config.fixed_bar && app.config.fast_output && lines.len() - start > many {
         let keep = region_h.max(8) as usize + 4;
         let held = lines.len() - start - keep;
         start += held;
@@ -517,6 +526,7 @@ fn view_signature(app: &App) -> u64 {
     app.pin.as_ref().map(|p| (&p.command, p.lines.iter().map(ratatui::text::Line::to_string).collect::<Vec<_>>())).hash(&mut h);
     crate::upgrade::notice().hash(&mut h);
     crate::upgrade::available().hash(&mut h);
+    there::late().hash(&mut h);
     app.term_cols.hash(&mut h);
     app.term_rows.hash(&mut h);
     app.is_running().hash(&mut h);
@@ -2156,6 +2166,7 @@ fn run_loop(
     let mut last_sig: Option<u64> = None;
     let mut last_frame = std::time::Instant::now();
     let mut frames = 0; // of output, one right after another
+    let mut news = std::time::Instant::now(); // the output was painted again with what came late
     let mut typing = false; // the last event was a letter
     let mut pending_resize: Option<std::time::Instant> = None;
     let mut held = false; // the terminal was told to wait for the end of what is painted
@@ -2372,6 +2383,11 @@ fn run_loop(
                 execute!(io::stdout(), crossterm::terminal::BeginSynchronizedUpdate)?;
             }
             let flushed = if scrolled { Ok(()) } else { flush_scrollback(terminal, app, &mut fill_row) };
+            // files of the output that a slow disk had not told of when it was painted
+            if app.config.fixed_bar && app.config.mark_copyable && app.selection.is_none() && there::news(news.elapsed() > Duration::from_millis(300)) {
+                news = std::time::Instant::now();
+                app.scroll_off = draw_region(terminal, app, app.scroll_off)?;
+            }
             // `[system] cmd`: once, right after the logo has been printed
             if let Some(cmd) = app.startup_cmd.take() {
                 app.run_startup_command(cmd);

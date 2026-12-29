@@ -507,7 +507,7 @@ pub fn input_line(app: &App, with_preview: bool) -> Text<'static> {
     let sum = if with_preview && !app.exiting { app.sum_text() } else { None };
     let mut styles = if app.config.highlight && !sudo && !searching && app.sum().is_none() {
         let lookup = |name: &str, typing: bool| crate::completion::look_up(name, typing, &app.cwd);
-        crate::highlight::kinds(&chars, cursor, &app.cwd, &lookup).iter().map(|&k| kind_style(typed, k)).collect()
+        crate::highlight::kept_kinds(&chars, cursor, &app.cwd, &lookup).iter().map(|&k| kind_style(typed, k)).collect()
     } else {
         vec![typed; chars.len()]
     };

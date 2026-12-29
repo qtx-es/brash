@@ -1776,8 +1776,8 @@ impl App {
                 }
             }
         }
-        let partial = self.running_line_buffer.partial();
-        if !partial.is_empty() {
+        let partial = self.running_line_buffer.partial_end();
+        if self.config.progress && !partial.is_empty() {
             said = percent_of(&ansi_line(partial)).or(said);
         }
         if self.config.progress {

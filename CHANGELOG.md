@@ -3,6 +3,13 @@
 `brash-update` prints the entries of the versions after yours before it offers to update.
 The headings are the version numbers (`## 0.1.5`); keep them that way.
 
+## 0.1.67
+
+- **Faster:** a slow disk (NFS, sshfs) no longer stops the bar nor the output while brash looks at which words are files: other threads look, and the color comes when
+  they know it. On any disk, they are looked at once and not many times a second.
+- **Faster:** with a long text on the line (a big paste), each key takes much less.
+- **Faster:** a very long line in the output (data without line breaks) takes much less, and `Ctrl+C` is heard sooner in one that never ends. A line of more than 4 MB is cut.
+
 ## 0.1.66
 
 - **New:** what `make`, `cmake`, `ninja`, `gcc`, `clang`, the linker, `ctest` and other compilers print has colors that say what each piece is: the place, errors and
