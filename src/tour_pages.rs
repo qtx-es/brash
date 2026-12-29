@@ -502,8 +502,15 @@ pub const TOPICS: &[Topic] = &[
     Topic {
         name: "Colors with a meaning",
         group: OUTPUT,
-        about: "Big sizes and long times get warmer; logs, diffs and JSON have colors.",
+        about: "Builds, logs, diffs and JSON have colors; big sizes and long times get warmer.",
         pages: &[
+            Page {
+                title: "The colors of a build",
+                text: "What make, cmake, ninja, gcc, clang, the linker and other compilers print: the place, the error or the warning, the source, the commands and how far it is, each in its color. What they color themselves stays.",
+                keys: &[("build_colors = 0", "turn it off"), ("Alt+E", "go through the errors in the editor")],
+                demo: &[Type("make"), Run, Out("~cc -O2 -Wall -c app.c -o app.o"), Out("!app.c:4:9: error: 'x' undeclared"), Out("~    4 |     return x;"), Out("!      |            ^"), Out("!make: *** [Makefile:2: app.o] Error 1")],
+                example: "make",
+            },
             Page {
                 title: "The heat of the numbers",
                 text: "Sizes, times and, in df or docker, percentages have a color that goes with how much they are. What has a color of its own keeps it. All of it can be turned off in [style].",

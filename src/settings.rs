@@ -324,6 +324,7 @@ fn rows(config: &Config) -> Vec<Row> {
         row(OUTPUT, "mark_copyable", "style", false, "Mark copyable", "Paths, addresses, IPs and hashes in the output have the color of the theme's path key.", "1", ON_OFF, b(config.mark_copyable)),
         row(OUTPUT, "link_menu", "style", false, "Right-click menu", "A right click on a path, an address, an IP or a hash shows what can be done with it.", "1", ON_OFF, b(config.link_menu)),
         extra(OUTPUT, "remember_output", false, "What is not as before", "When a command runs again in the same directory, what is not as the last time is lit, and it says how much. It is kept in memory only.", ON_OFF),
+        extra(OUTPUT, "build_colors", false, "Colors in builds", "What make, cmake, gcc, clang, the linker and other compilers print: where, errors, warnings, the source, the commands and how far. What they color themselves stays.", ON_OFF),
         extra(OUTPUT, "heat", false, "Heat of the numbers", "Sizes, times and percentages without a color of their own go from faint to red with how much they are.", ON_OFF),
         extra(OUTPUT, "origins", false, "Where files come from", "Keep in a private file which command made each file, for brash-origin. Passwords are taken out, and a command with a space before it is not kept.", ON_OFF),
         row(PROJECTS, "project_file", "style", false, ".brash of each project", "A .brash file in a directory gives it its own aliases and segments, after you trust it (brash-trust).", "1", ON_OFF, b(config.project_file)),
@@ -1140,6 +1141,13 @@ impl Screen {
                 let line = Line::from("web-2   Pending   4");
                 lines.push(if on { crate::again::light(line, &crate::again::Look::Part(vec![8..15, 18..19])) } else { line });
                 lines.push(Line::from(vec![Span::styled("✓ 80ms", Style::default().fg(th.success)), Span::styled(if on { "  · 1 other than last time" } else { "" }, faint)]));
+            }
+            "build_colors" => {
+                let mut b = crate::build::Build::new("make");
+                for text in ["[ 50%] Building C object app.c.o", "cc -O2 -Wall -o app.o -c app.c", "app.c:4:9: warning: unused 'x'", "    4 |     int x;", "      |         ^", "make: *** [app] Error 1"] {
+                    let line = Line::from(text);
+                    lines.push(if on { b.paint(line).line } else { line });
+                }
             }
             "heat" => {
                 for text in ["12K    notes.md", "48M    target", "3.2G   disk.img"] {

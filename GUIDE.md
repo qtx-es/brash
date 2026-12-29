@@ -1245,6 +1245,18 @@ When a command runs again in the same directory, what is not as the last time is
 result says how much: `✓ 80ms · 2 other than last time, 1 gone`. If all of it is different, nothing is lit. The last outputs are kept in memory, never in a file, and go
 away with brash. `remember_output = 0` turns it off; [`brash-diff`](#compare-share-and-watch) shows the differences line by line.
 
+### The colors of a build
+
+What `make`, `cmake`, `ninja`, `gcc`, `clang`, the linker, `ctest` and other compilers (Go, Java, Rust, Fortran, C#, TypeScript...) print has colors that say what each piece is:
+
+* the place (`src/a.c:3:4`) in the `path` color, `error`, `warning` and `note` each in its own, and the marks under the source (`^~~~`) in that of what they are about;
+* in the commands that `make` shows, the compiler, the source and what comes out are seen, and the options are faint;
+* how far it is (`[ 45%]`, `[3/10]`), what is being built, and what was found or not when it was configured;
+* `make: *** ... Error 1`, `undefined reference to` and the tests that failed in red; what is only passing by (`Entering directory`) faint.
+
+A line is read for its form, not for its words: `-Werror`, `error_handler.o` and `0 errors` are not red. What the compiler colors itself stays as it is. It is known by the
+command, or by what is printed (`./build.sh`, a log). `build_colors = 0` turns it off.
+
 ### The heat of the numbers
 
 Sizes (`4.2G`), times (`350ms`, `2m03s`) and, in programs like `df` and `docker`, percentages have a color that goes with how much they are, from faint to the red of the
@@ -1560,6 +1572,7 @@ is `\x{kube}`), `ttl` (seconds a result is reused) and `copy` (the segments a cl
 | `tmux_state`, `tmux_windows...`, `tmux_panes_all`, `tmux_beside...`, `tmux_grab_lines` | | The rest of what brash does with tmux: they are in [their own table](#tmux). |
 | `bar_shape`, `bar_shape_fill`, `bar_shape_rows`, `bar_shape_gap` | `none` | [Blocks of color](#blocks-of-color) for what is around the bar. |
 | `pipe_view`, `pipe_rows` | `1`, `6` | [what goes through the pipes](#seeing-the-pipes) of the line, and how many lines of it |
+| `build_colors` | `1` | `0` or `1`: [the colors of a build](#the-colors-of-a-build): `make`, `cmake`, `gcc`, `clang`... |
 | `remember_output`, `heat`, `origins` | `1` | light [what is not as the last time](#what-is-not-as-the-last-time); [heat of the numbers](#the-heat-of-the-numbers); keep [where files come from](#where-a-file-comes-from) |
 | `bar_mood` | `0` | the lines of the bar lean to a color, very slowly: `load` (yellow when the machine is busy), `hour` (cold at night, warm at sunrise and sunset), `result` (red after a failure, for 45 seconds) or `all` |
 | `frame` | `0` | [a frame](#a-frame-around-the-terminal) around the terminal: `lines` (above and below) or `full`. It needs `fixed_bar` |
@@ -2642,6 +2655,7 @@ python3 scripts/demo.py target/release/brash blocks output   # some of them
 | `src/board.rs`, `src/repos.rs` | a list that keeps itself up to date; that of the repositories |
 | `src/extras.rs`, `src/live.rs` | the options of what follows, and how the bar uses it |
 | `src/rehearse.rs`, `src/pipes.rs`, `src/knobs.rs`, `src/origin.rs` | trying a command apart, pipes while they are written, numbers as sliders, which command made a file |
+| `src/build.rs` | the colors of what compilers, make and cmake print |
 | `src/again.rs`, `src/heat.rs`, `src/mood.rs`, `src/photo.rs` | what is not as the last time, the heat of the numbers, the mood of the bar, themes from a photo |
 | `src/stage.rs`, `src/river.rs`, `src/sky.rs`, `src/script.rs` | screens of brash's own: the river, the sky, the script |
 | `src/impact.rs`, `src/calc.rs`, `src/ports.rs`, `src/picture.rs`, `src/shapes.rs` | what a command would touch, sums, ports, pictures, blocks of color |

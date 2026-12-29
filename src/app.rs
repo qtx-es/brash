@@ -365,6 +365,8 @@ pub struct App {
     before: Option<crate::again::Before>,
     /// what is painted of the numbers of the one that runs
     heats: crate::heat::Paints,
+    /// what is known of what it prints, if it builds something
+    build: crate::build::Build,
     /// the command that runs is a rehearsal, and what it would have changed once it is known
     pub(crate) rehearsing: Option<crate::rehearse::Rehearsal>,
     pub(crate) rehearsed: std::sync::Arc<std::sync::Mutex<Option<Box<crate::rehearse::view::View>>>>,
@@ -784,6 +786,7 @@ impl App {
             memory: Default::default(),
             before: None,
             heats: Default::default(),
+            build: Default::default(),
             rehearsing: None,
             rehearsed: Default::default(),
             scene: None,
@@ -1795,11 +1798,15 @@ impl App {
 
     /// A line of the output as it is shown: with its colors, the heat of its numbers, and lit where it is not as the last time.
     fn dressed(&mut self, text: &str) -> Line<'static> {
-        let line = crate::look::syntax(crate::look::color_level(ansi_line(text)), &mut self.in_diff);
+        let line = ansi_line(text);
+        // (a diff is not a build, whatever it has in it)
+        let builds = self.config.extras.build_colors && self.is_running() && (self.build.on() || !self.in_diff);
+        let seen = if builds { self.build.paint(line) } else { crate::build::Seen { line, known: false, code: false } };
+        let line = if seen.known { seen.line } else { crate::look::syntax(crate::look::color_level(seen.line), &mut self.in_diff) };
         if !self.is_running() {
             return line;
         }
-        let line = if self.config.extras.heat && !self.in_diff { crate::heat::paint(line, self.heats) } else { line };
+        let line = if self.config.extras.heat && !self.in_diff && !seen.code { crate::heat::paint(line, self.heats) } else { line };
         match self.before.as_mut() {
             Some(b) => {
                 let look = b.see(&crate::look::text_of(&line));
@@ -2639,6 +2646,7 @@ impl App {
         self.running_start = Instant::now();
         self.before = self.memory.before(&self.running_command, &self.running_cwd).filter(|_| self.config.extras.remember_output);
         self.heats = crate::heat::paints(&self.running_command);
+        self.build = crate::build::Build::new(&self.running_command);
         self.asked = false;
         (self.usual, self.middle) = if self.config.progress || self.config.extras.slow_note > 0.0 {
             let runs = self.history_store().meta().runs();

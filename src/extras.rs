@@ -124,6 +124,8 @@ pub struct Extras {
     pub remember_output: bool,
     /// sizes, times and percentages in a color that goes with how much they are
     pub heat: bool,
+    /// what compilers, make and cmake print has colors
+    pub build_colors: bool,
     /// keep which command made each file
     pub origins: bool,
     pub mood: Mood,
@@ -195,6 +197,7 @@ impl Default for Extras {
             pipe_rows: 6,
             remember_output: true,
             heat: true,
+            build_colors: true,
             origins: true,
             mood: Mood::Off,
             frame: Around::Off,
@@ -223,11 +226,11 @@ fn name<T: PartialEq>(v: &T, list: &[(&'static str, T)]) -> String {
 }
 
 impl Extras {
-    pub const KEYS: [&str; 50] = [
+    pub const KEYS: [&str; 51] = [
         "impact", "impact_commands", "impact_rows", "impact_confirm", "calc", "calc_prefix", "calc_decimals", "calc_kb", "calc_copy", "clip_history", "slow_note", "bar_shape",
         "bar_shape_fill", "bar_shape_rows", "bar_shape_gap", "images", "image_rows", "previews", "preview_rows", "preview_secrets", "git_recent", "git_refresh", "git_message", "git_confirm", "git_words",
         "ai", "ai_model", "ai_prefix", "ai_confirm", "ai_timeout", "agent_changes", "agent_notify", "repos",
-        "pipe_view", "pipe_rows", "remember_output", "heat", "origins", "bar_mood",
+        "pipe_view", "pipe_rows", "remember_output", "heat", "build_colors", "origins", "bar_mood",
         "frame", "frame_progress", "frame_state", "frame_below", "frame_tmux", "frame_top_left", "frame_top_center", "frame_top_right", "frame_bottom_left", "frame_bottom_center", "frame_bottom_right",
     ];
 
@@ -304,6 +307,7 @@ impl Extras {
             "pipe_rows" => self.pipe_rows = number(0, 30)?,
             "remember_output" => self.remember_output = bool()?,
             "heat" => self.heat = bool()?,
+            "build_colors" => self.build_colors = bool()?,
             "origins" => self.origins = bool()?,
             "bar_mood" => self.mood = one(key, if value.trim() == "1" { "all" } else { value }, &MOODS)?,
             "frame" => self.frame = one(key, if value.trim() == "1" { "full" } else { value }, &AROUND)?,
@@ -358,6 +362,7 @@ impl Extras {
             "pipe_rows" => self.pipe_rows.to_string(),
             "remember_output" => b(self.remember_output),
             "heat" => b(self.heat),
+            "build_colors" => b(self.build_colors),
             "origins" => b(self.origins),
             "bar_mood" => name(&self.mood, &MOODS),
             "frame" => name(&self.frame, &AROUND),

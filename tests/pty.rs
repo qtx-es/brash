@@ -3529,3 +3529,19 @@ fn a_note_about_a_command_is_seen_and_found() {
     s.send(b"9\r");
     assert!(s.wait_for("one-29", Duration::from_secs(10)), "{:?}", s.text());
 }
+
+/// What a compiler says has colors, also from a script; `build_colors = 0` leaves it as it came.
+#[test]
+fn a_build_has_colors() {
+    let script = "printf 'app.c:4:9: warning: unused x\\n    4 | int x;\\n      |     ^\\nmake: *** [app] Error 1\\n'; echo EN''D\r";
+    for (tag, conf, lit) in [("build", "command_preview = 0\nhighlight = 0\nmark_copyable = 0\n[style]\nheat = 0\n", true), ("buildoff", "command_preview = 0\nhighlight = 0\nmark_copyable = 0\n[style]\nbuild_colors = 0\n", false)] {
+        let s = Session::start(tag, conf, &[], &[]);
+        s.send(script.as_bytes());
+        assert!(s.wait_for("END", Duration::from_secs(20)), "{:?}", s.text());
+        // the word comes right after a change of color only if it has one of its own
+        let raw = String::from_utf8_lossy(&s.out.lock().unwrap()).into_owned();
+        let printed = raw.rfind("Error 1").map(|i| &raw[..i]).unwrap_or("");
+        let colored = printed.rfind("warning").is_some_and(|i| printed[..i].ends_with('m'));
+        assert_eq!(colored, lit, "{raw:?}");
+    }
+}

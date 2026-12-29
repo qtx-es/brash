@@ -29,6 +29,7 @@ mod banner;
 mod blocks;
 mod config;
 mod keys;
+mod build;
 mod builtins;
 mod cli;
 mod completion;

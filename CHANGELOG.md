@@ -3,6 +3,11 @@
 `brash-update` prints the entries of the versions after yours before it offers to update.
 The headings are the version numbers (`## 0.1.5`); keep them that way.
 
+## 0.1.66
+
+- **New:** what `make`, `cmake`, `ninja`, `gcc`, `clang`, the linker, `ctest` and other compilers print has colors that say what each piece is: the place, errors and
+  warnings, the source and its marks, the commands, how far it is. What they color themselves stays (`build_colors`).
+
 ## 0.1.65
 
 - **Fixed:** what `ssh host command` prints is kept as the output of any other command: it was lost when the screen was painted again (another window size, for one).
